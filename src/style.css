@@ -1127,6 +1127,10 @@ html[lang="en"] .stat-bar em { min-width: 66px; }
 }
 .hud-tool-btn:hover { border-color: var(--gold-bright); color: var(--gold-bright); transform: translateY(-1px); }
 .hud-tool-btn:focus-visible { outline: 2px solid var(--gold-bright); outline-offset: 2px; }
+.sound-toggle .icon-sound-off { display: none; }
+.sound-toggle.muted { color: #e29688; border-color: rgba(217, 106, 92, 0.55); opacity: 0.85; }
+.sound-toggle.muted .icon-sound-on { display: none; }
+.sound-toggle.muted .icon-sound-off { display: block; }
 
 /* Bottom-Left Compact Weapon Rack */
 .weapon-strip {
@@ -1446,6 +1450,8 @@ html[lang="en"] .stat-bar em { min-width: 66px; }
   border-bottom: 1.5px solid rgba(226, 188, 102, 0.68);
   text-shadow: 0 2px 14px rgba(100, 190, 119, 0.6), 0 2px 4px rgba(0, 0, 0, 0.85);
 }
+.playfield:has(#onboarding-hint:not([hidden])) .wave-banner { top: 168px; }
+.playfield:has(#boss-announcement:not([hidden])) .wave-banner { opacity: 0; }
 .wave-banner[data-tone="amber"] {
   background: linear-gradient(90deg, transparent 0%, rgba(42, 29, 10, 0.86) 18%, rgba(62, 42, 14, 0.93) 50%, rgba(42, 29, 10, 0.86) 82%, transparent 100%);
   border-color: rgba(242, 192, 92, 0.78);
@@ -1668,7 +1674,8 @@ html[lang="en"] .stat-bar em { min-width: 66px; }
   transition: transform 0.24s var(--ui-ease), border-color 0.2s ease, box-shadow 0.24s var(--ui-ease);
   animation: ui-card-reveal 0.22s var(--ui-ease) both;
 }
-.choice-card:has(img) {
+.choice-card:has(img),
+.choice-card:has(.choice-crest) {
   grid-template-rows: auto auto auto 1fr auto;
   padding-top: 22px;
 }
@@ -1721,7 +1728,8 @@ html[lang="en"] .stat-bar em { min-width: 66px; }
   font-size: 14px;
   font-weight: 800;
 }
-.choice-card img {
+.choice-card img,
+.choice-card .choice-crest {
   width: 72px;
   height: 72px;
   padding: 8px;
@@ -1730,6 +1738,22 @@ html[lang="en"] .stat-bar em { min-width: 66px; }
   background: radial-gradient(circle, color-mix(in srgb, var(--rarity-color) 24%, #10241b), #07130d);
   object-fit: contain;
   box-shadow: 0 0 20px var(--rarity-glow), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+.choice-card .choice-crest {
+  display: grid;
+  place-items: center;
+  padding: 15px;
+  color: color-mix(in srgb, var(--rarity-color) 82%, #fff6dc);
+}
+.choice-card .choice-crest svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 8px var(--rarity-glow));
 }
 .choice-card small {
   display: inline-flex;

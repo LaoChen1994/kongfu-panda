@@ -543,5 +543,6 @@ export const english: Readonly<Record<string, string>> = {
   "破竹": "Break!",
   "切换音效": "Toggle audio",
   "静音模式": "Mute audio",
-  "关闭战斗与界面音效": "Mute combat and UI sound effects"
+  "关闭战斗与界面音效": "Mute combat and UI sound effects",
+  "{0} 铜钱 · 缺 {1}": "{0} coins · Need {1}"
 }

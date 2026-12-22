@@ -125,10 +125,25 @@ const setAudioMuted = (muted: boolean): void => {
   syncAudioControls()
   if (!muted) soundEngine.playShopLock()
 }
-if (soundToggle) soundToggle.addEventListener('click', () => setAudioMuted(!soundEngine.isMuted()))
+if (soundToggle) soundToggle.addEventListener('click', () => {
+  setAudioMuted(!soundEngine.isMuted())
+  soundToggle.blur()
+})
 if (settingMute) settingMute.addEventListener('change', () => setAudioMuted(settingMute.checked))
 if (desktopPause) desktopPause.hidden = false
 syncAudioControls()
+
+const upgradeCrestSvg = (id: string): string => {
+  const paths: Record<string, string> = {
+    power: '<path d="M5 19L19 5M14 5h5v5M7 13l4 4M4 16l4 4"/>',
+    haste: '<path d="M13 3L5 14h6l-1 7 9-11h-6l1-7z"/>',
+    vitality: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/><path d="M12 8v6M9 11h6"/>',
+    footwork: '<path d="M3 10h11a3 3 0 1 0-3-3M2 14h16a3 3 0 1 1-3 3M5 18h8"/>',
+    'wide-sweep': '<path d="M4 18A14 14 0 0 1 18 4"/><path d="M8 19A11 11 0 0 1 19 8"/><path d="M14 4h4v4"/>',
+    'leaf-volley': '<path d="M4 20c2-7 8-12 16-14-2 8-7 14-14 16"/><path d="M9 11l-5-1 3-3M14 15l1 5 3-3"/>',
+  }
+  return `<span class="choice-crest" aria-hidden="true"><svg viewBox="0 0 24 24">${paths[id] ?? paths.power}</svg></span>`
+}
 const mobileControls = document.querySelector<HTMLElement>('#mobile-controls')!
 const mobileJoystick = document.querySelector<HTMLElement>('#mobile-joystick')!
 const mobileJoystickStick = mobileJoystick.querySelector<HTMLElement>('span')!
@@ -241,13 +256,15 @@ class BattleScene extends Phaser.Scene {
   private slashArcSprites = new Map<number, Phaser.GameObjects.Image>()
   private effectTexts = new Map<number, { text: Phaser.GameObjects.Text; motion: DamageTextMotion; age: number; startX: number; startY: number }>()
   private seenEffects = new Set<number>()
-  private seenDropIds = new Set<number>()
+  private trackedDrops = new Map<number, { kind: 'xp' | 'coin' | 'heal'; x: number; y: number; value: number }>()
   private seenHazardTriggeredIds = new Set<number>()
   private healthTrailPct = 100
   private bossTrailPct = 100
   private afterimageTimer = 0
   private waveBannerWave = 0
   private waveBannerTimer = 0
+  private waveBannerKeys: { titleKey: string; subtitleKey: string; tone: 'jade' | 'amber' | 'violet' | 'crimson' } | null = null
+  private waveBannerLocale = ''
   private lastBossPhase = 1
   private lastBossEnraged = false
   private lastLowHpPulse = 0
@@ -648,7 +665,10 @@ class BattleScene extends Phaser.Scene {
       if (onboardingStep === 1) this.setOnboardingStep(2)
     })
     mobilePause.onclick = this.pauseBattle
-    if (desktopPause) desktopPause.onclick = this.pauseBattle
+    if (desktopPause) desktopPause.onclick = () => {
+      desktopPause.blur()
+      this.pauseBattle()
+    }
     window.addEventListener('blur', this.pauseBattle)
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.pauseBattle()
@@ -673,12 +693,14 @@ class BattleScene extends Phaser.Scene {
       this.sawOnboardingUpgrade = false
       this.sawOnboardingShop = false
       this.seenEffects.clear()
-      this.seenDropIds.clear()
+      this.trackedDrops.clear()
       this.seenHazardTriggeredIds.clear()
       this.healthTrailPct = 100
       this.bossTrailPct = 100
       this.waveBannerWave = 0
       this.waveBannerTimer = 0
+      this.waveBannerKeys = null
+      this.waveBannerLocale = ''
       this.lastBossPhase = 1
       this.lastBossEnraged = false
       if (waveBannerEl) waveBannerEl.hidden = true
@@ -795,10 +817,12 @@ class BattleScene extends Phaser.Scene {
     }
   }
 
-  private showWaveBanner(title: string, subtitle: string, tone: 'jade' | 'amber' | 'violet' | 'crimson', duration = 2.8): void {
+  private showWaveBanner(titleKey: string, subtitleKey: string, tone: 'jade' | 'amber' | 'violet' | 'crimson', duration = 2.8): void {
     if (!waveBannerEl) return
+    this.waveBannerKeys = { titleKey, subtitleKey, tone }
+    this.waveBannerLocale = locale
     waveBannerEl.dataset.tone = tone
-    waveBannerEl.innerHTML = `<strong>${title}</strong><span>${subtitle}</span>`
+    waveBannerEl.innerHTML = `<strong>${t(titleKey)}</strong><span>${t(subtitleKey)}</span>`
     waveBannerEl.hidden = false
     this.waveBannerTimer = duration
   }
@@ -853,7 +877,7 @@ class BattleScene extends Phaser.Scene {
         button.type = 'button'
         button.dataset.rarity = upgrade.rarity
         const cleanTag = t(upgrade.tag).split(' · ').filter((part, idx, arr) => part !== t(upgrade.rarity) && arr.indexOf(part) === idx).join(' · ')
-        button.innerHTML = `<kbd>${index + 1}</kbd>${upgrade.image ? `<img src="${import.meta.env.BASE_URL}${upgrade.image}" alt="">` : ''}<small>${cleanTag ? `${t(upgrade.rarity)} · ${cleanTag}` : t(upgrade.rarity)}</small><strong>${t(upgrade.name)}</strong><span>${t(upgrade.description)}</span><em>${changes.map(({ key, label, scale, unit }) => `${t(label)} ${Math.round(this.state.player[key] * scale)}${unit} → ${Math.round(preview.player[key] * scale)}${unit}`).join(t('；')) || t(upgrade.preview)}</em>`
+        button.innerHTML = `<kbd>${index + 1}</kbd>${upgrade.image ? `<img src="${import.meta.env.BASE_URL}${upgrade.image}" alt="">` : upgradeCrestSvg(id)}<small>${cleanTag ? `${t(upgrade.rarity)} · ${cleanTag}` : t(upgrade.rarity)}</small><strong>${t(upgrade.name)}</strong><span>${t(upgrade.description)}</span><em>${changes.map(({ key, label, scale, unit }) => `${t(label)} ${Math.round(this.state.player[key] * scale)}${unit} → ${Math.round(preview.player[key] * scale)}${unit}`).join(t('；')) || t(upgrade.preview)}</em>`
         button.addEventListener('click', () => {
           soundEngine.unlock()
           soundEngine.playShopLock()
@@ -951,7 +975,7 @@ class BattleScene extends Phaser.Scene {
         buyButton.type = 'button'
         buyButton.className = 'shop-buy'
         buyButton.disabled = stackLimitReached || weaponFull || maxLevel || this.state.player.coins < price
-        buyButton.textContent = stackLimitReached ? stackLimit === 1 ? t('已拥有') : t('已达 {0} 件上限', stackLimit) : weaponFull ? t('通用武器栏已满') : maxLevel ? t('已达 Lv.5') : this.state.player.coins < price ? t('缺少 {0} 铜钱', price - this.state.player.coins) : t('{0} 铜钱 · {1}', price, weaponLevel > 0 ? t('合成升级') : t('购买'))
+        buyButton.textContent = stackLimitReached ? stackLimit === 1 ? t('已拥有') : t('已达 {0} 件上限', stackLimit) : weaponFull ? t('通用武器栏已满') : maxLevel ? t('已达 Lv.5') : this.state.player.coins < price ? t('{0} 铜钱 · 缺 {1}', price, price - this.state.player.coins) : t('{0} 铜钱 · {1}', price, weaponLevel > 0 ? t('合成升级') : t('购买'))
         buyButton.addEventListener('click', () => {
           if (buyItem(this.state, index)) {
             soundEngine.playShopBuy()
@@ -1077,7 +1101,7 @@ class BattleScene extends Phaser.Scene {
       this.waveBannerWave = this.state.wave
       const banner = WAVE_BANNERS[this.state.wave]
       if (banner && this.state.wave < 10) {
-        this.showWaveBanner(t(banner.title), t(banner.subtitle), banner.tone, 2.9)
+        this.showWaveBanner(banner.title, banner.subtitle, banner.tone, 2.9)
       }
       soundEngine.playWaveStart(this.state.wave)
     }
@@ -1086,17 +1110,24 @@ class BattleScene extends Phaser.Scene {
         this.lastBossPhase = 2
         soundEngine.playBossRoar()
         if (gameSettings.screenShake) this.cameras.main.shake(220, 0.008)
-        this.showWaveBanner(t(BOSS_COPY.title), t(BOSS_COPY.phase2), 'violet', 2.8)
+        this.showWaveBanner(BOSS_COPY.title, BOSS_COPY.phase2, 'violet', 2.8)
       }
       if (bossNow.enraged && !this.lastBossEnraged) {
         this.lastBossEnraged = true
         soundEngine.playBossRoar()
-        this.showWaveBanner(t(BOSS_COPY.title), t(BOSS_COPY.enraged), 'crimson', 2.8)
+        this.showWaveBanner(BOSS_COPY.title, BOSS_COPY.enraged, 'crimson', 2.8)
       }
     }
     if (this.waveBannerTimer > 0 && waveBannerEl) {
+      if (this.waveBannerKeys && this.waveBannerLocale !== locale) {
+        this.waveBannerLocale = locale
+        waveBannerEl.innerHTML = `<strong>${t(this.waveBannerKeys.titleKey)}</strong><span>${t(this.waveBannerKeys.subtitleKey)}</span>`
+      }
       if (battleActive) this.waveBannerTimer = Math.max(0, this.waveBannerTimer - frameDt)
-      if (this.waveBannerTimer === 0) waveBannerEl.hidden = true
+      if (this.waveBannerTimer === 0) {
+        waveBannerEl.hidden = true
+        this.waveBannerKeys = null
+      }
     }
     if (this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) this.anims.globalTimeScale = 0
     if (this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) poki.setPlaying(false)
@@ -1155,6 +1186,8 @@ class BattleScene extends Phaser.Scene {
       }
     }
     for (const [id, sprite] of this.bossHazardSprites) if (!liveHazardIds.has(id)) { sprite.destroy(); this.bossHazardSprites.delete(id) }
+    const allLiveHazardIds = new Set(this.state.bossHazards.map((hazard) => hazard.id))
+    for (const id of this.seenHazardTriggeredIds) if (!allLiveHazardIds.has(id)) this.seenHazardTriggeredIds.delete(id)
 
     const bladeLevel = this.state.weaponLevels['spinning-bamboo-blade'] ?? 0
     const bladeCount = bladeLevel >= 5 ? 3 : bladeLevel >= 3 ? 2 : bladeLevel > 0 ? 1 : 0
@@ -1217,10 +1250,10 @@ class BattleScene extends Phaser.Scene {
     for (const [id, sprite] of this.turretSprites) if (!liveTurretIds.has(id)) { sprite.destroy(); this.turretSprites.delete(id) }
 
     const liveXpDropIds = new Set<number>()
-    const currentDropKindById = new Map<number, 'xp' | 'coin' | 'heal'>()
+    const liveDropIds = new Set<number>()
     for (const drop of this.state.drops) {
-      currentDropKindById.set(drop.id, drop.kind)
-      if (!this.seenDropIds.has(drop.id)) this.seenDropIds.add(drop.id)
+      liveDropIds.add(drop.id)
+      this.trackedDrops.set(drop.id, { kind: drop.kind, x: drop.x, y: drop.y, value: drop.value })
       if (drop.kind === 'xp') {
         liveXpDropIds.add(drop.id)
         let sprite = this.xpDropSprites.get(drop.id)
@@ -1241,9 +1274,18 @@ class BattleScene extends Phaser.Scene {
       if (battleActive && !this.state.shopOpen && !this.state.pendingUpgrade && !this.state.gameOver && !this.state.victory && !gameSettings.reducedMotion && Math.hypot(sprite.x - this.state.player.x, sprite.y - this.state.player.y) < 50) this.xpPickupSprites.push({ sprite, life: 0.18 })
       else sprite.destroy()
     }
-    for (const id of [...this.seenDropIds]) {
-      if (!currentDropKindById.has(id)) {
-        this.seenDropIds.delete(id)
+    for (const [id, prevDrop] of [...this.trackedDrops]) {
+      if (!liveDropIds.has(id)) {
+        this.trackedDrops.delete(id)
+        if (prevDrop.kind !== 'xp' && battleActive && !this.state.shopOpen && !this.state.pendingUpgrade && !this.state.gameOver && !this.state.victory && Math.hypot(prevDrop.x - this.state.player.x, prevDrop.y - this.state.player.y) < 62) {
+          if (prevDrop.kind === 'coin') {
+            soundEngine.playCoin()
+            this.atmosphere?.spawnBurst(prevDrop.x, prevDrop.y, 'pickup-coin', 0.9)
+          } else {
+            soundEngine.playHeal()
+            this.atmosphere?.spawnBurst(prevDrop.x, prevDrop.y, 'pickup-heal', 1.0)
+          }
+        }
       }
     }
     for (const pickup of this.xpPickupSprites) {
@@ -1455,11 +1497,27 @@ class BattleScene extends Phaser.Scene {
       const length = Math.max(0.001, Math.hypot(projectile.vx, projectile.vy))
       const directionX = projectile.vx / length
       const directionY = projectile.vy / length
-      graphics.lineStyle(projectile.kind === 'bolt' ? 4 : projectile.critical ? 9 : 7, 0x202622, 0.48).lineBetween(projectile.x - directionX * 34, projectile.y - directionY * 34, projectile.x, projectile.y)
-      graphics.lineStyle(projectile.kind === 'bolt' ? 2 : projectile.critical ? 5 : 3, projectile.critical ? 0xffdf65 : projectile.kind === 'firecracker' ? 0xd9554d : projectile.kind === 'bolt' ? 0xe3a83b : 0x9bcb66, 0.92).lineBetween(projectile.x - directionX * (projectile.kind === 'bolt' ? 22 : projectile.critical ? 42 : 30), projectile.y - directionY * (projectile.kind === 'bolt' ? 22 : projectile.critical ? 42 : 30), projectile.x, projectile.y)
+      const sideX = -directionY
+      const sideY = directionX
+      const trailLen = projectile.kind === 'bolt' ? 24 : projectile.critical ? 38 : 28
+      const halfW = projectile.kind === 'bolt' ? 2.2 : projectile.critical ? 4.4 : 3.2
+      const tailX = projectile.x - directionX * trailLen
+      const tailY = projectile.y - directionY * trailLen
+      // 尖尾毛笔弹道拖尾（替代原先平头粗矩形线）
+      graphics.fillStyle(0x202622, 0.34).fillTriangle(
+        projectile.x + sideX * (halfW + 1.5), projectile.y + sideY * (halfW + 1.5),
+        projectile.x - sideX * (halfW + 1.5), projectile.y - sideY * (halfW + 1.5),
+        tailX, tailY,
+      )
+      graphics.fillStyle(
+        projectile.critical ? 0xffdf65 : projectile.kind === 'firecracker' ? 0xd9554d : projectile.kind === 'bolt' ? 0xe3a83b : 0x9bcb66,
+        0.86,
+      ).fillTriangle(
+        projectile.x + sideX * halfW, projectile.y + sideY * halfW,
+        projectile.x - sideX * halfW, projectile.y - sideY * halfW,
+        projectile.x - directionX * (trailLen * 0.88), projectile.y - directionY * (trailLen * 0.88),
+      )
       if (projectile.kind === 'bolt') {
-        const sideX = -directionY
-        const sideY = directionX
         graphics.fillStyle(0xe3a83b, 0.96).fillTriangle(projectile.x + directionX * 8, projectile.y + directionY * 8, projectile.x - directionX * 3 + sideX * 4, projectile.y - directionY * 3 + sideY * 4, projectile.x - directionX * 3 - sideX * 4, projectile.y - directionY * 3 - sideY * 4)
         continue
       }

@@ -315,6 +315,8 @@ export class SceneAtmosphere {
   private reducedMotion = false
   private destroyed = false
   private worldBuilt = false
+  private lastVignetteKey = ''
+  private lastAtmosphereRender = -1
   private beamSeeds: Array<{ baseX: number; width: number; driftAmp: number; speed: number; phase: number; strength: number }> = []
 
   constructor(scene: Phaser.Scene, worldWidth = 1600, worldHeight = 1000) {
@@ -400,8 +402,11 @@ export class SceneAtmosphere {
       )
     }
 
-    this.renderLanternGlows(time, bossEnraged)
-    this.renderLightBeams(time, reducedMotion)
+    if (time === 0 || this.lastAtmosphereRender < 0 || Math.abs(time - this.lastAtmosphereRender) >= 0.065) {
+      this.lastAtmosphereRender = time
+      this.renderLanternGlows(time, bossEnraged)
+      this.renderLightBeams(time, reducedMotion)
+    }
     this.updateAndRenderAmbientParticles(time, safeDt, reducedMotion)
     this.updateAndRenderBurstParticles(safeDt, reducedMotion)
     this.updateAfterimages(safeDt, reducedMotion)
@@ -1524,41 +1529,39 @@ export class SceneAtmosphere {
     const b = this.arenaBottom
 
     // 低调外框深色阴影凹槽，自然托起竹林边缘
-    graphics.lineStyle(18, PALETTE.shadowDark, 0.24)
-    graphics.strokeRect(l - 4, t - 4, r - l + 8, b - t + 8)
+    graphics.lineStyle(22, PALETTE.shadowDark, 0.2)
+    graphics.strokeRoundedRect(l - 4, t - 4, r - l + 8, b - t + 8, 18)
 
-    // 顶/底风化石沿石块
-    const stepX = 76
+    // 顶/底风化圆润苔石沿
+    const stepX = 88
     for (let x = l; x < r; x += stepX) {
-      const segW = Math.min(stepX - 3, r - x)
-      this.drawBorderStone(graphics, x, t - 10, segW, 13, true, rng)
-      this.drawBorderStone(graphics, x, b - 1, segW, 13, true, rng)
+      const segW = Math.min(stepX - 6, r - x)
+      this.drawBorderStone(graphics, x, t - 10, segW, 11, true, rng)
+      this.drawBorderStone(graphics, x, b, segW, 11, true, rng)
     }
 
-    // 左/右风化石沿石块
-    const stepY = 74
+    // 左/右风化圆润苔石沿
+    const stepY = 86
     for (let y = t; y < b; y += stepY) {
-      const segH = Math.min(stepY - 3, b - y)
-      this.drawBorderStone(graphics, l - 12, y, 13, segH, false, rng)
-      this.drawBorderStone(graphics, r - 1, y, 13, segH, false, rng)
+      const segH = Math.min(stepY - 6, b - y)
+      this.drawBorderStone(graphics, l - 11, y, 11, segH, false, rng)
+      this.drawBorderStone(graphics, r, y, 11, segH, false, rng)
     }
 
-    // 四角稳固青石柱基
+    // 四角圆润古石墩
     const cornerPosts: Array<[number, number]> = [
-      [l - 12, t - 12],
-      [r - 12, t - 12],
-      [l - 12, b - 12],
-      [r - 12, b - 12],
+      [l - 10, t - 10],
+      [r - 10, t - 10],
+      [l - 10, b - 10],
+      [r - 10, b - 10],
     ]
     for (const [px, py] of cornerPosts) {
-      graphics.fillStyle(PALETTE.shadowDark, 0.34)
-      graphics.fillRect(px + 3, py + 4, 24, 24)
-      graphics.fillStyle(PALETTE.woodDark, 0.56)
-      graphics.fillRect(px, py, 24, 24)
-      graphics.fillStyle(PALETTE.woodWarm, 0.42)
-      graphics.fillRect(px + 2, py + 2, 18, 12)
-      graphics.lineStyle(2, PALETTE.ink, 0.52)
-      graphics.strokeRect(px, py, 24, 24)
+      graphics.fillStyle(PALETTE.shadowDark, 0.26)
+      graphics.fillCircle(px + 12, py + 13, 14)
+      graphics.fillStyle(PALETTE.stoneDark, 0.45)
+      graphics.fillCircle(px + 10, py + 10, 12)
+      graphics.fillStyle(PALETTE.bamboo, 0.34)
+      graphics.fillEllipse(px + 12, py + 14, 14, 7)
     }
   }
 
@@ -1568,19 +1571,18 @@ export class SceneAtmosphere {
     y: number,
     w: number,
     h: number,
-    horizontal: boolean,
+    _horizontal: boolean,
     rng: Rng,
   ): void {
     const tone = rng() > 0.5 ? PALETTE.stoneDark : PALETTE.woodDark
-    graphics.fillStyle(tone, 0.42)
-    graphics.fillRect(x, y, w, h)
-    graphics.lineStyle(1.5, PALETTE.ink, 0.36)
-    graphics.strokeRect(x, y, w, h)
-    graphics.lineStyle(1, PALETTE.paper, 0.14)
-    if (horizontal) {
-      graphics.lineBetween(x + 2, y + 2, x + w - 2, y + 2)
-    } else {
-      graphics.lineBetween(x + 2, y + 2, x + 2, y + h - 2)
+    const rad = Math.min(w, h) * 0.45
+    graphics.fillStyle(tone, 0.28)
+    graphics.fillRoundedRect(x, y, w, h, rad)
+    graphics.lineStyle(1, PALETTE.paper, 0.08)
+    graphics.strokeRoundedRect(x + 1, y + 1, w - 2, h - 2, rad)
+    if (rng() > 0.55) {
+      graphics.fillStyle(PALETTE.bamboo, 0.24)
+      graphics.fillEllipse(x + w * 0.5, y + h * 0.5, Math.min(w, 22), Math.min(h, 9))
     }
   }
 
@@ -1709,11 +1711,9 @@ export class SceneAtmosphere {
 
   private initBeamSeeds(): void {
     this.beamSeeds = [
-      { baseX: 210, width: 170, driftAmp: 22, speed: 0.22, phase: 0.2, strength: 0.9 },
-      { baseX: 520, width: 230, driftAmp: 28, speed: 0.17, phase: 1.8, strength: 1.0 },
-      { baseX: 840, width: 195, driftAmp: 20, speed: 0.20, phase: 3.1, strength: 0.85 },
-      { baseX: 1180, width: 220, driftAmp: 24, speed: 0.16, phase: 4.5, strength: 0.8 },
-      { baseX: 1460, width: 155, driftAmp: 18, speed: 0.21, phase: 5.7, strength: 0.65 },
+      { baseX: 280, width: 190, driftAmp: 22, speed: 0.21, phase: 0.2, strength: 0.92 },
+      { baseX: 780, width: 220, driftAmp: 26, speed: 0.17, phase: 2.1, strength: 1.0 },
+      { baseX: 1290, width: 195, driftAmp: 22, speed: 0.19, phase: 4.3, strength: 0.85 },
     ]
   }
 
@@ -1862,13 +1862,11 @@ export class SceneAtmosphere {
       const strength = (1 + flicker) * this.mood.lanternWarmth
       const rOuter = lantern.glowRadius * (1 + flicker * 0.3)
 
-      // 多层柔和暖琥珀光晕，铺于底层，不压迫敌方预警
-      g.fillStyle(glowColor, 0.055 * strength)
-      g.fillCircle(lantern.x, lantern.flameY, rOuter)
-      g.fillStyle(PALETTE.amber, 0.085 * strength)
-      g.fillCircle(lantern.x, lantern.flameY, rOuter * 0.58)
-      g.fillStyle(PALETTE.amberBright, 0.14 * strength)
-      g.fillCircle(lantern.x, lantern.flameY, rOuter * 0.24)
+      // 两层柔和暖琥珀光晕，兼顾氛围与 GPU 填充效率
+      g.fillStyle(glowColor, 0.065 * strength)
+      g.fillCircle(lantern.x, lantern.flameY, rOuter * 0.92)
+      g.fillStyle(PALETTE.amberBright, 0.15 * strength)
+      g.fillCircle(lantern.x, lantern.flameY, rOuter * 0.34)
     }
   }
 
@@ -2101,21 +2099,24 @@ export class SceneAtmosphere {
   private renderVignette(time: number, bossEnraged: boolean): void {
     const g = this.vignetteGraphics
     if (!g) return
-    g.clear()
 
     const width = this.scene.cameras.main.width || this.scene.scale.width || 960
     const height = this.scene.cameras.main.height || this.scene.scale.height || 540
     const color = rgbToHex(this.mood.r, this.mood.g, this.mood.b)
     const pulse = bossEnraged && !this.reducedMotion ? 0.055 * Math.sin(time * 3.8) : 0
     const edgeAlpha = clamp01(this.mood.edgeAlpha + pulse)
+    const key = `${width}x${height}-${color}-${Math.round(edgeAlpha * 160)}`
+    if (key === this.lastVignetteKey) return
+    this.lastVignetteKey = key
+    g.clear()
 
-    // 仅压暗屏幕外围约 16% 区域（由外向内叠加平滑渐隐），严格保持中心战场通透明亮
-    const bands = 10
-    const sideDepth = width * 0.16
-    const vertDepth = height * 0.17
+    // 仅压暗屏幕外围约 15% 区域（5 层平滑渐隐并做脏缓存，避免每帧重绘 40 个全屏矩形）
+    const bands = 5
+    const sideDepth = width * 0.15
+    const vertDepth = height * 0.16
     for (let i = 0; i < bands; i += 1) {
       const depthFrac = (i + 1) / bands
-      const layerAlpha = edgeAlpha * 0.095 * (1 - depthFrac * 0.45)
+      const layerAlpha = edgeAlpha * 0.17 * (1 - depthFrac * 0.42)
       const thicknessX = sideDepth * depthFrac
       const thicknessY = vertDepth * depthFrac
       g.fillStyle(color, layerAlpha)
@@ -2126,8 +2127,8 @@ export class SceneAtmosphere {
     }
 
     // 四角柔化暗角，避免矩形压边出现生硬拐角
-    const cornerRx = width * 0.32
-    const cornerRy = height * 0.36
+    const cornerRx = width * 0.30
+    const cornerRy = height * 0.34
     const corners: Array<[number, number]> = [
       [0, 0],
       [width, 0],
@@ -2135,10 +2136,8 @@ export class SceneAtmosphere {
       [width, height],
     ]
     for (const [qx, qy] of corners) {
-      g.fillStyle(color, edgeAlpha * 0.24)
-      g.fillEllipse(qx, qy, cornerRx * 1.45, cornerRy * 1.45)
-      g.fillStyle(color, edgeAlpha * 0.22)
-      g.fillEllipse(qx, qy, cornerRx * 0.85, cornerRy * 0.85)
+      g.fillStyle(color, edgeAlpha * 0.28)
+      g.fillEllipse(qx, qy, cornerRx * 1.25, cornerRy * 1.25)
     }
   }
 
