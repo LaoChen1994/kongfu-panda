@@ -1,0 +1,713 @@
+export type SoundMode = 'menu' | 'battle' | 'boss' | 'shop' | 'paused'
+
+export type SoundEngineOptions = {
+  muted?: boolean
+  volume?: number
+}
+
+type AudioContextConstructor = new () => AudioContext
+
+// 五声音阶频率（宫商角徵羽：C/D/E/G/A，覆盖低中高音区）
+const PENTATONIC_HIGH = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5] as const
+const PENTATONIC_MID = [261.63, 293.66, 329.63, 392.0, 440.0] as const
+
+const MENU_NOTES = [261.63, 329.63, 392.0, 523.25, 587.33, 659.25] as const
+const BATTLE_MELODY = [523.25, 659.25, 587.33, 783.99, 659.25, 523.25, 440.0, 587.33] as const
+const BATTLE_BASS = [130.81, 130.81, 196.0, 146.83] as const
+const BOSS_MELODY = [329.63, 0, 392.0, 293.66, 0, 440.0, 329.63, 261.63] as const
+const BOSS_BASS = [110.0, 110.0, 130.81, 98.0] as const
+const SHOP_MELODY = [261.63, 392.0, 523.25, 587.33, 659.25, 587.33, 523.25, 440.0] as const
+
+const MAX_ACTIVE_SFX_VOICES = 18
+const AMBIENT_BUS_GAIN = 0.34
+
+const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value))
+
+const readInitialMuted = (): boolean => {
+  if (typeof window === 'undefined') return false
+  try {
+    return new URLSearchParams(window.location.search).get('muted') === '1'
+  } catch {
+    return false
+  }
+}
+
+const getAudioContextConstructor = (): AudioContextConstructor | null => {
+  if (typeof globalThis === 'undefined') return null
+  const scope = globalThis as {
+    AudioContext?: AudioContextConstructor
+    webkitAudioContext?: AudioContextConstructor
+  }
+  return scope.AudioContext ?? scope.webkitAudioContext ?? null
+}
+
+export class SoundEngine {
+  private ctx: AudioContext | null = null
+  private masterGain: GainNode | null = null
+  private compressor: DynamicsCompressorNode | null = null
+  private sfxBus: GainNode | null = null
+  private ambientBus: GainNode | null = null
+  private noiseBuffer: AudioBuffer | null = null
+
+  private muted: boolean
+  private volume: number
+  private mode: SoundMode = 'menu'
+  private disposed = false
+  private manuallySuspended = false
+
+  private voiceEndTimes: number[] = []
+  private lastPlayedAt = new Map<string, number>()
+
+  private xpStep = 0
+  private ambientAccum = 0
+  private ambientStep = 0
+  private visibilityListener: (() => void) | null = null
+
+  constructor(options?: SoundEngineOptions) {
+    this.muted = options?.muted ?? readInitialMuted()
+    this.volume = clamp(options?.volume ?? 0.85, 0, 1)
+
+    if (typeof document !== 'undefined') {
+      this.visibilityListener = () => {
+        if (document.hidden) {
+          this.ambientAccum = 0
+          this.duckAmbient(0.03)
+          this.suspendContextSafely()
+        } else if (!this.disposed && !this.muted && !this.manuallySuspended && this.mode !== 'paused') {
+          this.resumeContextSafely()
+        }
+      }
+      document.addEventListener('visibilitychange', this.visibilityListener)
+    }
+  }
+
+  public unlock(): void {
+    if (this.disposed) return
+    if (!this.ctx) {
+      const Ctor = getAudioContextConstructor()
+      if (!Ctor) return
+      try {
+        const ctx = new Ctor()
+        const sfxBus = ctx.createGain()
+        const ambientBus = ctx.createGain()
+        const compressor = ctx.createDynamicsCompressor()
+        const masterGain = ctx.createGain()
+
+        compressor.threshold.value = -12
+        compressor.knee.value = 18
+        compressor.ratio.value = 6
+        compressor.attack.value = 0.004
+        compressor.release.value = 0.16
+
+        sfxBus.gain.value = 1
+        ambientBus.gain.value = this.mode === 'paused' || this.muted ? 0.0001 : AMBIENT_BUS_GAIN
+        masterGain.gain.value = this.muted ? 0.0001 : this.volume
+
+        sfxBus.connect(compressor)
+        ambientBus.connect(compressor)
+        compressor.connect(masterGain)
+        masterGain.connect(ctx.destination)
+
+        this.ctx = ctx
+        this.sfxBus = sfxBus
+        this.ambientBus = ambientBus
+        this.compressor = compressor
+        this.masterGain = masterGain
+        this.noiseBuffer = this.createNoiseBuffer(ctx)
+      } catch {
+        this.ctx = null
+        return
+      }
+    }
+
+    if (!this.muted && !this.manuallySuspended && this.mode !== 'paused' && !this.isDocumentHidden()) {
+      this.resumeContextSafely()
+    }
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted
+    if (muted) {
+      this.ambientAccum = 0
+      this.duckAmbient(0.02)
+      this.updateMasterGain(0.0001, 0.02)
+      return
+    }
+    this.unlock()
+    this.updateMasterGain(Math.max(0.0001, this.volume), 0.03)
+    if (!this.manuallySuspended && this.mode !== 'paused' && !this.isDocumentHidden()) {
+      this.restoreAmbient(0.06)
+      this.resumeContextSafely()
+    }
+  }
+
+  public isMuted(): boolean {
+    return this.muted
+  }
+
+  public setVolume(volume: number): void {
+    this.volume = clamp(Number.isFinite(volume) ? volume : this.volume, 0, 1)
+    if (!this.muted) {
+      this.updateMasterGain(Math.max(0.0001, this.volume), 0.03)
+    }
+  }
+
+  public getVolume(): number {
+    return this.volume
+  }
+
+  public setMode(mode: SoundMode): void {
+    const previous = this.mode
+    this.mode = mode
+    if (mode !== previous) {
+      this.ambientAccum = 0
+      if (mode !== 'paused') this.ambientStep = 0
+    }
+    if (mode === 'paused') {
+      this.duckAmbient(0.025)
+      this.suspendContextSafely()
+      return
+    }
+    if (!this.disposed && !this.muted && !this.manuallySuspended && !this.isDocumentHidden()) {
+      this.restoreAmbient(0.08)
+      this.resumeContextSafely()
+    }
+  }
+
+  public suspend(): void {
+    this.manuallySuspended = true
+    this.ambientAccum = 0
+    this.duckAmbient(0.02)
+    this.suspendContextSafely()
+  }
+
+  public resume(): void {
+    this.manuallySuspended = false
+    if (this.disposed || this.muted || this.mode === 'paused' || this.isDocumentHidden()) return
+    this.unlock()
+    this.restoreAmbient(0.08)
+    this.resumeContextSafely()
+  }
+
+  public playHit(isCrit: boolean, isRanged: boolean): void {
+    const ctx = this.readySfxContext()
+    if (!ctx) return
+    const key = isCrit ? 'hit-crit' : 'hit'
+    if (!this.canPlay(ctx, key, isCrit ? 75 : 48, isCrit ? 2 : 1)) return
+
+    const now = ctx.currentTime
+    if (isRanged) {
+      this.spawnTone(ctx, this.sfxBus, now, 'triangle', isCrit ? 820 : 640, isCrit ? 320 : 340, 0.055, isCrit ? 0.1 : 0.065)
+      this.spawnNoise(ctx, this.sfxBus, now, 0.032, 'bandpass', 2400, 1400, 2.2, isCrit ? 0.09 : 0.055)
+    } else {
+      // 短促木鱼敲击与杖风呼声
+      this.spawnTone(ctx, this.sfxBus, now, 'triangle', isCrit ? 360 : 285, isCrit ? 120 : 135, 0.065, isCrit ? 0.12 : 0.085)
+      this.spawnNoise(ctx, this.sfxBus, now, 0.048, 'bandpass', 1250, 720, 1.4, isCrit ? 0.095 : 0.065)
+    }
+
+    if (isCrit) {
+      // 暴击附加清亮铜锣/铜磬泛音
+      this.spawnTone(ctx, this.sfxBus, now, 'sine', 1046.5, 1020, 0.18, 0.08)
+      this.spawnTone(ctx, this.sfxBus, now + 0.008, 'triangle', 1567.98, 1520, 0.14, 0.045)
+    }
+  }
+
+  public playKill(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'kill', 55, 2)) return
+    const now = ctx.currentTime
+    // 竹筒轻破声：空心共振下滑 + 短促木响
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 385, 155, 0.085, 0.09)
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 620, 260, 0.055, 0.045)
+    this.spawnNoise(ctx, this.sfxBus, now, 0.045, 'bandpass', 960, 540, 2.4, 0.065)
+  }
+
+  public playPlayerHurt(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'player-hurt', 120, 2)) return
+    const now = ctx.currentTime
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 138, 48, 0.18, 0.22)
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 210, 76, 0.12, 0.09)
+    this.spawnNoise(ctx, this.sfxBus, now, 0.13, 'lowpass', 420, 180, 1.0, 0.14)
+  }
+
+  public playDash(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'dash', 160, 2)) return
+    const now = ctx.currentTime
+    // 竹叶疾风呼啸
+    this.spawnNoise(ctx, this.sfxBus, now, 0.2, 'bandpass', 420, 1950, 1.5, 0.11)
+    this.spawnNoise(ctx, this.sfxBus, now + 0.05, 0.14, 'bandpass', 1700, 520, 1.8, 0.065)
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 490, 880, 0.09, 0.028)
+  }
+
+  public playCoin(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'coin', 60, 2)) return
+    const now = ctx.currentTime
+    const jitter = 0.94 + Math.random() * 0.12
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 1318.51 * jitter, 1318.51 * jitter, 0.11, 0.06)
+    this.spawnTone(ctx, this.sfxBus, now + 0.032, 'sine', 1975.53 * jitter, 1950 * jitter, 0.14, 0.05)
+  }
+
+  public playHeal(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'heal', 120, 3)) return
+    const now = ctx.currentTime
+    const notes = [523.25, 659.25, 783.99] as const
+    notes.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + index * 0.052, 'sine', freq, freq * 1.004, 0.34, 0.065, 2200)
+    })
+  }
+
+  public playXp(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'xp', 85, 1)) return
+    const now = ctx.currentTime
+    const freq = PENTATONIC_HIGH[this.xpStep % 5]
+    this.xpStep = (this.xpStep + 1) % 5
+    const tilt = 0.985 + Math.random() * 0.03
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', freq * tilt, freq * tilt * 1.01, 0.095, 0.042, 2600)
+  }
+
+  public playLevelUp(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'level-up', 220, 4)) return
+    const now = ctx.currentTime
+    PENTATONIC_HIGH.forEach((freq, index) => {
+      const start = now + index * 0.052
+      this.spawnTone(ctx, this.sfxBus, start, 'triangle', freq, freq, 0.32, 0.075, 2800)
+      this.spawnTone(ctx, this.sfxBus, start, 'sine', freq * 2, freq * 2, 0.2, 0.022, 3600)
+    })
+  }
+
+  public playShopBuy(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'shop-buy', 45, 2)) return
+    const now = ctx.currentTime
+    // 算珠轻拨 + 铜扣清响
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 783.99, 690, 0.045, 0.08)
+    this.spawnTone(ctx, this.sfxBus, now + 0.055, 'sine', 1046.5, 1046.5, 0.2, 0.085)
+    this.spawnTone(ctx, this.sfxBus, now + 0.055, 'triangle', 1567.98, 1567.98, 0.14, 0.035)
+  }
+
+  public playShopRefresh(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'shop-refresh', 55, 2)) return
+    const now = ctx.currentTime
+    // 纸卷轻翻沙沙声
+    this.spawnNoise(ctx, this.sfxBus, now, 0.095, 'bandpass', 1500, 2700, 1.3, 0.085)
+    this.spawnNoise(ctx, this.sfxBus, now + 0.06, 0.085, 'bandpass', 1800, 950, 1.5, 0.065)
+    this.spawnTone(ctx, this.sfxBus, now + 0.02, 'triangle', 440, 320, 0.04, 0.045)
+  }
+
+  public playShopLock(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'shop-lock', 45, 2)) return
+    const now = ctx.currentTime
+    // 机关木扣轻响
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 540, 260, 0.036, 0.095)
+    this.spawnTone(ctx, this.sfxBus, now + 0.018, 'sine', 1480, 1380, 0.045, 0.04)
+  }
+
+  public playShieldBreak(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'shield-break', 150, 4)) return
+    const now = ctx.currentTime
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 185, 48, 0.34, 0.2)
+    this.spawnNoise(ctx, this.sfxBus, now, 0.22, 'bandpass', 2400, 680, 1.2, 0.14)
+    this.spawnTone(ctx, this.sfxBus, now + 0.015, 'triangle', 880, 740, 0.28, 0.06)
+    this.spawnTone(ctx, this.sfxBus, now + 0.04, 'sine', 1174.66, 1090, 0.24, 0.048)
+    this.spawnTone(ctx, this.sfxBus, now + 0.065, 'sine', 1567.98, 1480, 0.22, 0.036)
+  }
+
+  public playEvolution(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'evolution', 250, 5)) return
+    const now = ctx.currentTime
+    // 金钟长鸣 + 恢弘五声和弦
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 261.63, 261.63, 1.15, 0.14, 1800)
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 523.25, 521.0, 0.95, 0.075, 2200)
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 783.99, 780.0, 0.85, 0.055)
+    PENTATONIC_HIGH.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + 0.04 + index * 0.06, 'triangle', freq, freq, 0.62, 0.058, 3000)
+    })
+  }
+
+  public playBossRoar(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'boss-roar', 350, 4)) return
+    const now = ctx.currentTime
+    // 低频太鼓震鸣 + 妖雾低吟
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 118, 40, 0.72, 0.26)
+    this.spawnNoise(ctx, this.sfxBus, now, 0.55, 'lowpass', 240, 88, 1.2, 0.16)
+    this.spawnTone(ctx, this.sfxBus, now + 0.04, 'sawtooth', 132, 92, 0.78, 0.07, 360)
+    this.spawnTone(ctx, this.sfxBus, now + 0.06, 'sawtooth', 136.5, 95, 0.74, 0.055, 340)
+  }
+
+  public playBossHazard(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'boss-hazard', 180, 2)) return
+    const now = ctx.currentTime
+    // 警示木铎双敲
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 440, 392, 0.085, 0.11, 1800)
+    this.spawnTone(ctx, this.sfxBus, now + 0.095, 'triangle', 587.33, 523.25, 0.11, 0.11, 2100)
+  }
+
+  public playWaveStart(wave: number): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'wave-start', 260, 4)) return
+    const now = ctx.currentTime
+    const clampedWave = clamp(Math.floor(wave || 1), 1, 10)
+    const intensity = 0.75 + clampedWave * 0.025
+    // 战鼓启阵声
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 128, 54, 0.28, 0.19 * intensity)
+    this.spawnTone(ctx, this.sfxBus, now + 0.16, 'sine', 142, 50, 0.36, 0.22 * intensity)
+    this.spawnNoise(ctx, this.sfxBus, now + 0.16, 0.16, 'lowpass', 380, 140, 1.0, 0.09)
+    if (clampedWave >= 10) {
+      this.spawnTone(ctx, this.sfxBus, now + 0.32, 'sawtooth', 110, 98, 0.7, 0.06, 420)
+      this.spawnTone(ctx, this.sfxBus, now + 0.32, 'sine', 220, 218, 0.72, 0.09, 1400)
+    } else {
+      const accent = PENTATONIC_HIGH[(clampedWave - 1) % 5]
+      this.spawnTone(ctx, this.sfxBus, now + 0.2, 'triangle', accent, accent, 0.38, 0.065, 2200)
+    }
+  }
+
+  public playSelectHero(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'select-hero', 80, 3)) return
+    const now = ctx.currentTime
+    const chord = [261.63, 392.0, 523.25, 659.25] as const
+    chord.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + index * 0.036, 'triangle', freq, freq, 0.34, 0.075, 2400)
+    })
+  }
+
+  public playVictory(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'victory', 400, 6)) return
+    const now = ctx.currentTime
+    const fanfare = [523.25, 659.25, 783.99, 880.0, 1046.5] as const
+    fanfare.forEach((freq, index) => {
+      const start = now + index * 0.11
+      this.spawnTone(ctx, this.sfxBus, start, 'triangle', freq, freq, 0.48, 0.09, 2800)
+      this.spawnTone(ctx, this.sfxBus, start, 'sine', freq * 2, freq * 2, 0.28, 0.025, 3800)
+    })
+    const finale = now + 0.58
+    for (const freq of [261.63, 392.0, 523.25, 659.25]) {
+      this.spawnTone(ctx, this.sfxBus, finale, 'sine', freq, freq, 1.05, 0.065, 2200)
+    }
+  }
+
+  public playDefeat(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'defeat', 400, 5)) return
+    const now = ctx.currentTime
+    // 苍凉古琴收尾：慢板下行五声吟揉
+    const phrase = [440.0, 392.0, 329.63, 293.66, 220.0] as const
+    phrase.forEach((freq, index) => {
+      const start = now + index * 0.22
+      const isLast = index === phrase.length - 1
+      this.spawnTone(ctx, this.sfxBus, start, 'triangle', freq, freq * (isLast ? 0.94 : 0.985), isLast ? 1.1 : 0.46, isLast ? 0.11 : 0.075, 1100)
+    })
+  }
+
+  public updateAmbient(dt: number, active: boolean): void {
+    if (!active || this.disposed || this.muted || this.manuallySuspended || this.mode === 'paused' || this.isDocumentHidden()) {
+      this.ambientAccum = 0
+      this.duckAmbient(0.04)
+      return
+    }
+    const ctx = this.ctx
+    if (!ctx || !this.ambientBus || ctx.state !== 'running') return
+
+    const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1)
+    this.restoreAmbient(0.15)
+    this.ambientAccum += safeDt
+
+    const stepInterval = this.mode === 'boss' ? 0.227 : this.mode === 'battle' ? 0.268 : this.mode === 'shop' ? 0.357 : 0.72
+    if (this.ambientAccum < stepInterval) return
+    this.ambientAccum -= stepInterval
+    if (this.ambientAccum > stepInterval) this.ambientAccum = 0
+
+    const now = ctx.currentTime
+    const step = this.ambientStep
+    this.ambientStep = (this.ambientStep + 1) % 32
+
+    if (this.mode === 'menu') {
+      if (step % 2 === 0) {
+        const note = MENU_NOTES[(step / 2 + Math.floor(step / 8)) % MENU_NOTES.length]
+        this.spawnTone(ctx, this.ambientBus, now, 'sine', note, note, 1.35, 0.055, 1400, false)
+      }
+      return
+    }
+
+    if (this.mode === 'shop') {
+      const note = SHOP_MELODY[step % SHOP_MELODY.length]
+      this.spawnTone(ctx, this.ambientBus, now, 'triangle', note, note, 0.62, 0.05, 1300, false)
+      if (step % 4 === 0) {
+        this.spawnTone(ctx, this.ambientBus, now, 'sine', step % 8 === 0 ? 130.81 : 196.0, step % 8 === 0 ? 130.81 : 196.0, 1.15, 0.045, 700, false)
+      }
+      return
+    }
+
+    if (this.mode === 'boss') {
+      // 紧张低鼓与暗调五声拨弦
+      if (step % 2 === 0) {
+        const accent = step % 4 === 0
+        this.spawnTone(ctx, this.ambientBus, now, 'sine', accent ? 102 : 84, 42, accent ? 0.24 : 0.16, accent ? 0.16 : 0.1, 420, false)
+      }
+      if (step % 4 === 0) {
+        const bass = BOSS_BASS[Math.floor(step / 4) % BOSS_BASS.length]
+        this.spawnTone(ctx, this.ambientBus, now, 'triangle', bass, bass * 0.99, 0.42, 0.06, 520, false)
+      }
+      const melodyNote = BOSS_MELODY[step % BOSS_MELODY.length]
+      if (melodyNote > 0 && step % 2 === 1) {
+        this.spawnTone(ctx, this.ambientBus, now, 'triangle', melodyNote, melodyNote, 0.26, 0.04, 1500, false)
+      }
+      return
+    }
+
+    // battle：轻盈克制的五声古筝 + 轻木鱼
+    if (step % 4 === 0) {
+      this.spawnTone(ctx, this.ambientBus, now, 'triangle', 392, 260, 0.036, 0.048, 1200, false)
+    } else if (step % 4 === 2) {
+      this.spawnTone(ctx, this.ambientBus, now, 'triangle', 523.25, 360, 0.028, 0.03, 1400, false)
+    }
+    if (step % 8 === 0) {
+      const bass = BATTLE_BASS[Math.floor(step / 8) % BATTLE_BASS.length]
+      this.spawnTone(ctx, this.ambientBus, now, 'sine', bass, bass, 0.9, 0.052, 680, false)
+    }
+    if (step % 2 === 0 && step % 16 !== 14) {
+      const note = BATTLE_MELODY[(step / 2) % BATTLE_MELODY.length]
+      const fallback = PENTATONIC_MID[(step / 2) % PENTATONIC_MID.length]
+      this.spawnTone(ctx, this.ambientBus, now, 'triangle', step < 16 ? note : fallback, step < 16 ? note : fallback, 0.34, 0.038, 1600, false)
+    }
+  }
+
+  public dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.ambientAccum = 0
+    this.voiceEndTimes = []
+    this.lastPlayedAt.clear()
+
+    if (this.visibilityListener && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityListener)
+      this.visibilityListener = null
+    }
+
+    try { this.sfxBus?.disconnect() } catch { /* ignore */ }
+    try { this.ambientBus?.disconnect() } catch { /* ignore */ }
+    try { this.compressor?.disconnect() } catch { /* ignore */ }
+    try { this.masterGain?.disconnect() } catch { /* ignore */ }
+
+    const ctx = this.ctx
+    this.ctx = null
+    this.sfxBus = null
+    this.ambientBus = null
+    this.compressor = null
+    this.masterGain = null
+    this.noiseBuffer = null
+
+    if (ctx && ctx.state !== 'closed') {
+      try {
+        void ctx.close().catch(() => { /* ignore */ })
+      } catch { /* ignore */ }
+    }
+  }
+
+  private readySfxContext(allowWhenPaused = false): AudioContext | null {
+    if (this.disposed || this.muted || this.manuallySuspended || this.isDocumentHidden()) return null
+    if (!allowWhenPaused && this.mode === 'paused') return null
+    const ctx = this.ctx
+    if (!ctx || !this.sfxBus || ctx.state !== 'running') return null
+    return ctx
+  }
+
+  private canPlay(ctx: AudioContext, key: string, cooldownMs: number, neededVoices: number): boolean {
+    const nowSec = ctx.currentTime
+    const nowMs = nowSec * 1000
+    const previous = this.lastPlayedAt.get(key)
+    if (previous !== undefined && nowMs - previous < cooldownMs) return false
+    this.voiceEndTimes = this.voiceEndTimes.filter((endTime) => endTime > nowSec)
+    if (this.voiceEndTimes.length + neededVoices > MAX_ACTIVE_SFX_VOICES) return false
+    this.lastPlayedAt.set(key, nowMs)
+    return true
+  }
+
+  private spawnTone(
+    ctx: AudioContext,
+    destination: GainNode | null,
+    startTime: number,
+    type: OscillatorType,
+    startFreq: number,
+    endFreq: number,
+    duration: number,
+    peakGain: number,
+    filterFreq?: number,
+    trackSfxVoice = true,
+  ): void {
+    if (!destination) return
+    const endTime = startTime + duration + 0.02
+    if (trackSfxVoice) this.voiceEndTimes.push(endTime)
+
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    let filter: BiquadFilterNode | null = null
+
+    osc.type = type
+    osc.frequency.setValueAtTime(Math.max(24, startFreq), startTime)
+    if (Math.abs(endFreq - startFreq) > 0.5) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(24, endFreq), startTime + duration)
+    }
+
+    gain.gain.setValueAtTime(0.0001, startTime)
+    gain.gain.linearRampToValueAtTime(Math.max(0.0002, peakGain), startTime + Math.min(0.008, duration * 0.2))
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration)
+
+    if (filterFreq !== undefined) {
+      filter = ctx.createBiquadFilter()
+      filter.type = 'lowpass'
+      filter.frequency.setValueAtTime(filterFreq, startTime)
+      osc.connect(filter)
+      filter.connect(gain)
+    } else {
+      osc.connect(gain)
+    }
+    gain.connect(destination)
+
+    osc.onended = () => {
+      try { osc.disconnect() } catch { /* ignore */ }
+      try { filter?.disconnect() } catch { /* ignore */ }
+      try { gain.disconnect() } catch { /* ignore */ }
+    }
+
+    try {
+      osc.start(startTime)
+      osc.stop(endTime)
+    } catch {
+      try { osc.disconnect() } catch { /* ignore */ }
+      try { filter?.disconnect() } catch { /* ignore */ }
+      try { gain.disconnect() } catch { /* ignore */ }
+    }
+  }
+
+  private spawnNoise(
+    ctx: AudioContext,
+    destination: GainNode | null,
+    startTime: number,
+    duration: number,
+    filterType: BiquadFilterType,
+    startFreq: number,
+    endFreq: number,
+    q: number,
+    peakGain: number,
+  ): void {
+    if (!destination || !this.noiseBuffer) return
+    const endTime = startTime + duration + 0.02
+    this.voiceEndTimes.push(endTime)
+
+    const source = ctx.createBufferSource()
+    source.buffer = this.noiseBuffer
+    const filter = ctx.createBiquadFilter()
+    filter.type = filterType
+    filter.Q.value = q
+    filter.frequency.setValueAtTime(Math.max(40, startFreq), startTime)
+    if (Math.abs(endFreq - startFreq) > 1) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), startTime + duration)
+    }
+
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0.0001, startTime)
+    gain.gain.linearRampToValueAtTime(Math.max(0.0002, peakGain), startTime + Math.min(0.006, duration * 0.25))
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration)
+
+    source.connect(filter)
+    filter.connect(gain)
+    gain.connect(destination)
+
+    source.onended = () => {
+      try { source.disconnect() } catch { /* ignore */ }
+      try { filter.disconnect() } catch { /* ignore */ }
+      try { gain.disconnect() } catch { /* ignore */ }
+    }
+
+    try {
+      const maxOffset = Math.max(0, this.noiseBuffer.duration - duration - 0.05)
+      const offset = Math.random() * maxOffset
+      source.start(startTime, offset, duration + 0.02)
+    } catch {
+      try { source.disconnect() } catch { /* ignore */ }
+      try { filter.disconnect() } catch { /* ignore */ }
+      try { gain.disconnect() } catch { /* ignore */ }
+    }
+  }
+
+  private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    const length = Math.max(1, Math.floor(ctx.sampleRate * 1.0))
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate)
+    const data = buffer.getChannelData(0)
+    // 温和白噪（轻度低通平滑，听感更近竹风与宣纸）
+    let last = 0
+    for (let index = 0; index < length; index += 1) {
+      const white = Math.random() * 2 - 1
+      last = last * 0.35 + white * 0.65
+      data[index] = last
+    }
+    return buffer
+  }
+
+  private updateMasterGain(target: number, rampSeconds: number): void {
+    if (!this.ctx || !this.masterGain) return
+    const now = this.ctx.currentTime
+    try {
+      this.masterGain.gain.cancelScheduledValues(now)
+      this.masterGain.gain.setTargetAtTime(target, now, Math.max(0.005, rampSeconds / 3))
+    } catch {
+      this.masterGain.gain.value = target
+    }
+  }
+
+  private duckAmbient(rampSeconds: number): void {
+    if (!this.ctx || !this.ambientBus) return
+    const now = this.ctx.currentTime
+    try {
+      this.ambientBus.gain.cancelScheduledValues(now)
+      this.ambientBus.gain.setTargetAtTime(0.0001, now, Math.max(0.005, rampSeconds / 3))
+    } catch {
+      this.ambientBus.gain.value = 0.0001
+    }
+  }
+
+  private restoreAmbient(rampSeconds: number): void {
+    if (!this.ctx || !this.ambientBus) return
+    const now = this.ctx.currentTime
+    try {
+      this.ambientBus.gain.cancelScheduledValues(now)
+      this.ambientBus.gain.setTargetAtTime(AMBIENT_BUS_GAIN, now, Math.max(0.01, rampSeconds / 3))
+    } catch {
+      this.ambientBus.gain.value = AMBIENT_BUS_GAIN
+    }
+  }
+
+  private suspendContextSafely(): void {
+    if (!this.ctx || this.ctx.state !== 'running') return
+    try {
+      void this.ctx.suspend().catch(() => { /* ignore */ })
+    } catch { /* ignore */ }
+  }
+
+  private resumeContextSafely(): void {
+    if (!this.ctx || this.ctx.state !== 'suspended') return
+    try {
+      void this.ctx.resume().catch(() => { /* 下一次用户操作再尝试恢复 */ })
+    } catch { /* ignore */ }
+  }
+
+  private isDocumentHidden(): boolean {
+    return typeof document !== 'undefined' && document.hidden
+  }
+}
+
+export const soundEngine = new SoundEngine()
