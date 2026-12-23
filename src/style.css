@@ -3035,23 +3035,23 @@ html[data-reduced-motion="true"] #wave-time.stats-urgent { animation: none; }
   .boss-bar { top: 62px; width: min(360px, 52%); padding: 6px 12px 8px; }
   .boss-bar b { font-size: 16px; }
   .wave-banner {
-    top: 58px;
-    padding: 6px 24px 7px;
+    top: 56px;
+    padding: 5px 22px 6px;
     gap: 2px;
   }
-  .playfield:has(#onboarding-hint:not([hidden])) .wave-banner { top: 112px; }
-  .wave-banner strong { font-size: 20px; }
+  .playfield:has(#onboarding-hint:not([hidden])) .wave-banner { top: 96px; padding: 4px 20px 5px; }
+  .wave-banner strong { font-size: 19px; }
   .wave-banner span { font-size: 13px; }
   .boss-announcement { top: 66px; padding: 7px 24px 8px; }
   .boss-announcement strong { font-size: 22px; }
   .pause-actions kbd, .result-actions kbd, .choice-card kbd, .shop-card kbd { display: none; }
   .onboarding-hint {
-    top: max(58px, calc(env(safe-area-inset-top) + 52px));
+    top: max(48px, calc(env(safe-area-inset-top) + 46px));
     left: auto;
     right: max(8px, env(safe-area-inset-right));
     transform: none;
     width: min(380px, calc(100% - 248px));
-    padding: 5px 8px 5px 12px;
+    padding: 4px 8px 4px 12px;
   }
   .playfield:has(#onboarding-hint:not([hidden])) .weapon-strip { visibility: hidden; }
 

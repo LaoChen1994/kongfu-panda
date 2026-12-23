@@ -350,7 +350,8 @@ class BattleScene extends Phaser.Scene {
 
   private renderOnboarding = (): void => {
     const hint = document.querySelector<HTMLElement>('#onboarding-hint')!
-    hint.hidden = onboardingStep >= 4 || this.loading || this.paused || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory
+    const hasBoss = this.state.enemies.some((enemy) => enemy.kind === 'boss')
+    hint.hidden = onboardingStep >= 4 || this.loading || this.paused || hasBoss || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory
     if (hint.hidden) return
     const mobileLayout = matchMedia('(max-width: 960px) and (orientation: landscape)').matches
     const mode = `${locale}-${onboardingStep}-${mobileLayout}`
