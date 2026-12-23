@@ -196,9 +196,10 @@ if (itemIconsContainer && itemTooltipEl && playfieldEl) {
     itemTooltipEl.hidden = false
     const pf = playfieldEl.getBoundingClientRect()
     const rect = tile.getBoundingClientRect()
-    const tipW = itemTooltipEl.offsetWidth || 220
+    const panelRect = tile.closest<HTMLElement>('.build-panel')?.getBoundingClientRect() ?? rect
+    const tipW = itemTooltipEl.offsetWidth || 240
     const left = Math.max(12, Math.min(pf.width - tipW - 12, rect.left - pf.left + rect.width / 2 - tipW / 2))
-    const bottom = Math.max(12, pf.bottom - rect.top + 10)
+    const bottom = Math.max(12, pf.bottom - panelRect.top + 10)
     itemTooltipEl.style.left = `${Math.round(left)}px`
     itemTooltipEl.style.bottom = `${Math.round(bottom)}px`
   }
@@ -1045,7 +1046,7 @@ class BattleScene extends Phaser.Scene {
       const signature = signatureWeapons[characters[this.state.characterId].weaponId]
       const signatureRow = document.createElement('div')
       signatureRow.className = `shop-weapon signature-weapon${this.state.signatureWeaponEvolved ? ' evolved' : ''}`
-      signatureRow.innerHTML = `<img src="${import.meta.env.BASE_URL}${this.state.signatureWeaponEvolved ? signature.evolution.image : signature.image}" alt=""><span><strong>${this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(signature.name)} · ${this.state.signatureWeaponEvolved ? t('已觉醒') : `Lv.${this.state.signatureWeaponLevel}`}</strong><small>${getWeaponDetails(this.state, characters[this.state.characterId].weaponId)}</small></span>`
+      signatureRow.innerHTML = `<img src="${import.meta.env.BASE_URL}${this.state.signatureWeaponEvolved ? signature.evolution.image : signature.image}" alt=""><strong>${this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(signature.name)} · ${this.state.signatureWeaponEvolved ? t('已觉醒') : `Lv.${this.state.signatureWeaponLevel}`}</strong><small>${getWeaponDetails(this.state, characters[this.state.characterId].weaponId)}</small>`
       shopWeapons.append(signatureRow)
       const ownedWeaponIds = weaponIds.filter((id) => (this.state.weaponLevels[id] ?? 0) > 0)
       if (ownedWeaponIds.length === 0) shopWeapons.insertAdjacentHTML('beforeend', `<p>${t('尚未获得通用武器')}</p>`)
@@ -1055,7 +1056,7 @@ class BattleScene extends Phaser.Scene {
         const row = document.createElement('div')
         const sellButton = document.createElement('button')
         row.className = 'shop-weapon'
-        row.innerHTML = `<img src="${import.meta.env.BASE_URL}${weapon.image}" alt=""><span><strong>${t(weapon.name)} · Lv.${level}</strong><small>${getWeaponDetails(this.state, id)}</small></span>`
+        row.innerHTML = `<img src="${import.meta.env.BASE_URL}${weapon.image}" alt=""><strong>${t(weapon.name)} · Lv.${level}</strong><small>${getWeaponDetails(this.state, id)}</small>`
         sellButton.type = 'button'
         sellButton.textContent = t('出售 +{0}', Math.floor(weapon.price * level * 0.6))
         sellButton.addEventListener('click', () => {
