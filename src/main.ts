@@ -10,6 +10,9 @@ import { isSignatureWeaponId, isWeaponId, signatureWeapons, weaponIds, weapons }
 import { getBuildSummary, getWeaponDetails } from './build-presentation.js'
 import { parseBattleRecords } from './records.js'
 import { PokiSession } from './poki.js'
+import { SceneAtmosphere, SHADOW_DEPTH } from './game/render/scene-fx.js'
+import { soundEngine } from './game/audio/sfx.js'
+import { BOSS_COPY, HERO_MOTTOS, WAVE_BANNERS, getCritCallout, getDamageTextMotion, type DamageTextMotion } from './game/ui/flavor.js'
 
 const poki = new PokiSession()
 const pokiBuild = import.meta.env.MODE === 'poki'
@@ -85,7 +88,62 @@ const pauseContinue = document.querySelector<HTMLButtonElement>('#pause-continue
 const pauseRestart = document.querySelector<HTMLButtonElement>('#pause-restart')!
 const settingShake = document.querySelector<HTMLInputElement>('#setting-shake')!
 const settingReducedMotion = document.querySelector<HTMLInputElement>('#setting-reduced-motion')!
+const settingMute = document.querySelector<HTMLInputElement>('#setting-mute')
+const soundToggle = document.querySelector<HTMLButtonElement>('#sound-toggle')
+const desktopPause = document.querySelector<HTMLButtonElement>('#desktop-pause')
 const settingsStatus = document.querySelector<HTMLElement>('#settings-status')!
+const hudHeroPortrait = document.querySelector<HTMLImageElement>('#hud-hero-portrait')
+const loadingMotto = document.querySelector<HTMLElement>('#loading-motto')
+const waveBannerEl = document.querySelector<HTMLElement>('#wave-banner')
+const healthTrailEl = document.querySelector<HTMLElement>('#health-trail')
+const bossTrailEl = document.querySelector<HTMLElement>('#boss-trail')
+const healthCardEl = document.querySelector<HTMLElement>('.health-card')
+let savedMuted: boolean | null = null
+try {
+  const rawMuted = localStorage.getItem('panda-sound-muted')
+  if (rawMuted === 'true' || rawMuted === 'false') savedMuted = rawMuted === 'true'
+} catch { /* 无痕模式回退默认值 */ }
+if (new URLSearchParams(window.location.search).get('muted') === '1') savedMuted = true
+if (savedMuted !== null) soundEngine.setMuted(savedMuted)
+const syncAudioControls = (): void => {
+  const muted = soundEngine.isMuted()
+  if (soundToggle) {
+    soundToggle.hidden = false
+    soundToggle.setAttribute('aria-pressed', String(muted))
+    soundToggle.classList.toggle('muted', muted)
+  }
+  if (settingMute) {
+    settingMute.checked = muted
+    const label = settingMute.closest<HTMLElement>('.pause-setting-mute')
+    if (label) label.hidden = false
+  }
+}
+const setAudioMuted = (muted: boolean): void => {
+  soundEngine.unlock()
+  soundEngine.setMuted(muted)
+  try { localStorage.setItem('panda-sound-muted', String(muted)) } catch { /* 会话内生效 */ }
+  syncAudioControls()
+  if (!muted) soundEngine.playShopLock()
+}
+if (soundToggle) soundToggle.addEventListener('click', () => {
+  setAudioMuted(!soundEngine.isMuted())
+  soundToggle.blur()
+})
+if (settingMute) settingMute.addEventListener('change', () => setAudioMuted(settingMute.checked))
+if (desktopPause) desktopPause.hidden = false
+syncAudioControls()
+
+const upgradeCrestSvg = (id: string): string => {
+  const paths: Record<string, string> = {
+    power: '<path d="M5 19L19 5M14 5h5v5M7 13l4 4M4 16l4 4"/>',
+    haste: '<path d="M13 3L5 14h6l-1 7 9-11h-6l1-7z"/>',
+    vitality: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/><path d="M12 8v6M9 11h6"/>',
+    footwork: '<path d="M3 10h11a3 3 0 1 0-3-3M2 14h16a3 3 0 1 1-3 3M5 18h8"/>',
+    'wide-sweep': '<path d="M4 18A14 14 0 0 1 18 4"/><path d="M8 19A11 11 0 0 1 19 8"/><path d="M14 4h4v4"/>',
+    'leaf-volley': '<path d="M4 20c2-7 8-12 16-14-2 8-7 14-14 16"/><path d="M9 11l-5-1 3-3M14 15l1 5 3-3"/>',
+  }
+  return `<span class="choice-crest" aria-hidden="true"><svg viewBox="0 0 24 24">${paths[id] ?? paths.power}</svg></span>`
+}
 const mobileControls = document.querySelector<HTMLElement>('#mobile-controls')!
 const mobileJoystick = document.querySelector<HTMLElement>('#mobile-joystick')!
 const mobileJoystickStick = mobileJoystick.querySelector<HTMLElement>('span')!
@@ -122,6 +180,38 @@ document.querySelector<HTMLElement>('.pause-settings')!.addEventListener('change
     settingsStatus.textContent = t('浏览器未允许保存，本次设置仍会生效')
   }
 })
+const itemIconsContainer = document.querySelector<HTMLElement>('#item-icons')
+const itemTooltipEl = document.querySelector<HTMLElement>('#item-tooltip')
+const playfieldEl = document.querySelector<HTMLElement>('.playfield')
+if (itemIconsContainer && itemTooltipEl && playfieldEl) {
+  const showItemTip = (target: EventTarget | null) => {
+    const tile = target instanceof HTMLElement ? target.closest<HTMLElement>('.item-detail') : null
+    if (!tile) return
+    const tipTitle = tile.dataset.tipTitle ?? ''
+    const tipRarity = tile.dataset.tipRarity ?? ''
+    const tipDesc = tile.dataset.tipDesc ?? ''
+    if (!tipTitle) return
+    itemTooltipEl.dataset.rarity = tile.dataset.rarity ?? ''
+    itemTooltipEl.innerHTML = `<small>${tipRarity}</small><strong>${tipTitle}</strong><span>${tipDesc}</span>`
+    itemTooltipEl.hidden = false
+    const pf = playfieldEl.getBoundingClientRect()
+    const rect = tile.getBoundingClientRect()
+    const panelRect = tile.closest<HTMLElement>('.build-panel')?.getBoundingClientRect() ?? rect
+    const tipW = itemTooltipEl.offsetWidth || 240
+    const left = Math.max(12, Math.min(pf.width - tipW - 12, rect.left - pf.left + rect.width / 2 - tipW / 2))
+    const bottom = Math.max(12, pf.bottom - panelRect.top + 10)
+    itemTooltipEl.style.left = `${Math.round(left)}px`
+    itemTooltipEl.style.bottom = `${Math.round(bottom)}px`
+  }
+  const hideItemTip = () => { itemTooltipEl.hidden = true }
+  itemIconsContainer.addEventListener('mouseover', (e) => showItemTip(e.target))
+  itemIconsContainer.addEventListener('focusin', (e) => showItemTip(e.target))
+  itemIconsContainer.addEventListener('mouseout', (e) => {
+    const related = e.relatedTarget instanceof HTMLElement ? e.relatedTarget.closest('.item-detail') : null
+    if (!related) hideItemTip()
+  })
+  itemIconsContainer.addEventListener('focusout', hideItemTip)
+}
 const buildStatFields = [
   { key: 'maxHp', label: '生命上限', scale: 1, unit: '' },
   { key: 'shieldPower', label: '护盾效果·石墨', scale: 100, unit: '%' },
@@ -178,6 +268,8 @@ const animationSets = [
 class BattleScene extends Phaser.Scene {
   private state = createGameState(crypto.getRandomValues(new Uint32Array(1))[0], selectedCharacter)
   private actorGraphics!: Phaser.GameObjects.Graphics
+  private shadowGraphics!: Phaser.GameObjects.Graphics
+  private atmosphere!: SceneAtmosphere
   private playerSprite!: Phaser.GameObjects.Sprite
   private enemySprites = new Map<number, Phaser.GameObjects.Sprite>()
   private xpDropSprites = new Map<number, Phaser.GameObjects.Image>()
@@ -193,15 +285,26 @@ class BattleScene extends Phaser.Scene {
   private turretSprites = new Map<number, Phaser.GameObjects.Image>()
   private bladeSprites = new Map<number, Phaser.GameObjects.Image>()
   private dragonSweepSprites = new Map<number, Phaser.GameObjects.Image>()
-  private effectTexts = new Map<number, Phaser.GameObjects.Text>()
+  private slashArcSprites = new Map<number, Phaser.GameObjects.Image>()
+  private effectTexts = new Map<number, { text: Phaser.GameObjects.Text; motion: DamageTextMotion; age: number; startX: number; startY: number }>()
   private seenEffects = new Set<number>()
+  private trackedDrops = new Map<number, { kind: 'xp' | 'coin' | 'heal'; x: number; y: number; value: number }>()
+  private seenHazardTriggeredIds = new Set<number>()
+  private healthTrailPct = 100
+  private bossTrailPct = 100
+  private afterimageTimer = 0
+  private waveBannerWave = 0
+  private waveBannerTimer = 0
+  private waveBannerKeys: { titleKey: string; subtitleKey: string; tone: 'jade' | 'amber' | 'violet' | 'crimson' } | null = null
+  private waveBannerLocale = ''
+  private lastBossPhase = 1
+  private lastBossEnraged = false
+  private lastLowHpPulse = 0
   private keys!: Record<'up' | 'down' | 'left' | 'right' | 'w' | 'a' | 's' | 'd', Phaser.Input.Keyboard.Key>
   private paused = false
   private adTransition = false
   private dashQueued = false
   private overlayMode = ''
-  private audioContext?: AudioContext
-  private lastHitSound = 0
   private lastAttackId = 0
   private lastPlayerProjectileId = 0
   private weaponHudMode = ''
@@ -247,7 +350,8 @@ class BattleScene extends Phaser.Scene {
 
   private renderOnboarding = (): void => {
     const hint = document.querySelector<HTMLElement>('#onboarding-hint')!
-    hint.hidden = onboardingStep >= 4 || this.loading || this.paused || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory
+    const hasBoss = this.state.enemies.some((enemy) => enemy.kind === 'boss')
+    hint.hidden = onboardingStep >= 4 || this.loading || this.paused || hasBoss || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory
     if (hint.hidden) return
     const mobileLayout = matchMedia('(max-width: 960px) and (orientation: landscape)').matches
     const mode = `${locale}-${onboardingStep}-${mobileLayout}`
@@ -274,7 +378,12 @@ class BattleScene extends Phaser.Scene {
       loadingRetry.hidden = false
     })
     this.load.image('bamboo-ground', `${assetRoot}environments/bamboo-ground.png`)
+    this.load.image('stone-lantern', `${assetRoot}environments/stone-lantern.png`)
+    this.load.image('bamboo-border-cluster', `${assetRoot}environments/bamboo-border-cluster.png`)
+    this.load.image('slash-arc', `${assetRoot}effects/slash-arc.png`)
     this.load.image('spirit-bamboo-xp', `${assetRoot}drops/spirit-bamboo-xp.png`)
+    this.load.image('copper-coin', `${assetRoot}drops/copper-coin.png`)
+    this.load.image('heal-peach', `${assetRoot}drops/heal-peach.png`)
     this.load.image('leaf-dart', `${assetRoot}weapons/leaf-dart.png`)
     this.load.image('myriad-leaf-return', `${assetRoot}weapons/myriad-leaf-return.png`)
     this.load.image('coiling-dragon-bamboo', `${assetRoot}weapons/coiling-dragon-bamboo.png`)
@@ -505,14 +614,16 @@ class BattleScene extends Phaser.Scene {
       const boss = this.state.enemies.find((enemy) => enemy.kind === 'boss')
       if (boss) { boss.x = 850; boss.y = 500; boss.hp = 120; boss.maxHp = 600 }
     }
-    this.cameras.main.setBackgroundColor('#173527')
+    this.cameras.main.setBackgroundColor('#122a1e')
     this.add.tileSprite(800, 500, 1600, 1000, 'bamboo-ground').setDepth(-10)
-    const worldGraphics = this.add.graphics()
-    worldGraphics.lineStyle(1, 0xf3e6c8, 0.08)
-    for (let x = 0; x <= 1600; x += 80) worldGraphics.lineBetween(x, 0, x, 1000)
-    for (let y = 0; y <= 1000; y += 80) worldGraphics.lineBetween(0, y, 1600, y)
-    worldGraphics.lineStyle(8, 0x513d22, 0.7).strokeRect(5, 5, 1590, 990)
+    this.atmosphere = new SceneAtmosphere(this, 1600, 1000)
+    this.atmosphere.buildWorld()
+    this.shadowGraphics = this.add.graphics().setDepth(SHADOW_DEPTH)
     this.actorGraphics = this.add.graphics().setDepth(3000)
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.atmosphere?.destroy()
+      soundEngine.setMode('menu')
+    })
     for (const animation of animationSets) {
       if (['panda', 'qingtuan', 'shimo'].some((prefix) => animation.key.startsWith(`${prefix}-`) && prefix !== characters[selectedCharacter].animation)) continue
       this.anims.create({
@@ -587,6 +698,10 @@ class BattleScene extends Phaser.Scene {
       if (onboardingStep === 1) this.setOnboardingStep(2)
     })
     mobilePause.onclick = this.pauseBattle
+    if (desktopPause) desktopPause.onclick = () => {
+      desktopPause.blur()
+      this.pauseBattle()
+    }
     window.addEventListener('blur', this.pauseBattle)
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.pauseBattle()
@@ -607,10 +722,26 @@ class BattleScene extends Phaser.Scene {
       this.weaponHudMode = ''
       this.buildHudMode = ''
       this.resultShown = false
+      this.evolutionShown = false
       this.sawOnboardingUpgrade = false
       this.sawOnboardingShop = false
       this.seenEffects.clear()
-      for (const sprites of [this.enemySprites, this.bossHazardSprites, this.leafSprites, this.firecrackerBlastSprites, this.wineFlameSprites, this.enemyZoneSprites, this.turretSprites, this.bladeSprites, this.effectTexts]) {
+      this.trackedDrops.clear()
+      this.seenHazardTriggeredIds.clear()
+      this.healthTrailPct = 100
+      this.bossTrailPct = 100
+      this.waveBannerWave = 0
+      this.waveBannerTimer = 0
+      this.waveBannerKeys = null
+      this.waveBannerLocale = ''
+      this.lastBossPhase = 1
+      this.lastBossEnraged = false
+      if (waveBannerEl) waveBannerEl.hidden = true
+      if (healthTrailEl) healthTrailEl.style.width = '100%'
+      if (bossTrailEl) bossTrailEl.style.width = '100%'
+      for (const entry of this.effectTexts.values()) entry.text.destroy()
+      this.effectTexts.clear()
+      for (const sprites of [this.enemySprites, this.bossHazardSprites, this.leafSprites, this.firecrackerBlastSprites, this.wineFlameSprites, this.enemyZoneSprites, this.turretSprites, this.bladeSprites, this.dragonSweepSprites, this.slashArcSprites]) {
         for (const sprite of sprites.values()) sprite.destroy()
         sprites.clear()
       }
@@ -619,6 +750,8 @@ class BattleScene extends Phaser.Scene {
       resultOverlay.hidden = true
       resultRetry.blur()
       pauseOverlay.hidden = true
+      soundEngine.unlock()
+      soundEngine.playWaveStart(1)
       this.renderOnboarding()
     }
     pauseContinue.onclick = () => {
@@ -648,7 +781,7 @@ class BattleScene extends Phaser.Scene {
         return
       }
       if ((event.code === 'Space' && !(event.target instanceof HTMLButtonElement) && !(event.target instanceof HTMLInputElement)) || event.code === 'Escape' || event.code === 'KeyR') event.preventDefault()
-      if (!this.audioContext && new URLSearchParams(window.location.search).get('muted') !== '1') this.audioContext = new AudioContext()
+      soundEngine.unlock()
       if (onboardingStep === 0 && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'].includes(event.code) && !this.paused && !this.state.pendingUpgrade && !this.state.shopOpen) this.setOnboardingStep(1)
       if (event.code === 'Space' && !(event.target instanceof HTMLButtonElement) && !(event.target instanceof HTMLInputElement) && !this.paused && !this.state.pendingUpgrade && !this.state.shopOpen) {
         this.dashQueued = true
@@ -656,10 +789,16 @@ class BattleScene extends Phaser.Scene {
       }
       if (this.state.pendingUpgrade && ['Digit1', 'Digit2', 'Digit3'].includes(event.code)) {
         const choice = this.state.upgradeChoices[Number(event.code.slice(-1)) - 1]
-        if (choice) chooseUpgrade(this.state, choice)
+        if (choice) {
+          soundEngine.playShopLock()
+          chooseUpgrade(this.state, choice)
+        }
       }
       if (this.state.shopOpen && ['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(event.code)) {
-        buyItem(this.state, Number(event.code.slice(-1)) - 1)
+        if (buyItem(this.state, Number(event.code.slice(-1)) - 1)) {
+          soundEngine.playShopBuy()
+          this.overlayMode = ''
+        }
       }
       if (event.code === 'Enter' && this.state.shopOpen && !(event.target instanceof HTMLButtonElement)) void this.startNextWave()
       if (event.code === 'Escape' && !this.state.gameOver && !this.state.victory && !this.state.pendingUpgrade && !this.state.shopOpen) {
@@ -700,9 +839,9 @@ class BattleScene extends Phaser.Scene {
     this.dashQueued = false
     gameShell.inert = true
     platformWait.hidden = false
-    const audioWasRunning = this.audioContext?.state === 'running'
+    const wasMutedBeforeAd = soundEngine.isMuted()
     try {
-      if (audioWasRunning) await this.audioContext?.suspend()
+      if (!wasMutedBeforeAd) soundEngine.suspend()
       await poki.commercialBreak()
     } catch {
       // 无法暂停音频时跳过广告机会，仍允许进入下一波。
@@ -713,23 +852,18 @@ class BattleScene extends Phaser.Scene {
       this.input.keyboard?.resetKeys()
       continueWave(this.state)
       if (document.hidden || !document.hasFocus()) this.pauseBattle()
-      if (audioWasRunning) {
-        try { await this.audioContext?.resume() } catch { /* 下一次用户操作可恢复音频 */ }
-      }
+      if (!wasMutedBeforeAd) soundEngine.resume()
     }
   }
 
-  private playTone(frequency: number, duration: number, volume: number): void {
-    if (this.adTransition || this.paused || document.hidden || !this.audioContext || this.audioContext.state !== 'running') return
-    const oscillator = this.audioContext.createOscillator()
-    const gain = this.audioContext.createGain()
-    oscillator.type = 'triangle'
-    oscillator.frequency.setValueAtTime(frequency, this.audioContext.currentTime)
-    gain.gain.setValueAtTime(volume, this.audioContext.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.001, this.audioContext.currentTime + duration)
-    oscillator.connect(gain).connect(this.audioContext.destination)
-    oscillator.start()
-    oscillator.stop(this.audioContext.currentTime + duration)
+  private showWaveBanner(titleKey: string, subtitleKey: string, tone: 'jade' | 'amber' | 'violet' | 'crimson', duration = 2.8): void {
+    if (!waveBannerEl) return
+    this.waveBannerKeys = { titleKey, subtitleKey, tone }
+    this.waveBannerLocale = locale
+    waveBannerEl.dataset.tone = tone
+    waveBannerEl.innerHTML = `<strong>${t(titleKey)}</strong><span>${t(subtitleKey)}</span>`
+    waveBannerEl.hidden = false
+    this.waveBannerTimer = duration
   }
 
   private renderChoiceOverlay(): void {
@@ -781,11 +915,17 @@ class BattleScene extends Phaser.Scene {
         button.className = 'choice-card'
         button.type = 'button'
         button.dataset.rarity = upgrade.rarity
-        button.innerHTML = `<kbd>${index + 1}</kbd>${upgrade.image ? `<img src="${import.meta.env.BASE_URL}${upgrade.image}" alt="">` : ''}<small>${t(upgrade.rarity)} · ${t(upgrade.tag)}</small><strong>${t(upgrade.name)}</strong><span>${t(upgrade.description)}</span><em>${changes.map(({ key, label, scale, unit }) => `${t(label)} ${Math.round(this.state.player[key] * scale)}${unit} → ${Math.round(preview.player[key] * scale)}${unit}`).join(t('；')) || t(upgrade.preview)}</em>`
-        button.addEventListener('click', () => chooseUpgrade(this.state, id))
+        const cleanTag = t(upgrade.tag).split(' · ').filter((part, idx, arr) => part !== t(upgrade.rarity) && arr.indexOf(part) === idx).join(' · ')
+        button.innerHTML = `<kbd>${index + 1}</kbd>${upgrade.image ? `<img src="${import.meta.env.BASE_URL}${upgrade.image}" alt="">` : upgradeCrestSvg(id)}<small>${cleanTag ? `${t(upgrade.rarity)} · ${cleanTag}` : t(upgrade.rarity)}</small><strong>${t(upgrade.name)}</strong><span>${t(upgrade.description)}</span><em>${changes.map(({ key, label, scale, unit }) => `${t(label)} ${Math.round(this.state.player[key] * scale)}${unit} → ${Math.round(preview.player[key] * scale)}${unit}`).join(t('；')) || t(upgrade.preview)}</em>`
+        button.addEventListener('click', () => {
+          soundEngine.unlock()
+          soundEngine.playShopLock()
+          chooseUpgrade(this.state, id)
+        })
         cards.append(button)
       })
-      this.playTone(520, 0.18, 0.045)
+      soundEngine.playLevelUp()
+      this.atmosphere?.spawnBurst(this.state.player.x, this.state.player.y - 24, 'level-up', 1.2)
     } else {
       cards.hidden = true
       shopTabs.hidden = false
@@ -802,7 +942,10 @@ class BattleScene extends Phaser.Scene {
       refreshButton.textContent = allProductsLocked ? t('全部商品已锁定') : shopSoldOut ? t('补齐商品 · 免费') : t('刷新商品 · {0} 铜钱', this.state.shopRefreshCost)
       refreshButton.disabled = allProductsLocked || (!shopSoldOut && this.state.player.coins < this.state.shopRefreshCost)
       refreshButton.onclick = () => {
-        if (refreshShop(this.state)) this.overlayMode = ''
+        if (refreshShop(this.state)) {
+          soundEngine.playShopRefresh()
+          this.overlayMode = ''
+        }
       }
       const character = characters[this.state.characterId]
       const buildSummary = getBuildSummary(this.state)
@@ -817,7 +960,14 @@ class BattleScene extends Phaser.Scene {
       this.state.shopChoices.forEach((id, index) => {
         const article = document.createElement('article')
         article.className = 'shop-card'
-        if (!id) return
+        if (!id) {
+          if (!shopSoldOut) {
+            article.className = 'shop-card shop-card-sold'
+            article.innerHTML = `<kbd>${index + 1}</kbd><div class="shop-sold-badge"><strong>${t('已购入')}</strong><small>${t('已收入行囊')}</small></div>`
+            shopCards.append(article)
+          }
+          return
+        }
         const signatureWeapon = isSignatureWeaponId(id)
         const commonWeapon = isWeaponId(id)
         const product = commonWeapon ? weapons[id] : signatureWeapon ? signatureWeapons[id] : items[id]
@@ -831,6 +981,7 @@ class BattleScene extends Phaser.Scene {
         const lockButton = document.createElement('button')
         const locked = this.state.lockedShopIndices.includes(index)
         article.dataset.rarity = product.rarity
+        article.classList.toggle('locked', locked)
         article.innerHTML = `<kbd>${index + 1}</kbd><img src="${import.meta.env.BASE_URL}${product.image}" alt=""><small>${t(product.rarity)} · ${signatureWeapon ? maxLevel ? t('Lv.5 · 已满级') : t('专属武器 · Lv.{0} → Lv.{1}', weaponLevel, weaponLevel + 1) : commonWeapon ? t('武器 · {0}', weaponLevel >= 5 ? t('Lv.5 · 已满级') : weaponLevel > 0 ? `Lv.${weaponLevel} → Lv.${weaponLevel + 1}` : t('新武器 · Lv.1')) : t('宝物')}</small><strong>${t(product.name)}</strong><span>${t(product.description)}</span><em>${t(product.preview)}</em>`
         if (commonWeapon || signatureWeapon) {
           article.querySelector('em')!.textContent = getWeaponDetails(this.state, id, true)
@@ -871,16 +1022,22 @@ class BattleScene extends Phaser.Scene {
         buyButton.type = 'button'
         buyButton.className = 'shop-buy'
         buyButton.disabled = stackLimitReached || weaponFull || maxLevel || this.state.player.coins < price
-        buyButton.textContent = stackLimitReached ? stackLimit === 1 ? t('已拥有') : t('已达 {0} 件上限', stackLimit) : weaponFull ? t('通用武器栏已满') : maxLevel ? t('已达 Lv.5') : this.state.player.coins < price ? t('缺少 {0} 铜钱', price - this.state.player.coins) : t('{0} 铜钱 · {1}', price, weaponLevel > 0 ? t('合成升级') : t('购买'))
+        buyButton.textContent = stackLimitReached ? stackLimit === 1 ? t('已拥有') : t('已达 {0} 件上限', stackLimit) : weaponFull ? t('通用武器栏已满') : maxLevel ? t('已达 Lv.5') : this.state.player.coins < price ? t('{0} 铜钱 · 缺 {1}', price, price - this.state.player.coins) : t('{0} 铜钱 · {1}', price, weaponLevel > 0 ? t('合成升级') : t('购买'))
         buyButton.addEventListener('click', () => {
-          if (buyItem(this.state, index)) this.overlayMode = ''
+          if (buyItem(this.state, index)) {
+            soundEngine.playShopBuy()
+            this.overlayMode = ''
+          }
         })
         lockButton.type = 'button'
         lockButton.className = `shop-lock${locked ? ' locked' : ''}`
         lockButton.textContent = locked ? t('已锁定') : t('锁定')
         lockButton.setAttribute('aria-pressed', String(locked))
         lockButton.addEventListener('click', () => {
-          if (toggleShopLock(this.state, index)) this.overlayMode = ''
+          if (toggleShopLock(this.state, index)) {
+            soundEngine.playShopLock()
+            this.overlayMode = ''
+          }
         })
         article.append(buyButton, lockButton)
         shopCards.append(article)
@@ -890,7 +1047,7 @@ class BattleScene extends Phaser.Scene {
       const signature = signatureWeapons[characters[this.state.characterId].weaponId]
       const signatureRow = document.createElement('div')
       signatureRow.className = `shop-weapon signature-weapon${this.state.signatureWeaponEvolved ? ' evolved' : ''}`
-      signatureRow.innerHTML = `<img src="${import.meta.env.BASE_URL}${this.state.signatureWeaponEvolved ? signature.evolution.image : signature.image}" alt=""><span><strong>${this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(signature.name)} · ${this.state.signatureWeaponEvolved ? t('已觉醒') : `Lv.${this.state.signatureWeaponLevel}`}</strong><small>${getWeaponDetails(this.state, characters[this.state.characterId].weaponId)}</small></span>`
+      signatureRow.innerHTML = `<img src="${import.meta.env.BASE_URL}${this.state.signatureWeaponEvolved ? signature.evolution.image : signature.image}" alt=""><strong>${this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(signature.name)} · ${this.state.signatureWeaponEvolved ? t('已觉醒') : `Lv.${this.state.signatureWeaponLevel}`}</strong><small>${getWeaponDetails(this.state, characters[this.state.characterId].weaponId)}</small>`
       shopWeapons.append(signatureRow)
       const ownedWeaponIds = weaponIds.filter((id) => (this.state.weaponLevels[id] ?? 0) > 0)
       if (ownedWeaponIds.length === 0) shopWeapons.insertAdjacentHTML('beforeend', `<p>${t('尚未获得通用武器')}</p>`)
@@ -900,11 +1057,14 @@ class BattleScene extends Phaser.Scene {
         const row = document.createElement('div')
         const sellButton = document.createElement('button')
         row.className = 'shop-weapon'
-        row.innerHTML = `<img src="${import.meta.env.BASE_URL}${weapon.image}" alt=""><span><strong>${t(weapon.name)} · Lv.${level}</strong><small>${getWeaponDetails(this.state, id)}</small></span>`
+        row.innerHTML = `<img src="${import.meta.env.BASE_URL}${weapon.image}" alt=""><strong>${t(weapon.name)} · Lv.${level}</strong><small>${getWeaponDetails(this.state, id)}</small>`
         sellButton.type = 'button'
         sellButton.textContent = t('出售 +{0}', Math.floor(weapon.price * level * 0.6))
         sellButton.addEventListener('click', () => {
-          if (sellWeapon(this.state, id)) this.overlayMode = ''
+          if (sellWeapon(this.state, id)) {
+            soundEngine.playCoin()
+            this.overlayMode = ''
+          }
         })
         row.append(sellButton)
         shopWeapons.append(row)
@@ -926,7 +1086,10 @@ class BattleScene extends Phaser.Scene {
         }).join(t('；'))
         button.innerHTML = `<img src="${import.meta.env.BASE_URL}${item.image}" alt=""><span><strong>${t(item.name)} ×${count}</strong><small>${t('单件：{0}', t(item.description))}</small><small>${t('当前合计：{0}{1}', id === 'panda-roller' ? t('闪避结束震击 32 伤害（唯一）') : id === 'tumbler-charm' ? t('每局一次 · {0}', this.state.lastStandUsed ? t('已触发') : t('待命')) : id === 'chain-copper-clasp' ? t('同目标连击 {0}/5 · 当前 +{1}%', this.state.comboHits, this.state.comboHits * 4) : id === 'guild-token' ? t('每次刷新至少稀有 · 当前刷新 {0} 铜钱', this.state.shopRefreshCost) : id === 'wine-immortal-gourd' ? t('溢出治疗触发 5 秒 +20% 全伤{0}', this.state.player.overflowDamageTime > 0 ? t(' · 剩余 {0} 秒', this.state.player.overflowDamageTime.toFixed(1)) : '') : id === 'bamboo-totem' ? t('站定 {0}/2 秒 · 当前增伤 {1}%', this.state.stationaryTime.toFixed(1), Math.round(this.state.totemBonus * 100)) : id === 'thunder-drum' ? t('攻击计数 {0}/10 · 每跳 180 · 齐射计 1 次；{1}', this.state.thunderAttacks, total) : id === 'taiji-jade' ? `${this.state.characterId === 'shimo' ? t('护盾增加/破裂触发气功波') : t('当前无护盾来源 · 气功波不生效')}；${total}` : id === 'army-breaker-token' ? t('暴击击杀触发爆炸；{0}', total) : total || t('已受属性上下限约束'), id === 'bamboo-dew-pill' ? t('；即时治疗不累计') : '')}</small><em>${t('出售一件 +{0} 铜钱', Math.floor(item.price * 0.6))}</em></span>`
         button.addEventListener('click', () => {
-          if (sellItem(this.state, this.state.ownedItems.indexOf(id))) this.overlayMode = ''
+          if (sellItem(this.state, this.state.ownedItems.indexOf(id))) {
+            soundEngine.playCoin()
+            this.overlayMode = ''
+          }
         })
         shopInventory.append(button)
       })
@@ -944,14 +1107,80 @@ class BattleScene extends Phaser.Scene {
     const inputY = this.mobilePointerId === null ? keyboardY : this.mobileInputY
     const portraitBlocked = matchMedia('(max-width: 760px) and (orientation: portrait)').matches
     const battleActive = !this.paused && !portraitBlocked && !document.hidden && !this.state.pendingUpgrade && !this.state.shopOpen && !this.state.gameOver && !this.state.victory
+    const prevDashTime = this.state.player.dashTime
     poki.setPlaying(battleActive)
     this.anims.globalTimeScale = battleActive ? 1 : 0
+    const frameDt = Math.min(delta, 100) / 1000
     if (battleActive) {
       stepGame(this.state, {
         x: inputX,
         y: inputY,
         dash: this.dashQueued,
-      }, Math.min(delta, 100) / 1000)
+      }, frameDt)
+      if (prevDashTime === 0 && this.state.player.dashTime > 0) {
+        soundEngine.playDash()
+        this.atmosphere?.spawnBurst(this.state.player.x, this.state.player.y - 8, 'dash-puff', 1.1)
+      }
+      if (this.state.player.dashTime > 0) {
+        this.afterimageTimer -= frameDt
+        if (this.afterimageTimer <= 0) {
+          this.afterimageTimer = 0.045
+          this.atmosphere?.spawnDashAfterimage(this.playerSprite)
+        }
+      } else {
+        this.afterimageTimer = 0
+      }
+    }
+    const bossNow = this.state.enemies.find((enemy) => enemy.kind === 'boss')
+    soundEngine.setMode(
+      this.paused || portraitBlocked || document.hidden || this.state.gameOver || this.state.victory
+        ? 'paused'
+        : this.state.shopOpen
+          ? 'shop'
+          : bossNow
+            ? 'boss'
+            : 'battle',
+    )
+    soundEngine.updateAmbient(frameDt, (battleActive || this.state.shopOpen) && !this.paused)
+    this.atmosphere?.update(
+      this.state.time,
+      battleActive ? frameDt : 0,
+      this.state.wave,
+      bossNow?.phase ?? 0,
+      Boolean(bossNow?.enraged),
+      gameSettings.reducedMotion,
+    )
+    if (this.state.wave !== this.waveBannerWave && battleActive && !this.state.gameOver && !this.state.victory) {
+      this.waveBannerWave = this.state.wave
+      const banner = WAVE_BANNERS[this.state.wave]
+      if (banner && this.state.wave < 10) {
+        this.showWaveBanner(banner.title, banner.subtitle, banner.tone, 2.9)
+      }
+      soundEngine.playWaveStart(this.state.wave)
+    }
+    if (bossNow && battleActive) {
+      if ((bossNow.phase ?? 1) === 2 && this.lastBossPhase === 1) {
+        this.lastBossPhase = 2
+        soundEngine.playBossRoar()
+        if (gameSettings.screenShake) this.cameras.main.shake(220, 0.008)
+        this.showWaveBanner(BOSS_COPY.title, BOSS_COPY.phase2, 'violet', 2.8)
+      }
+      if (bossNow.enraged && !this.lastBossEnraged) {
+        this.lastBossEnraged = true
+        soundEngine.playBossRoar()
+        this.showWaveBanner(BOSS_COPY.title, BOSS_COPY.enraged, 'crimson', 2.8)
+      }
+    }
+    if (this.waveBannerTimer > 0 && waveBannerEl) {
+      if (this.waveBannerKeys && this.waveBannerLocale !== locale) {
+        this.waveBannerLocale = locale
+        waveBannerEl.innerHTML = `<strong>${t(this.waveBannerKeys.titleKey)}</strong><span>${t(this.waveBannerKeys.subtitleKey)}</span>`
+      }
+      if (battleActive) this.waveBannerTimer = Math.max(0, this.waveBannerTimer - frameDt)
+      if (this.waveBannerTimer === 0) {
+        waveBannerEl.hidden = true
+        this.waveBannerKeys = null
+      }
     }
     if (this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) this.anims.globalTimeScale = 0
     if (this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) poki.setPlaying(false)
@@ -967,6 +1196,8 @@ class BattleScene extends Phaser.Scene {
     this.renderChoiceOverlay()
     this.renderOnboarding()
     this.cameras.main.centerOn(this.state.player.x, this.state.player.y)
+    this.atmosphere?.drawShadowsAndAuras(this.shadowGraphics, this.state, this.state.time, gameSettings.reducedMotion)
+    this.atmosphere?.updateDropsVisuals(this.state.drops, this.state.time, gameSettings.reducedMotion)
     const graphics = this.actorGraphics.clear()
 
     if (this.state.corruptionInset > 0) {
@@ -988,26 +1219,28 @@ class BattleScene extends Phaser.Scene {
           const size = hazard.radius * (2.9 + progress * 0.45)
           sprite.setTexture('corrupted-root-warning').setPosition(hazard.x, hazard.y).setDisplaySize(size, size).setDepth(hazard.y - 80).setAlpha(0.68 + progress * 0.32)
         } else {
+          if (!this.seenHazardTriggeredIds.has(hazard.id)) {
+            this.seenHazardTriggeredIds.add(hazard.id)
+            soundEngine.playBossHazard()
+            this.atmosphere?.spawnBurst(hazard.x, hazard.y, 'boss-slam', 0.85)
+          }
           const alpha = Math.max(0, (hazard.life + 0.28) / 0.28)
           sprite.setTexture('corrupted-root-burst').setPosition(hazard.x, hazard.y + 12).setDisplaySize(hazard.radius * 2.8, hazard.radius * 2.8).setDepth(hazard.y + 2).setAlpha(alpha * 0.9)
         }
-      } else if (!hazard.triggered) {
-        const progress = 1 - hazard.life / hazard.duration
-        const rotation = this.state.time * 0.15
-        graphics.fillStyle(0x4a286d, 0.05 + progress * 0.08).fillCircle(hazard.x, hazard.y, hazard.radius - 8)
-        for (let index = 0; index < 3; index += 1) {
-          const start = rotation + index * Math.PI * 2 / 3
-          graphics.lineStyle(12 - index * 2, index === 1 ? 0xd9554d : 0x7651a8, 0.48 + progress * 0.38).beginPath().arc(hazard.x, hazard.y, hazard.radius - index * 7, start, start + 1.28).strokePath()
-        }
       } else {
-        const alpha = Math.max(0, (hazard.life + 0.28) / 0.28)
-        for (let index = 0; index < 9; index += 1) {
-          const angle = index * Math.PI * 2 / 9 + hazard.id
-          graphics.lineStyle(index % 3 === 0 ? 8 : 4, index % 3 === 0 ? 0xd9554d : 0x7651a8, alpha).lineBetween(hazard.x + Math.cos(angle) * (hazard.radius - 12), hazard.y + Math.sin(angle) * (hazard.radius - 12), hazard.x + Math.cos(angle) * (hazard.radius + 28), hazard.y + Math.sin(angle) * (hazard.radius + 28))
+        const progress = 1 - hazard.life / hazard.duration
+        if (hazard.triggered && !this.seenHazardTriggeredIds.has(hazard.id)) {
+          this.seenHazardTriggeredIds.add(hazard.id)
+          soundEngine.playBossHazard()
+          if (gameSettings.screenShake) this.cameras.main.shake(170, 0.0065)
+          this.atmosphere?.spawnBurst(hazard.x, hazard.y, 'boss-slam', 1.35)
         }
+        this.atmosphere?.drawBossShockwave(graphics, hazard.x, hazard.y, hazard.radius, progress, hazard.triggered, hazard.life, this.state.time, hazard.id)
       }
     }
     for (const [id, sprite] of this.bossHazardSprites) if (!liveHazardIds.has(id)) { sprite.destroy(); this.bossHazardSprites.delete(id) }
+    const allLiveHazardIds = new Set(this.state.bossHazards.map((hazard) => hazard.id))
+    for (const id of this.seenHazardTriggeredIds) if (!allLiveHazardIds.has(id)) this.seenHazardTriggeredIds.delete(id)
 
     const bladeLevel = this.state.weaponLevels['spinning-bamboo-blade'] ?? 0
     const bladeCount = bladeLevel >= 5 ? 3 : bladeLevel >= 3 ? 2 : bladeLevel > 0 ? 1 : 0
@@ -1070,7 +1303,10 @@ class BattleScene extends Phaser.Scene {
     for (const [id, sprite] of this.turretSprites) if (!liveTurretIds.has(id)) { sprite.destroy(); this.turretSprites.delete(id) }
 
     const liveXpDropIds = new Set<number>()
+    const liveDropIds = new Set<number>()
     for (const drop of this.state.drops) {
+      liveDropIds.add(drop.id)
+      this.trackedDrops.set(drop.id, { kind: drop.kind, x: drop.x, y: drop.y, value: drop.value })
       if (drop.kind === 'xp') {
         liveXpDropIds.add(drop.id)
         let sprite = this.xpDropSprites.get(drop.id)
@@ -1080,16 +1316,30 @@ class BattleScene extends Phaser.Scene {
         }
         const pulse = gameSettings.reducedMotion ? 0 : Math.sin(this.state.time * 2.4 + drop.id)
         sprite.setPosition(drop.x, drop.y + pulse * 1.5).setDisplaySize(22 * (1 + pulse * 0.06), 22 * (1 + pulse * 0.06)).setDepth(drop.y - 36)
-      } else {
-        const color = drop.kind === 'coin' ? 0xf0b844 : 0x63d889
-        graphics.fillStyle(color, 0.9).fillCircle(drop.x, drop.y, 6)
-        graphics.lineStyle(2, 0xf9f0c8, 0.7).strokeCircle(drop.x, drop.y, 9)
       }
     }
     for (const [id, sprite] of this.xpDropSprites) if (!liveXpDropIds.has(id)) {
       this.xpDropSprites.delete(id)
+      if (battleActive && !this.state.shopOpen && !this.state.pendingUpgrade && !this.state.gameOver && !this.state.victory && Math.hypot(sprite.x - this.state.player.x, sprite.y - this.state.player.y) < 58) {
+        soundEngine.playXp()
+        this.atmosphere?.spawnBurst(sprite.x, sprite.y, 'pickup-xp', 0.7)
+      }
       if (battleActive && !this.state.shopOpen && !this.state.pendingUpgrade && !this.state.gameOver && !this.state.victory && !gameSettings.reducedMotion && Math.hypot(sprite.x - this.state.player.x, sprite.y - this.state.player.y) < 50) this.xpPickupSprites.push({ sprite, life: 0.18 })
       else sprite.destroy()
+    }
+    for (const [id, prevDrop] of [...this.trackedDrops]) {
+      if (!liveDropIds.has(id)) {
+        this.trackedDrops.delete(id)
+        if (prevDrop.kind !== 'xp' && battleActive && !this.state.shopOpen && !this.state.pendingUpgrade && !this.state.gameOver && !this.state.victory && Math.hypot(prevDrop.x - this.state.player.x, prevDrop.y - this.state.player.y) < 62) {
+          if (prevDrop.kind === 'coin') {
+            soundEngine.playCoin()
+            this.atmosphere?.spawnBurst(prevDrop.x, prevDrop.y, 'pickup-coin', 0.9)
+          } else {
+            soundEngine.playHeal()
+            this.atmosphere?.spawnBurst(prevDrop.x, prevDrop.y, 'pickup-heal', 1.0)
+          }
+        }
+      }
     }
     for (const pickup of this.xpPickupSprites) {
       if (battleActive) pickup.life = Math.max(0, pickup.life - delta / 1000)
@@ -1130,18 +1380,20 @@ class BattleScene extends Phaser.Scene {
           }
           sprite.setPosition(attack.x, attack.y).setDisplaySize(attack.radius * 2.35, attack.radius * 2.35).setRotation(attack.angle + attack.id * 0.19).setDepth(attack.y + 1).setAlpha(alpha * 0.9)
         } else {
-          graphics.fillStyle(attack.kind === 'whirlwind' ? 0xffdf65 : 0x9bcb66, alpha * (attack.kind === 'whirlwind' ? 0.25 : 0.18)).beginPath().moveTo(attack.x, attack.y).arc(attack.x, attack.y, attack.radius, start, end).closePath().fillPath()
-          graphics.lineStyle(attack.critical || attack.kind === 'whirlwind' ? 9 : 7, attack.critical || attack.kind === 'whirlwind' ? 0xffdf65 : 0xe3a83b, alpha).beginPath().arc(attack.x, attack.y, attack.radius, start, end).strokePath()
-          graphics.lineStyle(3, 0xcdf08a, alpha * 0.8).beginPath().arc(attack.x, attack.y, attack.radius * 0.72, start + 0.08, end - 0.08).strokePath()
-          if (attack.kind === 'whirlwind') graphics.lineStyle(5, 0xe3a83b, alpha * 0.8).beginPath().arc(attack.x, attack.y, attack.radius * 0.86, start + 0.2, end - 0.2).strokePath()
-          for (let index = 0; index < (attack.kind === 'whirlwind' ? 5 : attack.radius > 110 ? 3 : 2); index += 1) {
-            const angle = start + (end - start) * ((index + 1) / (attack.kind === 'whirlwind' ? 6 : attack.radius > 110 ? 4 : 3))
-            graphics.lineStyle(3, index % 2 === 0 ? 0xf3e6c8 : 0x9bcb66, alpha * 0.72).lineBetween(attack.x + Math.cos(angle) * attack.radius * 0.78, attack.y + Math.sin(angle) * attack.radius * 0.78, attack.x + Math.cos(angle + 0.08) * attack.radius, attack.y + Math.sin(angle + 0.08) * attack.radius)
+          graphics.fillStyle(attack.kind === 'whirlwind' ? 0xffdf65 : 0x9bcb66, alpha * (attack.kind === 'whirlwind' ? 0.14 : 0.08)).beginPath().moveTo(attack.x, attack.y).arc(attack.x, attack.y, attack.radius, start, end).closePath().fillPath()
+          graphics.lineStyle(attack.critical || attack.kind === 'whirlwind' ? 4 : 3, attack.critical || attack.kind === 'whirlwind' ? 0xffdf65 : 0xe3a83b, alpha * 0.44).beginPath().arc(attack.x, attack.y, attack.radius, start, end).strokePath()
+          let slashSprite = this.slashArcSprites.get(attack.id)
+          if (!slashSprite) {
+            slashSprite = this.add.image(attack.x, attack.y, 'slash-arc').setBlendMode(Phaser.BlendModes.ADD)
+            this.slashArcSprites.set(attack.id, slashSprite)
           }
+          const slashScale = attack.radius * (attack.kind === 'whirlwind' ? 2.26 : 2.18)
+          slashSprite.setPosition(attack.x, attack.y).setDisplaySize(slashScale, slashScale).setRotation(attack.angle).setDepth(attack.y + 3).setAlpha(alpha * 0.96).setTint(attack.critical ? 0xffe066 : attack.kind === 'whirlwind' ? 0xffd066 : 0xbdf07c)
         }
       }
     }
     for (const [id, sprite] of this.dragonSweepSprites) if (!liveAttackIds.has(id)) { sprite.destroy(); this.dragonSweepSprites.delete(id) }
+    for (const [id, sprite] of this.slashArcSprites) if (!liveAttackIds.has(id)) { sprite.destroy(); this.slashArcSprites.delete(id) }
     for (const effect of this.state.effects) {
       const alpha = Math.min(1, effect.life * 4)
       if (effect.kind === 'kill') {
@@ -1244,40 +1496,50 @@ class BattleScene extends Phaser.Scene {
           }
         }
         if (effect.kind === 'crit' || effect.kind === 'projectile-crit' || effect.kind === 'firecracker-crit') {
-          if (gameSettings.screenShake) this.cameras.main.shake(75, 0.0025)
-          this.playTone(155, 0.08, 0.035)
+          if (gameSettings.screenShake) this.cameras.main.shake(85, 0.0032)
+          soundEngine.playHit(true, effect.kind !== 'crit')
+          this.atmosphere?.spawnBurst(effect.x, effect.y + 24, 'crit', 1.15)
         } else if (effect.kind === 'player-hit') {
-          if (gameSettings.screenShake) this.cameras.main.shake(100, 0.004)
-          this.playTone(70, 0.1, 0.055)
+          if (gameSettings.screenShake) this.cameras.main.shake(115, 0.005)
+          soundEngine.playPlayerHurt()
         } else if (effect.kind === 'shield-break') {
-          if (gameSettings.screenShake) this.cameras.main.shake(130, 0.006)
-          this.playTone(92, 0.14, 0.06)
-        } else if ((effect.kind === 'hit' || effect.kind === 'projectile-hit' || effect.kind === 'firecracker-hit') && performance.now() - this.lastHitSound > 70) {
-          this.lastHitSound = performance.now()
-          this.playTone(effect.kind === 'hit' ? 105 : 130, 0.045, 0.018)
-        } else if (effect.kind === 'kill' && performance.now() - this.lastHitSound > 70) {
-          this.lastHitSound = performance.now()
-          this.playTone(210, 0.045, 0.018)
+          if (gameSettings.screenShake) this.cameras.main.shake(145, 0.0068)
+          soundEngine.playShieldBreak()
+          this.atmosphere?.spawnBurst(effect.x, effect.y, 'shield-break', 1.2)
+        } else if (effect.kind === 'hit' || effect.kind === 'projectile-hit' || effect.kind === 'firecracker-hit') {
+          soundEngine.playHit(false, effect.kind !== 'hit')
+          this.atmosphere?.spawnBurst(effect.x, effect.y + 24, 'hit', 0.85)
+        } else if (effect.kind === 'kill') {
+          soundEngine.playKill()
+          this.atmosphere?.spawnBurst(effect.x, effect.y, 'kill', 1.0)
         }
       }
       if ((effect.kind === 'hit' || effect.kind === 'crit' || effect.kind === 'projectile-hit' || effect.kind === 'projectile-crit' || effect.kind === 'firecracker-hit' || effect.kind === 'firecracker-crit' || effect.kind === 'player-hit' || effect.kind === 'last-stand') && !this.effectTexts.has(effect.id)) {
-        const critical = effect.kind === 'crit' || effect.kind === 'projectile-crit' || effect.kind === 'firecracker-crit'
-        const text = this.add.text(effect.x, effect.y, effect.kind === 'last-stand' ? t('不倒') : `${effect.kind === 'player-hit' ? '-' : ''}${effect.value}`, {
-          fontFamily: 'PingFang SC, sans-serif', fontSize: critical || effect.kind === 'last-stand' ? '24px' : '17px',
-          fontStyle: 'bold', color: critical ? '#ffe06a' : effect.kind === 'last-stand' ? '#cdf08a' : effect.kind === 'player-hit' ? '#ff766d' : '#fff0c5',
-          stroke: '#202622', strokeThickness: 4,
+        const motion = getDamageTextMotion(effect.kind, effect.value, effect.id)
+        const rawLabel = motion.text === '不倒' ? t('不倒') : motion.isCrit && effect.id % 3 === 0 ? `${t(getCritCallout(effect.id))} ${motion.text}` : motion.text
+        const text = this.add.text(effect.x, effect.y, rawLabel, {
+          fontFamily: "'PingFang SC', 'Microsoft YaHei', sans-serif", fontSize: `${motion.fontSize}px`,
+          fontStyle: 'bold', color: motion.color,
+          stroke: motion.stroke, strokeThickness: motion.isCrit ? 5 : 4,
         }).setOrigin(0.5).setDepth(5000)
-        this.effectTexts.set(effect.id, text)
+        this.effectTexts.set(effect.id, { text, motion, age: 0, startX: effect.x, startY: effect.y })
       }
-      const text = this.effectTexts.get(effect.id)
-      if (text) text.setPosition(
-        Phaser.Math.Clamp(effect.x, 34, 1566),
-        Phaser.Math.Clamp(effect.y - (0.42 - effect.life) * 46, 28, 972),
-      ).setAlpha(alpha)
+      const entry = this.effectTexts.get(effect.id)
+      if (entry) {
+        if (battleActive) entry.age += frameDt
+        const tAge = Math.min(entry.age, 0.55)
+        const popScale = gameSettings.reducedMotion ? 1 : tAge < 0.08 ? 1 + (entry.motion.peakScale - 1) * (tAge / 0.08) : Math.max(1, entry.motion.peakScale - (entry.motion.peakScale - 1) * Math.min(1, (tAge - 0.08) / 0.14))
+        const px = entry.startX + entry.motion.vx * tAge
+        const py = entry.startY + entry.motion.vy * tAge + 0.5 * entry.motion.gravity * tAge * tAge
+        entry.text.setPosition(
+          Phaser.Math.Clamp(px, 38, 1562),
+          Phaser.Math.Clamp(py, 30, 970),
+        ).setScale(popScale).setAlpha(alpha)
+      }
     }
     const liveEffectIds = new Set(this.state.effects.map((effect) => effect.id))
-    for (const [id, text] of this.effectTexts) {
-      if (!liveEffectIds.has(id)) { text.destroy(); this.effectTexts.delete(id) }
+    for (const [id, entry] of this.effectTexts) {
+      if (!liveEffectIds.has(id)) { entry.text.destroy(); this.effectTexts.delete(id) }
     }
     for (const [id, sprite] of this.firecrackerBlastSprites) if (!liveEffectIds.has(id)) { sprite.destroy(); this.firecrackerBlastSprites.delete(id) }
     this.seenEffects = new Set([...this.seenEffects].filter((id) => liveEffectIds.has(id)))
@@ -1288,11 +1550,27 @@ class BattleScene extends Phaser.Scene {
       const length = Math.max(0.001, Math.hypot(projectile.vx, projectile.vy))
       const directionX = projectile.vx / length
       const directionY = projectile.vy / length
-      graphics.lineStyle(projectile.kind === 'bolt' ? 4 : projectile.critical ? 9 : 7, 0x202622, 0.48).lineBetween(projectile.x - directionX * 34, projectile.y - directionY * 34, projectile.x, projectile.y)
-      graphics.lineStyle(projectile.kind === 'bolt' ? 2 : projectile.critical ? 5 : 3, projectile.critical ? 0xffdf65 : projectile.kind === 'firecracker' ? 0xd9554d : projectile.kind === 'bolt' ? 0xe3a83b : 0x9bcb66, 0.92).lineBetween(projectile.x - directionX * (projectile.kind === 'bolt' ? 22 : projectile.critical ? 42 : 30), projectile.y - directionY * (projectile.kind === 'bolt' ? 22 : projectile.critical ? 42 : 30), projectile.x, projectile.y)
+      const sideX = -directionY
+      const sideY = directionX
+      const trailLen = projectile.kind === 'bolt' ? 24 : projectile.critical ? 38 : 28
+      const halfW = projectile.kind === 'bolt' ? 2.2 : projectile.critical ? 4.4 : 3.2
+      const tailX = projectile.x - directionX * trailLen
+      const tailY = projectile.y - directionY * trailLen
+      // 尖尾毛笔弹道拖尾（替代原先平头粗矩形线）
+      graphics.fillStyle(0x202622, 0.34).fillTriangle(
+        projectile.x + sideX * (halfW + 1.5), projectile.y + sideY * (halfW + 1.5),
+        projectile.x - sideX * (halfW + 1.5), projectile.y - sideY * (halfW + 1.5),
+        tailX, tailY,
+      )
+      graphics.fillStyle(
+        projectile.critical ? 0xffdf65 : projectile.kind === 'firecracker' ? 0xd9554d : projectile.kind === 'bolt' ? 0xe3a83b : 0x9bcb66,
+        0.86,
+      ).fillTriangle(
+        projectile.x + sideX * halfW, projectile.y + sideY * halfW,
+        projectile.x - sideX * halfW, projectile.y - sideY * halfW,
+        projectile.x - directionX * (trailLen * 0.88), projectile.y - directionY * (trailLen * 0.88),
+      )
       if (projectile.kind === 'bolt') {
-        const sideX = -directionY
-        const sideY = directionX
         graphics.fillStyle(0xe3a83b, 0.96).fillTriangle(projectile.x + directionX * 8, projectile.y + directionY * 8, projectile.x - directionX * 3 + sideX * 4, projectile.y - directionY * 3 + sideY * 4, projectile.x - directionX * 3 - sideX * 4, projectile.y - directionY * 3 - sideY * 4)
         continue
       }
@@ -1345,17 +1623,7 @@ class BattleScene extends Phaser.Scene {
           graphics.lineStyle(index === 1 ? 6 : 3, enemy.elite ? 0xe3a83b : 0xd9554d, 0.42 + progress * 0.42).lineBetween(enemy.x + directionX * start + sideX * (index - 1) * 9, enemy.y + directionY * start + sideY * (index - 1) * 9, enemy.x + directionX * (start + 31), enemy.y + directionY * (start + 31))
         }
       }
-      if (enemy.elite) {
-        const facingX = enemy.facingX ?? 1
-        const facingY = enemy.facingY ?? 0
-        const sideX = -facingY
-        const sideY = facingX
-        for (let index = -1; index <= 1; index += 1) {
-          const centerX = enemy.x - facingX * 29 + sideX * index * 17
-          const centerY = enemy.y - facingY * 29 + sideY * index * 17 - 8
-          graphics.fillStyle(index === 0 ? 0xe3a83b : 0xd9554d, 0.82).fillTriangle(centerX + facingX * 12, centerY + facingY * 12, centerX - facingX * 8 + sideX * 6, centerY - facingY * 8 + sideY * 6, centerX - facingX * 8 - sideX * 6, centerY - facingY * 8 - sideY * 6)
-        }
-      }
+      // 精英敌人的印记已升级至 SceneAtmosphere.drawShadowsAndAuras 脚下旋转古朴弧纹。
       if (!sprite) {
         sprite = enemy.kind === 'boss'
           ? this.add.sprite(enemy.x, enemy.y, 'corrupted-bamboo-giant').setOrigin(0.5, 1).setDisplaySize(size, size)
@@ -1430,7 +1698,18 @@ class BattleScene extends Phaser.Scene {
 
     const healthFill = document.querySelector<HTMLElement>('#health-fill')
     const xpFill = document.querySelector<HTMLElement>('#xp-fill')
-    if (healthFill) healthFill.style.width = `${(this.state.player.hp / this.state.player.maxHp) * 100}%`
+    const hpPct = Math.max(0, Math.min(100, (this.state.player.hp / this.state.player.maxHp) * 100))
+    if (healthFill) healthFill.style.width = `${hpPct}%`
+    if (hpPct > this.healthTrailPct) this.healthTrailPct = hpPct
+    else this.healthTrailPct += (hpPct - this.healthTrailPct) * Math.min(1, frameDt * 3.2)
+    if (healthTrailEl) healthTrailEl.style.width = `${this.healthTrailPct}%`
+    if (healthCardEl) {
+      const isLowHp = hpPct <= 30 && hpPct > 0
+      healthCardEl.classList.toggle('low-hp', isLowHp)
+      if (isLowHp && battleActive && this.state.time - this.lastLowHpPulse > 1.8) {
+        this.lastLowHpPulse = this.state.time
+      }
+    }
     if (xpFill) xpFill.style.width = `${(this.state.player.xp / this.state.player.nextXp) * 100}%`
     const shieldRow = document.querySelector<HTMLElement>('#shield-row')
     const shieldFill = document.querySelector<HTMLElement>('#shield-fill')
@@ -1453,18 +1732,21 @@ class BattleScene extends Phaser.Scene {
       talentStatus.hidden = !status
       talentStatus.textContent = status
     }
+    const remainingSeconds = Math.max(0, Math.ceil(this.state.waveDuration - this.state.waveTime))
     const values: Record<string, string> = {
       '#character-name': t(characters[this.state.characterId].name),
       '#health-text': `${Math.ceil(this.state.player.hp)} / ${this.state.player.maxHp}`,
       '#xp-text': `${this.state.player.xp} / ${this.state.player.nextXp}`,
       '#level': String(this.state.player.level), '#wave': String(this.state.wave),
-      '#wave-time': `${String(Math.floor(Math.max(0, Math.ceil(this.state.waveDuration - this.state.waveTime)) / 60)).padStart(2, '0')}:${String(Math.max(0, Math.ceil(this.state.waveDuration - this.state.waveTime)) % 60).padStart(2, '0')}`,
+      '#wave-time': `${String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`,
       '#kills': String(this.state.kills), '#coins': String(this.state.player.coins),
     }
     for (const [selector, value] of Object.entries(values)) {
       const element = document.querySelector<HTMLElement>(selector)
       if (element && element.textContent !== value) element.textContent = value
     }
+    const waveTimeEl = document.querySelector<HTMLElement>('#wave-time')
+    if (waveTimeEl) waveTimeEl.classList.toggle('stats-urgent', this.state.wave < 10 && remainingSeconds > 0 && remainingSeconds <= 10 && battleActive)
     const weaponStrip = document.querySelector<HTMLElement>('#weapon-strip')
     const weaponHudMode = `${locale}-${this.state.characterId}-${this.state.signatureWeaponLevel}-${this.state.signatureWeaponEvolved}-${Object.entries(this.state.weaponLevels).join('-')}-${this.state.player.extraProjectiles}`
     if (weaponStrip && weaponHudMode !== this.weaponHudMode) {
@@ -1490,15 +1772,22 @@ class BattleScene extends Phaser.Scene {
     const bossPhase = document.querySelector<HTMLElement>('#boss-phase')
     const bossAnnouncement = document.querySelector<HTMLElement>('#boss-announcement')
     if (bossBar) bossBar.hidden = !boss || this.state.victory
-    if (bossFill) bossFill.style.width = `${boss ? Math.max(0, boss.hp / boss.maxHp * 100) : 0}%`
+    const bossPct = boss ? Math.max(0, Math.min(100, boss.hp / boss.maxHp * 100)) : 0
+    if (bossFill) bossFill.style.width = `${bossPct}%`
+    if (bossPct > this.bossTrailPct || !boss) this.bossTrailPct = bossPct
+    else this.bossTrailPct += (bossPct - this.bossTrailPct) * Math.min(1, frameDt * 2.8)
+    if (bossTrailEl) bossTrailEl.style.width = `${this.bossTrailPct}%`
     if (bossHealth) bossHealth.textContent = boss ? `${Math.ceil(boss.hp)} / ${boss.maxHp}` : ''
     if (bossPhase) bossPhase.textContent = boss?.enraged ? t('狂暴') : boss?.phase === 2 ? t('腐化蔓延') : t('盘根守势')
     if (bossAnnouncement) {
-      bossAnnouncement.hidden = this.state.bossIntroTime === 0
-      bossAnnouncement.textContent = t('最终波 · 腐竹巨灵苏醒')
+      const showIntro = this.state.bossIntroTime > 0
+      if (showIntro && bossAnnouncement.hidden) soundEngine.playBossRoar()
+      bossAnnouncement.hidden = !showIntro
+      bossAnnouncement.innerHTML = `<small>${t(BOSS_COPY.kicker)}</small><strong>${t(BOSS_COPY.title)}</strong><span>${t(BOSS_COPY.subtitle)}</span>`
     }
     if (this.state.signatureWeaponEvolved && !this.evolutionShown) {
       this.evolutionShown = true
+      soundEngine.playEvolution()
       const signature = signatureWeapons[characters[this.state.characterId].weaponId]
       const announcement = document.querySelector<HTMLElement>('#evolution-announcement')!
       const image = document.querySelector<HTMLImageElement>('#evolution-image')!
@@ -1518,7 +1807,12 @@ class BattleScene extends Phaser.Scene {
     mobileDash.disabled = this.state.player.dashCooldown > 0
     mobileDash.querySelector<HTMLElement>('small')!.textContent = this.state.player.dashCooldown === 0 ? t('就绪') : `${this.state.player.dashCooldown.toFixed(1)}s`
     const hurtVignette = document.querySelector<HTMLElement>('#hurt-vignette')
-    if (hurtVignette) hurtVignette.classList.toggle('active', this.state.effects.some((effect) => effect.kind === 'player-hit'))
+    if (hurtVignette) {
+      hurtVignette.classList.toggle('active', this.state.effects.some((effect) => effect.kind === 'player-hit'))
+      hurtVignette.classList.toggle('low-hp', hpPct <= 30 && hpPct > 0 && !this.state.gameOver && !this.state.victory)
+    }
+    const itemTooltip = document.querySelector<HTMLElement>('#item-tooltip')
+    if (itemTooltip && (!battleActive || this.state.shopOpen || this.state.pendingUpgrade)) itemTooltip.hidden = true
     const buildHudMode = `${weaponHudMode}-${this.state.chosenUpgrades.join('-')}-${this.state.ownedItems.join('-')}-${this.state.lastStandUsed}`
     if (buildHudMode !== this.buildHudMode) {
       this.buildHudMode = buildHudMode
@@ -1533,7 +1827,9 @@ class BattleScene extends Phaser.Scene {
         itemIcons.innerHTML = ownedItemIds.length ? ownedItemIds.map((id) => {
           const item = items[id]
           const count = this.state.ownedItems.filter((ownedId) => ownedId === id).length
-          return `<div class="item-detail"><img src="${import.meta.env.BASE_URL}${item.image}" alt=""><span><b>${t(item.name)}${count > 1 ? ` ×${count}` : ''}</b><small>${count > 1 ? t('每件：') : ''}${t(item.description)}</small></span></div>`
+          const label = `${t(item.name)}${count > 1 ? ` ×${count}` : ''}`
+          const desc = `${count > 1 ? t('每件：') : ''}${t(item.description)}`
+          return `<div class="item-detail" tabindex="0" data-rarity="${item.rarity}" data-tip-title="${label}" data-tip-rarity="${t(item.rarity)}" data-tip-desc="${desc}" aria-label="${label} · ${desc}"><img src="${import.meta.env.BASE_URL}${item.image}" alt="${t(item.name)}">${count > 1 ? `<i class="item-count">×${count}</i>` : ''}<span><b>${label}</b><small>${desc}</small></span></div>`
         }).join('') : `<small class="item-empty">${t('尚未获得宝物')}</small>`
       }
     }
@@ -1551,6 +1847,9 @@ class BattleScene extends Phaser.Scene {
       if (this.resultShown) return
       this.resultShown = true
       this.dashQueued = false
+      if (waveBannerEl) waveBannerEl.hidden = true
+      if (this.state.victory) soundEngine.playVictory()
+      else soundEngine.playDefeat()
       const character = characters[this.state.characterId]
       const signature = signatureWeapons[character.weaponId]
       const stats = this.state.runStats
@@ -1635,6 +1934,13 @@ document.querySelectorAll<HTMLButtonElement>('[data-character]').forEach((button
     const loadingPortrait = document.querySelector<HTMLImageElement>('#loading-portrait')!
     loadingPortrait.src = `${import.meta.env.BASE_URL}${character.portrait}`
     loadingPortrait.alt = t(character.name)
+    if (hudHeroPortrait) {
+      hudHeroPortrait.src = `${import.meta.env.BASE_URL}${character.portrait}`
+      hudHeroPortrait.alt = t(character.name)
+    }
+    if (loadingMotto) loadingMotto.textContent = t(HERO_MOTTOS[characterId])
+    soundEngine.unlock()
+    soundEngine.playSelectHero()
     document.querySelector<HTMLElement>('#loading-title')!.textContent = t('{0} · 即将出战', t(character.name))
     loadingOverlay.hidden = false
     if (characterSelect) characterSelect.hidden = true

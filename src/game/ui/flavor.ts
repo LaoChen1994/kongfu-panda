@@ -1,0 +1,221 @@
+import type { CharacterId } from '../content/characters.js'
+
+export type WaveBannerTone = 'jade' | 'amber' | 'violet' | 'crimson'
+
+export type WaveBanner = {
+  title: string
+  subtitle: string
+  tone: WaveBannerTone
+}
+
+export type HeroVisualStats = {
+  hp: number
+  atk: number
+  spd: number
+  def: number
+}
+
+export type DamageTextMotion = {
+  vx: number
+  vy: number
+  gravity: number
+  peakScale: number
+  fontSize: number
+  color: string
+  stroke: string
+  isCrit: boolean
+  text: string
+}
+
+// 面向玩家的中文原文键；UI 渲染层统一走 t(...)，所有词条已在 src/translations.ts 补齐纯英文映射。
+export const HERO_MOTTOS: Record<CharacterId, string> = {
+  shanlan: '青竹在手，先扫一条出路！',
+  qingtuan: '风起叶落，站远点照样赢。',
+  shimo: '稳如山石，碰我一下试试。',
+}
+
+export const WAVE_BANNERS: Record<number, WaveBanner> = {
+  1: {
+    title: '第 1 波 · 竹林初动',
+    subtitle: '竹鼠成群来了，保持走位别站桩。',
+    tone: 'jade',
+  },
+  2: {
+    title: '第 2 波 · 猴影蜂鸣',
+    subtitle: '山猴会猛冲，横移躲开毒蜂弹幕。',
+    tone: 'amber',
+  },
+  3: {
+    title: '第 3 波 · 铁背来袭',
+    subtitle: '甲壳野猪正面减伤，绕到侧后方打。',
+    tone: 'amber',
+  },
+  4: {
+    title: '第 4 波 · 暗刃伏击',
+    subtitle: '鼬鼠刺客出红痕，快往两侧闪避。',
+    tone: 'crimson',
+  },
+  5: {
+    title: '第 5 波 · 妖雾初起',
+    subtitle: '狐妖术士洒紫雾，别踩进去减速。',
+    tone: 'violet',
+  },
+  6: {
+    title: '第 6 波 · 赤纹压境',
+    subtitle: '赤纹精英登场，盯紧预警先拉距离。',
+    tone: 'crimson',
+  },
+  7: {
+    title: '第 7 波 · 乱竹合围',
+    subtitle: '强敌扎堆，多靠走位和范围招清场。',
+    tone: 'amber',
+  },
+  8: {
+    title: '第 8 波 · 夜雾逼林',
+    subtitle: '弹幕与紫雾交错，留好闪避再穿阵。',
+    tone: 'violet',
+  },
+  9: {
+    title: '第 9 波 · 山雨欲来',
+    subtitle: '最后一轮杂兵，整备好迎战巨灵！',
+    tone: 'crimson',
+  },
+  10: {
+    title: '第 10 波 · 巨灵苏醒',
+    subtitle: '腐竹巨灵现身，躲开根刺与冲击波！',
+    tone: 'crimson',
+  },
+}
+
+export const BOSS_COPY = {
+  kicker: '决战 · 腐竹深处',
+  title: '腐竹巨灵苏醒',
+  subtitle: '看清地面预警，避开根刺与冲击波！',
+  phase2: '半血暴动 · 毒雾收圈',
+  enraged: '时间耗尽 · 巨灵狂暴',
+} as const
+
+// 仅用于选人卡片的 1–5 整数能力条可视化展示，不参与任何战斗计算。
+export const HERO_VISUAL_STATS: Record<CharacterId, HeroVisualStats> = {
+  shanlan: { hp: 3, atk: 5, spd: 3, def: 2 },
+  qingtuan: { hp: 2, atk: 4, spd: 5, def: 1 },
+  shimo: { hp: 5, atk: 3, spd: 2, def: 5 },
+}
+
+const CRIT_CALLOUTS = ['暴击', '会心', '破竹'] as const
+
+export const getCritCallout = (seed: number): string => {
+  const normalized = Number.isFinite(seed) ? Math.abs(Math.floor(seed)) : 0
+  return CRIT_CALLOUTS[normalized % CRIT_CALLOUTS.length]
+}
+
+const hashUnit = (seed: number, salt: number): number => {
+  let x = (Math.floor(Number.isFinite(seed) ? seed : 0) ^ salt) >>> 0
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0
+  x = (x ^ (x >>> 16)) >>> 0
+  return x / 0xffffffff
+}
+
+export const getDamageTextMotion = (kind: string, value: number, id: number): DamageTextMotion => {
+  const spread = hashUnit(id, 0x9e3779b9) * 2 - 1
+  const lift = hashUnit(id, 0x85ebca6b)
+  const displayValue = Math.max(0, Math.round(Number.isFinite(value) ? value : 0))
+
+  if (kind === 'last-stand') {
+    return {
+      vx: 0,
+      vy: -98,
+      gravity: 82,
+      peakScale: 1.52,
+      fontSize: 25,
+      color: '#c8ff75',
+      stroke: '#172914',
+      isCrit: false,
+      text: '不倒',
+    }
+  }
+
+  if (kind === 'player-hit') {
+    return {
+      vx: spread * 28,
+      vy: -124 - lift * 16,
+      gravity: 215,
+      peakScale: 1.36,
+      fontSize: 24,
+      color: '#ff3b45',
+      stroke: '#26080b',
+      isCrit: false,
+      text: `-${displayValue}`,
+    }
+  }
+
+  if (kind === 'armor-block') {
+    return {
+      vx: spread * 54,
+      vy: -76 - lift * 18,
+      gravity: 225,
+      peakScale: 1.04,
+      fontSize: 15,
+      color: '#cbd5dc',
+      stroke: '#1e252a',
+      isCrit: false,
+      text: String(displayValue),
+    }
+  }
+
+  const isCrit = kind === 'crit' || kind === 'projectile-crit' || kind === 'firecracker-crit'
+  if (isCrit) {
+    return {
+      vx: spread * 88,
+      vy: -136 - lift * 32,
+      gravity: 275,
+      peakScale: 1.48,
+      fontSize: 26,
+      color: '#ffe14d',
+      stroke: '#3a1c0c',
+      isCrit: true,
+      text: String(displayValue),
+    }
+  }
+
+  if (kind === 'firecracker-hit') {
+    return {
+      vx: spread * 96,
+      vy: -100 - lift * 30,
+      gravity: 250,
+      peakScale: 1.12,
+      fontSize: 16,
+      color: '#ffd7a8',
+      stroke: '#2c1914',
+      isCrit: false,
+      text: String(displayValue),
+    }
+  }
+
+  if (kind === 'projectile-hit') {
+    return {
+      vx: spread * 78,
+      vy: -86 - lift * 24,
+      gravity: 235,
+      peakScale: 1.08,
+      fontSize: 16,
+      color: '#e9f9d4',
+      stroke: '#1a281f',
+      isCrit: false,
+      text: String(displayValue),
+    }
+  }
+
+  return {
+    vx: spread * 72,
+    vy: -92 - lift * 28,
+    gravity: 240,
+    peakScale: 1.14,
+    fontSize: 17,
+    color: '#fff4d6',
+    stroke: '#1d2420',
+    isCrit: false,
+    text: String(displayValue),
+  }
+}
