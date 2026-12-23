@@ -60,60 +60,90 @@
                 <button type="button" data-language="en" lang="en">English</button>
               </div>
             </header>
-            <p class="character-lead">三种战斗节奏，每位侠客拥有专属武器与被动。</p>
-            <div class="character-cards">
-              <button class="character-card" type="button" data-character="shanlan">
-                <span class="character-role">近战 · 爆发</span>
-                <span class="portrait-stage">
-                  <img src="/assets/characters/panda-wanderer.png" alt="山岚，手持青竹杖的近战熊猫" />
-                </span>
-                <strong>山岚</strong>
-                <span class="character-weapon">青竹杖 · 中距 90° 横扫</span>
-                <span class="hero-stat-bars" data-stat-bars="shanlan" aria-hidden="true">
-                  <span class="stat-bar"><em>生存</em><i><b style="width: 66%"></b></i></span>
-                  <span class="stat-bar"><em>输出</em><i><b style="width: 84%"></b></i></span>
-                  <span class="stat-bar"><em>机动</em><i><b style="width: 65%"></b></i></span>
-                </span>
-                <span class="character-passive">每第 4 次近战变为 180° 旋风，并恢复生命。</span>
-                <small>弱点：攻击距离较短</small>
-                <span class="character-record" data-record="shanlan">尚未出战</span>
-              </button>
-              <button class="character-card" type="button" data-character="qingtuan">
-                <span class="character-role">远程 · 机动</span>
-                <span class="portrait-stage">
-                  <img src="/assets/characters/qingtuan.png" alt="青团，手持飞叶镖的远程熊猫" />
-                </span>
-                <strong>青团</strong>
-                <span class="character-weapon">飞叶镖 · 长距高速飞叶</span>
-                <span class="hero-stat-bars" data-stat-bars="qingtuan" aria-hidden="true">
-                  <span class="stat-bar"><em>生存</em><i><b style="width: 38%"></b></i></span>
-                  <span class="stat-bar"><em>输出</em><i><b style="width: 82%"></b></i></span>
-                  <span class="stat-bar"><em>机动</em><i><b style="width: 94%"></b></i></span>
-                </span>
-                <span class="character-passive">每第 6 次射击分裂为 3 枚飞叶。</span>
-                <small>弱点：生命较低</small>
-                <span class="character-record" data-record="qingtuan">尚未出战</span>
-              </button>
-              <button class="character-card" type="button" data-character="shimo">
-                <span class="character-role">肉盾 · 反击</span>
-                <span class="portrait-stage">
-                  <img src="/assets/characters/shimo.png" alt="石墨，手持铁竹盾的防御熊猫" />
-                </span>
-                <strong>石墨</strong>
-                <span class="character-weapon">铁竹盾 · 短距 72° 盾击</span>
-                <span class="hero-stat-bars" data-stat-bars="shimo" aria-hidden="true">
-                  <span class="stat-bar"><em>生存</em><i><b style="width: 96%"></b></i></span>
-                  <span class="stat-bar"><em>输出</em><i><b style="width: 58%"></b></i></span>
-                  <span class="stat-bar"><em>机动</em><i><b style="width: 42%"></b></i></span>
-                </span>
-                <span class="character-passive">每 8 秒获得护盾，破盾时震开周围敌人。</span>
-                <small>弱点：移动速度较慢</small>
-                <span class="character-record" data-record="shimo">尚未出战</span>
-              </button>
+
+            <div class="hero-hall-grid">
+              <section id="hero-spotlight" class="hero-spotlight" data-hero="shanlan" aria-live="polite">
+                <div class="spotlight-visual">
+                  <span class="spotlight-ring-outer" aria-hidden="true"></span>
+                  <span class="spotlight-ring-inner" aria-hidden="true"></span>
+                  <span class="spotlight-pedestal" aria-hidden="true"></span>
+                  <img id="spotlight-portrait" src="/assets/characters/panda-wanderer.png" alt="山岚" />
+                </div>
+                <div class="spotlight-info">
+                  <div class="spotlight-head">
+                    <span id="spotlight-role" class="character-role">近战 · 爆发</span>
+                    <strong id="spotlight-name">山岚</strong>
+                  </div>
+                  <p id="spotlight-motto" class="spotlight-motto">「竹杖所向，妖邪退散。」</p>
+                  <div class="spotlight-weapon-box">
+                    <img id="spotlight-weapon-img" src="/assets/weapons/bamboo-staff.png" alt="" />
+                    <div>
+                      <b id="spotlight-weapon-name">青竹杖</b>
+                      <span id="spotlight-weapon-desc">中距 90° 横扫</span>
+                    </div>
+                  </div>
+                  <div id="spotlight-stats" class="hero-stat-bars">
+                    <span class="stat-bar"><em>生存</em><i><b style="width: 66%"></b></i></span>
+                    <span class="stat-bar"><em>输出</em><i><b style="width: 84%"></b></i></span>
+                    <span class="stat-bar"><em>机动</em><i><b style="width: 65%"></b></i></span>
+                  </div>
+                  <p id="spotlight-passive" class="spotlight-passive">每第 4 次近战变为 180° 旋风，并恢复生命。</p>
+                  <small id="spotlight-weakness" class="spotlight-weakness">弱点：攻击距离较短</small>
+                  <button id="start-battle-btn" class="start-battle-btn" type="button">
+                    <span>踏入竹林 · 立即出战</span>
+                    <kbd>ENTER</kbd>
+                  </button>
+                </div>
+              </section>
+
+              <div class="hero-roster-col">
+                <p class="character-lead">三位功夫熊猫各具绝学，点击切换鉴赏 3D 精模，再次点击或按出战键即刻开战。</p>
+                <div class="character-cards">
+                  <button class="character-card is-selected" type="button" data-character="shanlan" aria-pressed="true">
+                    <span class="character-role">近战 · 爆发</span>
+                    <span class="portrait-stage">
+                      <img src="/assets/characters/panda-wanderer.png" alt="山岚，手持青竹杖的近战熊猫" />
+                    </span>
+                    <span class="roster-meta">
+                      <strong>山岚</strong>
+                      <span class="character-weapon">青竹杖 · 90° 旋风横扫</span>
+                      <span class="character-passive">每第 4 次近战变为 180° 旋风并回血</span>
+                      <small>弱点：攻击距离较短</small>
+                    </span>
+                    <span class="character-record" data-record="shanlan">尚未出战</span>
+                  </button>
+                  <button class="character-card" type="button" data-character="qingtuan" aria-pressed="false">
+                    <span class="character-role">远程 · 机动</span>
+                    <span class="portrait-stage">
+                      <img src="/assets/characters/qingtuan.png" alt="青团，手持飞叶镖的远程熊猫" />
+                    </span>
+                    <span class="roster-meta">
+                      <strong>青团</strong>
+                      <span class="character-weapon">飞叶镖 · 长距高速齐射</span>
+                      <span class="character-passive">每第 6 次射击分裂为 3 枚翠玉飞叶</span>
+                      <small>弱点：生命较低</small>
+                    </span>
+                    <span class="character-record" data-record="qingtuan">尚未出战</span>
+                  </button>
+                  <button class="character-card" type="button" data-character="shimo" aria-pressed="false">
+                    <span class="character-role">肉盾 · 反击</span>
+                    <span class="portrait-stage">
+                      <img src="/assets/characters/shimo.png" alt="石墨，手持铁竹盾的防御熊猫" />
+                    </span>
+                    <span class="roster-meta">
+                      <strong>石墨</strong>
+                      <span class="character-weapon">铁竹盾 · 厚甲盾击反震</span>
+                      <span class="character-passive">每 8 秒生成护盾，破盾震退周围妖潮</span>
+                      <small>弱点：移动速度较慢</small>
+                    </span>
+                    <span class="character-record" data-record="shimo">尚未出战</span>
+                  </button>
+                </div>
+                <footer class="title-footer">
+                  <p id="records-note" class="records-note">战绩保存在当前浏览器，完成一局后记录。</p>
+                </footer>
+              </div>
             </div>
-            <footer class="title-footer">
-              <p id="records-note" class="records-note">战绩保存在当前浏览器，完成一局后记录。</p>
-            </footer>
           </div>
         </div>
 
@@ -156,6 +186,12 @@
                   <button type="button" data-language="zh-CN" lang="zh-CN">中文</button>
                   <button type="button" data-language="en" lang="en">English</button>
                 </div>
+              </div>
+              <div class="pause-keybinds" aria-label="操作键位">
+                <span><kbd>WASD</kbd> 移动</span>
+                <span><kbd>SPACE</kbd> 无敌闪避</span>
+                <span><kbd>1-4</kbd> 快捷选卡</span>
+                <span><kbd>ESC</kbd> 暂停</span>
               </div>
             </fieldset>
             <small id="settings-status" class="settings-status" role="status"></small>

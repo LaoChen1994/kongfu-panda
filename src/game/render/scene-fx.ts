@@ -1337,13 +1337,13 @@ export class SceneAtmosphere {
     const cx = this.worldWidth * 0.5
     const cy = this.worldHeight * 0.5
 
-    // 1. 四周深林树荫压边（柔和多阶叠压，增强场地立体感且保留中央通透）
-    const edgeSteps = 6
+    // 1. 四周深林树荫压边（柔和衬托全新手绘青石太极演武坪，绝不遮盖石板肌理）
+    const edgeSteps = 5
     for (let i = 0; i < edgeSteps; i += 1) {
       const ratio = i / edgeSteps
-      const alpha = (1 - ratio) * 0.085
-      const bandTop = 10 + i * 16
-      const bandSide = 10 + i * 18
+      const alpha = (1 - ratio) * 0.08
+      const bandTop = 12 + i * 16
+      const bandSide = 12 + i * 18
       graphics.fillStyle(PALETTE.shadowDark, alpha)
       graphics.fillRect(0, 0, this.worldWidth, bandTop)
       graphics.fillRect(0, this.worldHeight - bandTop * 0.85, this.worldWidth, bandTop * 0.85)
@@ -1359,141 +1359,17 @@ export class SceneAtmosphere {
       [this.worldWidth, this.worldHeight],
     ]
     for (const [qx, qy] of corners) {
-      graphics.fillStyle(PALETTE.shadowDark, 0.14)
-      graphics.fillEllipse(qx, qy, 480, 340)
-      graphics.fillStyle(PALETTE.shadowDark, 0.14)
-      graphics.fillEllipse(qx, qy, 300, 220)
+      graphics.fillStyle(PALETTE.shadowDark, 0.16)
+      graphics.fillEllipse(qx, qy, 440, 310)
     }
 
-    // 2. 四向风化青石小径（从中央院落延伸向四方灯笼与边门，极低对比绝不抢视觉）
-    const pathDefs: Array<{ dx: number; dy: number; steps: number; startDist: number; spacing: number }> = [
-      { dx: -1, dy: 0, steps: 8, startDist: 222, spacing: 68 },
-      { dx: 1, dy: 0, steps: 8, startDist: 222, spacing: 68 },
-      { dx: 0, dy: -1, steps: 4, startDist: 205, spacing: 62 },
-      { dx: 0, dy: 1, steps: 4, startDist: 205, spacing: 62 },
-    ]
-    for (const path of pathDefs) {
-      for (let i = 0; i < path.steps; i += 1) {
-        const dist = path.startDist + i * path.spacing
-        const jitterX = (rng() - 0.5) * 14
-        const jitterY = (rng() - 0.5) * 12
-        const sx = cx + path.dx * dist + jitterX
-        const sy = cy + path.dy * dist + jitterY
-        const horizontal = path.dx !== 0
-        const w = (horizontal ? 46 : 72) + rng() * 16
-        const h = (horizontal ? 56 : 38) + rng() * 14
-        this.drawWeatheredStoneSlab(graphics, sx, sy, w, h, 0.18 + rng() * 0.06, rng)
-      }
-    }
+    // 2. 极克制的中央演武坪玉脉微光圆环（呼应手绘太极玉石浮雕）
+    graphics.lineStyle(2, PALETTE.goldBright, 0.11)
+    graphics.strokeCircle(cx, cy, 206)
+    graphics.lineStyle(1.5, PALETTE.bambooLight, 0.12)
+    graphics.strokeCircle(cx, cy, 134)
 
-    // 3. 中央 (800, 500) 淡苔石圆阵与太极纹石板
-    graphics.fillStyle(PALETTE.shadowDark, 0.11)
-    graphics.fillCircle(cx + 3, cy + 4, 198)
-
-    graphics.fillStyle(PALETTE.stoneDark, 0.19)
-    graphics.fillCircle(cx, cy, 194)
-    graphics.fillStyle(PALETTE.stoneMid, 0.13)
-    graphics.fillCircle(cx, cy, 184)
-
-    // 外圈环状扇形青石砖缝（16 块错落石块，极柔和）
-    const brickCount = 16
-    for (let i = 0; i < brickCount; i += 1) {
-      const a0 = (i / brickCount) * Math.PI * 2 + 0.02
-      const a1 = ((i + 1) / brickCount) * Math.PI * 2 - 0.02
-      graphics.lineStyle(2, PALETTE.ink, 0.13)
-      graphics.lineBetween(
-        cx + Math.cos(a0) * 144,
-        cy + Math.sin(a0) * 144,
-        cx + Math.cos(a0) * 188,
-        cy + Math.sin(a0) * 188,
-      )
-      // 左上受光弧边微亮
-      if (Math.cos((a0 + a1) * 0.5) < 0.25 && Math.sin((a0 + a1) * 0.5) < 0.25) {
-        graphics.lineStyle(2, PALETTE.paper, 0.09)
-        graphics.beginPath()
-        graphics.arc(cx, cy, 186, a0 + 0.03, a1 - 0.03)
-        graphics.strokePath()
-      }
-      // 缝隙间偶有淡苔斑
-      if (i % 3 === 0) {
-        const mx = cx + Math.cos(a0) * (152 + rng() * 28)
-        const my = cy + Math.sin(a0) * (152 + rng() * 28)
-        graphics.fillStyle(PALETTE.bamboo, 0.16)
-        graphics.fillEllipse(mx, my, 18 + rng() * 14, 10 + rng() * 8)
-      }
-    }
-
-    // 圆阵双层同心刻线
-    graphics.lineStyle(3, PALETTE.ink, 0.16)
-    graphics.strokeCircle(cx, cy, 192)
-    graphics.lineStyle(2, PALETTE.paper, 0.09)
-    graphics.strokeCircle(cx, cy, 189)
-    graphics.lineStyle(2.5, PALETTE.ink, 0.14)
-    graphics.strokeCircle(cx, cy, 144)
-
-    // 内坛浅色宣纸苔石底盘与极淡太极双鱼纹
-    graphics.fillStyle(PALETTE.stoneWarm, 0.12)
-    graphics.fillCircle(cx, cy, 142)
-    graphics.fillStyle(PALETTE.stoneDark, 0.12)
-    graphics.fillCircle(cx, cy, 86)
-
-    const taijiR = 78
-    // 阳面（淡宣纸米白）
-    graphics.fillStyle(PALETTE.paper, 0.10)
-    graphics.beginPath()
-    graphics.arc(cx, cy, taijiR, -Math.PI / 2, Math.PI / 2, false)
-    graphics.arc(cx, cy + taijiR / 2, taijiR / 2, Math.PI / 2, -Math.PI / 2, true)
-    graphics.arc(cx, cy - taijiR / 2, taijiR / 2, Math.PI / 2, -Math.PI / 2, false)
-    graphics.closePath()
-    graphics.fillPath()
-    // 阴面（淡墨竹青灰）
-    graphics.fillStyle(PALETTE.ink, 0.12)
-    graphics.beginPath()
-    graphics.arc(cx, cy, taijiR, Math.PI / 2, -Math.PI / 2, false)
-    graphics.arc(cx, cy - taijiR / 2, taijiR / 2, -Math.PI / 2, Math.PI / 2, true)
-    graphics.arc(cx, cy + taijiR / 2, taijiR / 2, -Math.PI / 2, Math.PI / 2, false)
-    graphics.closePath()
-    graphics.fillPath()
-    // 双鱼眼
-    graphics.fillStyle(PALETTE.ink, 0.14)
-    graphics.fillCircle(cx, cy - taijiR / 2, 10)
-    graphics.fillStyle(PALETTE.paper, 0.12)
-    graphics.fillCircle(cx, cy + taijiR / 2, 10)
-    // 太极外圈柔和刻痕
-    graphics.lineStyle(2.5, PALETTE.ink, 0.16)
-    graphics.strokeCircle(cx, cy, taijiR)
-    graphics.lineStyle(1.5, PALETTE.paper, 0.08)
-    graphics.beginPath()
-    graphics.arc(cx, cy, taijiR - 12, -Math.PI * 0.9, -Math.PI * 0.15)
-    graphics.strokePath()
-
-    // 四角古石与柔和苔藓点缀（仅分布于外围，保持中央交战区干净）
-    for (let i = 0; i < 26; i += 1) {
-      const edgeBand = i % 4
-      let px = 0
-      let py = 0
-      if (edgeBand === 0) {
-        px = 120 + rng() * (this.worldWidth - 240)
-        py = 96 + rng() * 90
-      } else if (edgeBand === 1) {
-        px = 120 + rng() * (this.worldWidth - 240)
-        py = this.worldHeight - 165 + rng() * 88
-      } else if (edgeBand === 2) {
-        px = 86 + rng() * 140
-        py = 140 + rng() * (this.worldHeight - 280)
-      } else {
-        px = this.worldWidth - 226 + rng() * 140
-        py = 140 + rng() * (this.worldHeight - 280)
-      }
-      graphics.fillStyle(PALETTE.bamboo, 0.12 + rng() * 0.08)
-      graphics.fillEllipse(px, py, 24 + rng() * 28, 14 + rng() * 16)
-      if (rng() > 0.45) {
-        graphics.fillStyle(PALETTE.stoneMid, 0.13)
-        graphics.fillEllipse(px + (rng() - 0.5) * 14, py + (rng() - 0.5) * 10, 7 + rng() * 7, 4.5 + rng() * 4)
-      }
-    }
-
-    // 4. 古竹院落风化青石围沿（替代生硬单调矩形木框，清晰表达 [50..1550, 75..950] 边界）
+    // 3. 古竹院落风化青石围沿（清晰表达 [50..1550, 75..950] 边界）
     this.drawCourtyardBorderRim(graphics, rng)
   }
 

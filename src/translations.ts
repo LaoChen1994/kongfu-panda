@@ -546,5 +546,16 @@ export const english: Readonly<Record<string, string>> = {
   "切换音效": "Toggle audio",
   "静音模式": "Mute audio",
   "关闭战斗与界面音效": "Mute combat and UI sound effects",
-  "{0} 铜钱 · 缺 {1}": "{0} coins · Need {1}"
+  "{0} 铜钱 · 缺 {1}": "{0} coins · Need {1}",
+  "踏入竹林 · 立即出战": "Enter the Grove · Start Run",
+  "查看全部详细属性": "View All Detailed Stats",
+  "三位功夫熊猫各具绝学，点击切换鉴赏 3D 精模，再次点击或按出战键即刻开战。": "Inspect each 3D panda hero, then click again or press Enter to begin.",
+  "每第 4 次近战变为 180° 旋风并回血": "Every 4th sweep unleashes a 180° healing whirlwind",
+  "每第 6 次射击分裂为 3 枚翠玉飞叶": "Every 6th shot splits into 3 jade leaf darts",
+  "每 8 秒生成护盾，破盾震退周围妖潮": "Gain a shield every 8s; shield breaks knock foes back",
+  "青竹杖 · 90° 旋风横扫": "Bamboo Staff · 90° Whirlwind Sweep",
+  "飞叶镖 · 长距高速齐射": "Leaf Darts · Rapid Long-Range Volley",
+  "铁竹盾 · 厚甲盾击反震": "Iron Shield · Heavy Bash & Quake",
+  "无敌闪避": "Invincible Dash",
+  "快捷选卡": "Quick Pick"
 }
