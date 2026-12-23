@@ -1885,7 +1885,11 @@ class BattleScene extends Phaser.Scene {
       this.weaponHudMode = weaponHudMode
       const character = characters[this.state.characterId]
       const signature = signatureWeapons[character.weaponId]
-      weaponStrip.innerHTML = `<span class="weapon-slot${this.state.signatureWeaponEvolved ? ' evolved' : ''}"><img src="${import.meta.env.BASE_URL}${this.state.signatureWeaponEvolved ? signature.evolution.image : signature.image}" alt="${this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(signature.name)}"><span><b>${this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(signature.name)} · ${this.state.signatureWeaponEvolved ? t('觉醒') : `Lv.${this.state.signatureWeaponLevel}`}</b><small>${this.state.signatureWeaponEvolved ? t(signature.evolution.description) : t(character.weaponDescription)}</small></span></span>${weaponIds.filter((id) => (this.state.weaponLevels[id] ?? 0) > 0).map((id) => {
+      const ownedWeapons = weaponIds.filter((id) => (this.state.weaponLevels[id] ?? 0) > 0)
+      const emptySockets = Math.max(0, 3 - ownedWeapons.length)
+      const sigName = this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(signature.name)
+      const sigLv = this.state.signatureWeaponEvolved ? t('觉醒') : `Lv.${this.state.signatureWeaponLevel}`
+      weaponStrip.innerHTML = `<span class="weapon-slot is-signature${this.state.signatureWeaponEvolved ? ' evolved' : ''}" title="${sigName} · ${sigLv}"><img src="${import.meta.env.BASE_URL}${this.state.signatureWeaponEvolved ? signature.evolution.image : signature.image}" alt="${sigName}"><i class="weapon-lv">${sigLv}</i><span><b>${sigName}</b><small>${sigLv}</small></span></span>${ownedWeapons.map((id) => {
         const weapon = weapons[id]
         const level = this.state.weaponLevels[id] ?? 0
         const growth = getWeaponGrowth(this.state, id, level)
@@ -1894,8 +1898,8 @@ class BattleScene extends Phaser.Scene {
         if (id === 'spinning-bamboo-blade') detail = t('{0} 刃环身 · 轨道 {1}', growth.count, growth.radius)
         if (id === 'panda-wine-gourd') detail = t('{0}茶焰 · 持续 {1}秒', growth.count > 1 ? t('双区') : t('单区'), growth.duration.toFixed(2))
         if (id === 'bamboo-crossbow-turret') detail = t('{0} 台竹弩 · 自动索敌', growth.count)
-        return `<span class="weapon-slot"><img src="${import.meta.env.BASE_URL}${weapon.image}" alt="${t(weapon.name)}"><span><b>${t(weapon.name)} · Lv.${level}</b><small>${detail}</small></span></span>`
-      }).join('')}`
+        return `<span class="weapon-slot" title="${t(weapon.name)} Lv.${level} · ${detail}"><img src="${import.meta.env.BASE_URL}${weapon.image}" alt="${t(weapon.name)}"><i class="weapon-lv">Lv.${level}</i><span><b>${t(weapon.name)}</b><small>Lv.${level}</small></span></span>`
+      }).join('')}${Array.from({ length: emptySockets }, () => `<span class="weapon-slot is-empty" aria-hidden="true"><i></i></span>`).join('')}`
     }
     const boss = this.state.enemies.find((enemy) => enemy.kind === 'boss')
     const bossBar = document.querySelector<HTMLElement>('#boss-bar')
@@ -1932,7 +1936,10 @@ class BattleScene extends Phaser.Scene {
     }
     const dash = document.querySelector<HTMLElement>('#dash')
     if (dash) {
-      dash.textContent = this.state.player.dashCooldown === 0 ? t('闪避就绪') : t('闪避 {0}s', this.state.player.dashCooldown.toFixed(1))
+      const dashMaxCd = this.state.chosenUpgrades.includes('panda-roll') ? 2.9 : 2.5
+      const dashPct = this.state.player.dashCooldown === 0 ? 100 : Math.max(0, Math.min(100, (1 - this.state.player.dashCooldown / dashMaxCd) * 100))
+      dash.style.setProperty('--dash-pct', `${dashPct.toFixed(1)}%`)
+      dash.textContent = this.state.player.dashCooldown === 0 ? t('闪避就绪') : `${this.state.player.dashCooldown.toFixed(1)}s`
       dash.classList.toggle('ready', this.state.player.dashCooldown === 0)
       dash.classList.toggle('near-player', this.state.player.x > 1400 && this.state.player.y < 180)
     }
@@ -1966,7 +1973,10 @@ class BattleScene extends Phaser.Scene {
       }
     }
     const buildPanel = document.querySelector<HTMLElement>('.build-panel')
-    if (buildPanel) buildPanel.classList.toggle('near-player', this.state.player.x > 1400 && this.state.player.y > 850)
+    if (buildPanel) {
+      buildPanel.classList.toggle('has-items', this.state.ownedItems.length > 0)
+      buildPanel.classList.toggle('near-player', this.state.player.x > 1400 && this.state.player.y > 850)
+    }
 
     if (import.meta.env.DEV && document.querySelector('#motion-playtest')) {
       const enemySprite = this.enemySprites.values().next().value
