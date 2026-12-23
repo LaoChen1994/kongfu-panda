@@ -55,10 +55,15 @@ export const SHADOW_DEPTH = -3
 
 const DEPTH = {
   groundDetail: -9,
+  livingPond: -8,
+  brazierBase: -7,
   lanternGlow: -6,
+  canopyShadow: -5,
+  heroTrail: -2,
   lightBeams: 1800,
   ambientLeaves: 1900,
   ambientGlow: 1910,
+  foregroundCanopy: 2500,
   vignette: 2600,
   burstFx: 2850,
 } as const
@@ -295,12 +300,18 @@ export class SceneAtmosphere {
   private readonly arenaBottom: number
 
   private groundDetailGraphics: Phaser.GameObjects.Graphics | null = null
+  private livingPondGraphics: Phaser.GameObjects.Graphics | null = null
+  private brazierGraphics: Phaser.GameObjects.Graphics | null = null
+  private canopyShadowGraphics: Phaser.GameObjects.Graphics | null = null
+  private heroTrailGraphics: Phaser.GameObjects.Graphics | null = null
+  private foregroundCanopyGraphics: Phaser.GameObjects.Graphics | null = null
   private lanternGlowGraphics: Phaser.GameObjects.Graphics | null = null
   private lightBeamGraphics: Phaser.GameObjects.Graphics | null = null
   private ambientLeafGraphics: Phaser.GameObjects.Graphics | null = null
   private ambientGlowGraphics: Phaser.GameObjects.Graphics | null = null
   private burstGraphics: Phaser.GameObjects.Graphics | null = null
   private vignetteGraphics: Phaser.GameObjects.Graphics | null = null
+  private heroTrailPoints: Array<{ x: number; y: number }> = []
 
   private borderClusters: BorderClusterItem[] = []
   private lanterns: LanternItem[] = []
@@ -341,10 +352,15 @@ export class SceneAtmosphere {
     const rng = createSeededRandom(20261222)
 
     this.groundDetailGraphics = this.scene.add.graphics().setDepth(DEPTH.groundDetail)
+    this.livingPondGraphics = this.scene.add.graphics().setDepth(DEPTH.livingPond)
+    this.brazierGraphics = this.scene.add.graphics().setDepth(DEPTH.brazierBase)
     this.lanternGlowGraphics = this.scene.add.graphics().setDepth(DEPTH.lanternGlow).setBlendMode(Phaser.BlendModes.ADD)
+    this.canopyShadowGraphics = this.scene.add.graphics().setDepth(DEPTH.canopyShadow)
+    this.heroTrailGraphics = this.scene.add.graphics().setDepth(DEPTH.heroTrail)
     this.lightBeamGraphics = this.scene.add.graphics().setDepth(DEPTH.lightBeams).setBlendMode(Phaser.BlendModes.ADD)
     this.ambientLeafGraphics = this.scene.add.graphics().setDepth(DEPTH.ambientLeaves)
     this.ambientGlowGraphics = this.scene.add.graphics().setDepth(DEPTH.ambientGlow).setBlendMode(Phaser.BlendModes.ADD)
+    this.foregroundCanopyGraphics = this.scene.add.graphics().setDepth(DEPTH.foregroundCanopy).setScrollFactor(1.16)
     this.burstGraphics = this.scene.add.graphics().setDepth(DEPTH.burstFx)
     this.vignetteGraphics = this.scene.add.graphics().setDepth(DEPTH.vignette).setScrollFactor(0)
 
@@ -355,7 +371,11 @@ export class SceneAtmosphere {
     this.initAmbientPools(rng)
     this.initBurstPool()
 
-    // 首帧绘制静态底光与氛围暗角，避免进入瞬间空闪烁
+    // 首帧绘制静态底光、荷花锦鲤溪池、青铜香炉、斑驳竹影与前景视差翠竹
+    this.renderLivingPonds(0, false)
+    this.renderBraziers(0, false)
+    this.renderCanopyShadows(0, false)
+    this.renderForegroundParallax(0, false)
     this.renderLanternGlows(0, false)
     this.renderLightBeams(0, false)
     this.renderVignette(0, false)
@@ -402,8 +422,12 @@ export class SceneAtmosphere {
       )
     }
 
-    if (time === 0 || this.lastAtmosphereRender < 0 || Math.abs(time - this.lastAtmosphereRender) >= 0.065) {
+    if (time === 0 || this.lastAtmosphereRender < 0 || Math.abs(time - this.lastAtmosphereRender) >= 0.045) {
       this.lastAtmosphereRender = time
+      this.renderLivingPonds(time, reducedMotion)
+      this.renderBraziers(time, reducedMotion)
+      this.renderCanopyShadows(time, reducedMotion)
+      this.renderForegroundParallax(time, reducedMotion)
       this.renderLanternGlows(time, bossEnraged)
       this.renderLightBeams(time, reducedMotion)
     }
@@ -517,21 +541,44 @@ export class SceneAtmosphere {
       }
     }
 
-    // 4. 玩家贴地投影、闪避竹青气纹与竹林图腾蓄力提示
+    // 4. 玩家贴地投影、黑帝斯式定向太极灵环、流云丝带拖尾与闪避气纹
     const { player } = state
     const isDashing = player.dashTime > 0
     drawSoftEllipseShadow(
       graphics,
       player.x,
       player.y + 1,
-      isDashing ? 42 : 52,
-      isDashing ? 16 : 21,
+      isDashing ? 48 : 62,
+      isDashing ? 18 : 24,
       PALETTE.shadowDark,
-      0.17,
-      0.30,
-      3,
-      1.5,
+      0.22,
+      0.38,
+      4,
+      2,
     )
+
+    // 玩家脚下精致定向武道灵环（清晰标示人物重心与出招朝向）
+    const heroRingColor = state.characterId === 'qingtuan' ? 0x52e0aa : state.characterId === 'shimo' ? 0x67dce3 : 0xf0be54
+    const aimAngle = Math.atan2(player.facingY || 0, player.facingX || 1)
+    const ringPulse = reducedMotion ? 0 : Math.sin(time * 3.2) * 0.04
+    graphics.lineStyle(2, heroRingColor, 0.34 + ringPulse)
+    graphics.strokeEllipse(player.x, player.y + 1, 66, 28)
+    // 朝向鎏金三角指引锋
+    const ptrDistX = Math.cos(aimAngle) * 39
+    const ptrDistY = Math.sin(aimAngle) * 18
+    const tipX = player.x + ptrDistX
+    const tipY = player.y + 1 + ptrDistY
+    const perpX = -Math.sin(aimAngle) * 5
+    const perpY = Math.cos(aimAngle) * 2.5
+    graphics.fillStyle(PALETTE.goldBright, 0.72)
+    graphics.fillTriangle(
+      tipX + Math.cos(aimAngle) * 8, tipY + Math.sin(aimAngle) * 4,
+      tipX - Math.cos(aimAngle) * 2 + perpX, tipY - Math.sin(aimAngle) * 1 + perpY,
+      tipX - Math.cos(aimAngle) * 2 - perpX, tipY - Math.sin(aimAngle) * 1 - perpY,
+    )
+
+    // 渲染角色动态流云水墨丝带拖尾
+    this.renderHeroSilkRibbon(state, time, reducedMotion)
 
     if (isDashing) {
       const dashAngle = Math.atan2(player.dashY || player.facingY, player.dashX || player.facingX)
@@ -1316,6 +1363,11 @@ export class SceneAtmosphere {
     this.beamSeeds = []
 
     this.groundDetailGraphics?.destroy()
+    this.livingPondGraphics?.destroy()
+    this.brazierGraphics?.destroy()
+    this.canopyShadowGraphics?.destroy()
+    this.heroTrailGraphics?.destroy()
+    this.foregroundCanopyGraphics?.destroy()
     this.lanternGlowGraphics?.destroy()
     this.lightBeamGraphics?.destroy()
     this.ambientLeafGraphics?.destroy()
@@ -1324,12 +1376,18 @@ export class SceneAtmosphere {
     this.vignetteGraphics?.destroy()
 
     this.groundDetailGraphics = null
+    this.livingPondGraphics = null
+    this.brazierGraphics = null
+    this.canopyShadowGraphics = null
+    this.heroTrailGraphics = null
+    this.foregroundCanopyGraphics = null
     this.lanternGlowGraphics = null
     this.lightBeamGraphics = null
     this.ambientLeafGraphics = null
     this.ambientGlowGraphics = null
     this.burstGraphics = null
     this.vignetteGraphics = null
+    this.heroTrailPoints = []
     this.worldBuilt = false
   }
 
@@ -1553,22 +1611,25 @@ export class SceneAtmosphere {
   }
 
   private buildStoneLanterns(): void {
-    const positions: Array<[number, number, number]> = [
-      [340, 92, 0.2],
-      [1260, 92, 1.4],
-      [64, 500, 2.5],
-      [1536, 500, 3.8],
-      [340, 940, 4.9],
-      [1260, 940, 5.7],
+    const positions: Array<[number, number, number, number]> = [
+      [445, 285, 0.3, 66],
+      [1155, 285, 1.6, 66],
+      [445, 715, 2.9, 66],
+      [1155, 715, 4.2, 66],
+      [340, 92, 0.7, 78],
+      [1260, 92, 2.1, 78],
+      [64, 500, 3.4, 80],
+      [1536, 500, 4.7, 80],
+      [340, 940, 5.2, 78],
+      [1260, 940, 5.9, 78],
     ]
     const hasTexture = this.scene.textures.exists(TEXTURES.lantern)
 
-    for (const [x, y, phase] of positions) {
+    for (const [x, y, phase, displayH] of positions) {
       if (this.groundDetailGraphics) {
-        drawSoftEllipseShadow(this.groundDetailGraphics, x, y + 3, 62, 24, PALETTE.shadowDark, 0.24, 0.36, 4, 2)
+        drawSoftEllipseShadow(this.groundDetailGraphics, x, y + 3, displayH * 0.72, displayH * 0.28, PALETTE.shadowDark, 0.26, 0.42, 4, 2)
       }
       if (!hasTexture) continue
-      const displayH = 84
       const sprite = this.scene.add
         .image(x, y, TEXTURES.lantern)
         .setOrigin(0.5, 0.92)
@@ -1580,7 +1641,7 @@ export class SceneAtmosphere {
         y,
         flameY: y - displayH * 0.56,
         phase,
-        glowRadius: 96,
+        glowRadius: displayH * 1.25,
       })
     }
   }
@@ -1734,15 +1795,125 @@ export class SceneAtmosphere {
     for (const lantern of this.lanterns) {
       const flicker = this.reducedMotion
         ? 0
-        : Math.sin(time * 2.7 + lantern.phase) * 0.08 + Math.sin(time * 6.3 + lantern.phase * 1.9) * 0.03
+        : Math.sin(time * 2.9 + lantern.phase) * 0.08 + Math.sin(time * 6.5 + lantern.phase * 1.9) * 0.03
       const strength = (1 + flicker) * this.mood.lanternWarmth
-      const rOuter = lantern.glowRadius * (1 + flicker * 0.3)
+      const rOuter = lantern.glowRadius * (1 + flicker * 0.22)
 
-      // 两层柔和暖琥珀光晕，兼顾氛围与 GPU 填充效率
-      g.fillStyle(glowColor, 0.065 * strength)
-      g.fillCircle(lantern.x, lantern.flameY, rOuter * 0.92)
-      g.fillStyle(PALETTE.amberBright, 0.15 * strength)
-      g.fillCircle(lantern.x, lantern.flameY, rOuter * 0.34)
+      // 五层羽化暖琥珀灯晕（彻底消除生硬圆形边界，自然融入青石板）
+      g.fillStyle(glowColor, 0.028 * strength)
+      g.fillCircle(lantern.x, lantern.flameY, rOuter * 1.15)
+      g.fillStyle(glowColor, 0.036 * strength)
+      g.fillCircle(lantern.x, lantern.flameY, rOuter * 0.82)
+      g.fillStyle(glowColor, 0.048 * strength)
+      g.fillCircle(lantern.x, lantern.flameY, rOuter * 0.54)
+      g.fillStyle(PALETTE.amberBright, 0.075 * strength)
+      g.fillCircle(lantern.x, lantern.flameY, rOuter * 0.30)
+      g.fillStyle(PALETTE.paper, 0.14 * strength)
+      g.fillCircle(lantern.x, lantern.flameY, rOuter * 0.12)
+    }
+  }
+
+  /** 保持纯手绘青石古院画风一致性（停用矢量几何水池与三角火盆，改用实绘古石灯笼与羽化暖光） */
+  private renderLivingPonds(_time: number, _reducedMotion: boolean): void {
+    this.livingPondGraphics?.clear()
+  }
+
+  private renderBraziers(_time: number, _reducedMotion: boolean): void {
+    this.brazierGraphics?.clear()
+  }
+
+  /** 实时微风摇曳的斑驳竹叶投影（覆盖演武坪地面，赋予强烈活态光影） */
+  private renderCanopyShadows(time: number, reducedMotion: boolean): void {
+    const g = this.canopyShadowGraphics
+    if (!g) return
+    g.clear()
+
+    const patches = [
+      { x: 260, y: 310, r: 90, phase: 0.4 },
+      { x: 640, y: 170, r: 78, phase: 1.7 },
+      { x: 1260, y: 260, r: 96, phase: 2.8 },
+      { x: 1340, y: 580, r: 84, phase: 3.9 },
+      { x: 310, y: 780, r: 92, phase: 5.1 },
+    ]
+    for (const p of patches) {
+      const swayX = reducedMotion ? 0 : Math.sin(time * 0.95 + p.phase) * 14
+      const swayY = reducedMotion ? 0 : Math.cos(time * 0.72 + p.phase) * 7
+      const bx = p.x + swayX
+      const by = p.y + swayY
+      for (let i = 0; i < 4; i += 1) {
+        const ang = -0.55 + i * 0.34 + (reducedMotion ? 0 : Math.sin(time * 1.2 + i + p.phase) * 0.05)
+        const lx = bx + Math.cos(ang) * (p.r * 0.42)
+        const ly = by + Math.sin(ang) * (p.r * 0.32)
+        g.fillStyle(0x0c1b13, 0.085)
+        g.fillEllipse(lx, ly, p.r * 0.95, p.r * 0.24)
+      }
+    }
+  }
+
+  /** 前景视差摇曳竹枝（scrollFactor 1.16，移动即现电影级立体景深） */
+  private renderForegroundParallax(time: number, reducedMotion: boolean): void {
+    const g = this.foregroundCanopyGraphics
+    if (!g) return
+    g.clear()
+
+    const sway = reducedMotion ? 0 : Math.sin(time * 1.15) * 9
+    const corners = [
+      { x: -18, y: -12, dirX: 1, dirY: 1 },
+      { x: this.worldWidth + 18, y: -12, dirX: -1, dirY: 1 },
+      { x: -18, y: this.worldHeight + 16, dirX: 1, dirY: -1 },
+      { x: this.worldWidth + 18, y: this.worldHeight + 16, dirX: -1, dirY: -1 },
+    ]
+    for (let c = 0; c < corners.length; c += 1) {
+      const cr = corners[c]
+      const s = sway * (c % 2 === 0 ? 1 : -0.8)
+      for (let i = 0; i < 5; i += 1) {
+        const len = 85 + i * 24
+        const spread = 0.22 + i * 0.24
+        const tx = cr.x + cr.dirX * Math.cos(spread) * len + s
+        const ty = cr.y + cr.dirY * Math.sin(spread) * len + s * 0.4
+        const midX = (cr.x + tx) * 0.5 - cr.dirY * 14
+        const midY = (cr.y + ty) * 0.5 + cr.dirX * 14
+        g.fillStyle(0x071710, 0.52)
+        g.beginPath()
+        g.moveTo(cr.x, cr.y)
+        g.lineTo(midX, midY)
+        g.lineTo(tx, ty)
+        g.lineTo((cr.x + tx) * 0.5 + cr.dirY * 10, (cr.y + ty) * 0.5 - cr.dirX * 10)
+        g.closePath()
+        g.fillPath()
+      }
+    }
+  }
+
+  /** 角色流云水墨丝带拖尾（移动与闪避时极具动作大作飘逸感） */
+  private renderHeroSilkRibbon(state: GameState, _time: number, reducedMotion: boolean): void {
+    const g = this.heroTrailGraphics
+    if (!g) return
+    g.clear()
+    if (reducedMotion) return
+
+    const px = state.player.x
+    const py = state.player.y - 22
+    const head = this.heroTrailPoints[0]
+    if (!head || Math.hypot(px - head.x, py - head.y) > 4) {
+      this.heroTrailPoints.unshift({ x: px, y: py })
+      if (this.heroTrailPoints.length > 10) this.heroTrailPoints.pop()
+    } else if (this.heroTrailPoints.length > 1) {
+      this.heroTrailPoints.pop()
+    }
+
+    if (this.heroTrailPoints.length < 2) return
+    const isDash = state.player.dashTime > 0
+    const mainColor = state.characterId === 'qingtuan' ? 0x52e0aa : state.characterId === 'shimo' ? 0x67dce3 : 0xf2ba52
+    for (let i = 0; i < this.heroTrailPoints.length - 1; i += 1) {
+      const a = this.heroTrailPoints[i]
+      const b = this.heroTrailPoints[i + 1]
+      const ratio = 1 - i / this.heroTrailPoints.length
+      const w = (isDash ? 11 : 6.5) * ratio
+      g.lineStyle(w + 2, 0x102218, ratio * 0.28)
+      g.lineBetween(a.x, a.y, b.x, b.y)
+      g.lineStyle(w, isDash ? PALETTE.goldBright : mainColor, ratio * (isDash ? 0.72 : 0.44))
+      g.lineBetween(a.x, a.y, b.x, b.y)
     }
   }
 
