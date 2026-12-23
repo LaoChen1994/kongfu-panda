@@ -134,15 +134,34 @@ if (desktopPause) desktopPause.hidden = false
 syncAudioControls()
 
 const upgradeCrestSvg = (id: string): string => {
-  const paths: Record<string, string> = {
-    power: '<path d="M5 19L19 5M14 5h5v5M7 13l4 4M4 16l4 4"/>',
-    haste: '<path d="M13 3L5 14h6l-1 7 9-11h-6l1-7z"/>',
-    vitality: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/><path d="M12 8v6M9 11h6"/>',
-    footwork: '<path d="M3 10h11a3 3 0 1 0-3-3M2 14h16a3 3 0 1 1-3 3M5 18h8"/>',
-    'wide-sweep': '<path d="M4 18A14 14 0 0 1 18 4"/><path d="M8 19A11 11 0 0 1 19 8"/><path d="M14 4h4v4"/>',
-    'leaf-volley': '<path d="M4 20c2-7 8-12 16-14-2 8-7 14-14 16"/><path d="M9 11l-5-1 3-3M14 15l1 5 3-3"/>',
+  const icons: Record<string, { bg: string; svg: string }> = {
+    power: {
+      bg: 'linear-gradient(145deg, rgba(226,118,52,0.34), rgba(74,26,14,0.88))',
+      svg: '<path d="M5 19L19 5" stroke="#ffe49e" stroke-width="2.4"/><path d="M13.5 5H19v5.5" stroke="#ffae4a" stroke-width="2.2"/><path d="M6.5 12.5l5 5" stroke="#ff7a45" stroke-width="2.2"/><circle cx="12" cy="12" r="2.2" fill="#ffe49e"/>',
+    },
+    haste: {
+      bg: 'linear-gradient(145deg, rgba(84,218,170,0.34), rgba(14,52,44,0.88))',
+      svg: '<path d="M13.5 2.5L4.5 13.5h6.5l-1 8 9.5-11.5h-6.5l.5-7.5z" fill="rgba(134,244,196,0.28)" stroke="#8efad0" stroke-width="2"/>',
+    },
+    vitality: {
+      bg: 'linear-gradient(145deg, rgba(226,86,96,0.34), rgba(66,18,24,0.88))',
+      svg: '<path d="M12 20.5s-7.5-4.6-7.5-10.3a4.2 4.2 0 0 1 7.5-2.7 4.2 4.2 0 0 1 7.5 2.7c0 5.7-7.5 10.3-7.5 10.3z" fill="rgba(244,108,116,0.34)" stroke="#ff9aa2" stroke-width="2"/><path d="M12 8.2v6.2M8.9 11.3h6.2" stroke="#fff3d2" stroke-width="2.2"/>',
+    },
+    footwork: {
+      bg: 'linear-gradient(145deg, rgba(92,196,238,0.34), rgba(16,44,62,0.88))',
+      svg: '<path d="M3 9.5h11.5a2.8 2.8 0 1 0-2.8-2.8" stroke="#9be7ff" stroke-width="2.2"/><path d="M2.5 14h16a2.8 2.8 0 1 1-2.8 2.8" stroke="#e4f9ff" stroke-width="2.2"/><path d="M5.5 18.5h7" stroke="#62c9f0" stroke-width="2"/>',
+    },
+    'wide-sweep': {
+      bg: 'linear-gradient(145deg, rgba(242,196,82,0.36), rgba(62,42,12,0.88))',
+      svg: '<path d="M4.5 18.5A14 14 0 0 1 18.5 4.5" stroke="#ffe180" stroke-width="2.6"/><path d="M8.5 19.5A11 11 0 0 1 19.5 8.5" stroke="#92e685" stroke-width="2"/><path d="M14 4.5h4.5V9" stroke="#ffe180" stroke-width="2.2"/>',
+    },
+    'leaf-volley': {
+      bg: 'linear-gradient(145deg, rgba(96,214,132,0.36), rgba(16,56,30,0.88))',
+      svg: '<path d="M4 20c2.2-7.5 8.2-12.5 16-14.5-2 8-7 14-14.5 16" fill="rgba(134,239,172,0.28)" stroke="#98f5b1" stroke-width="2"/><path d="M9.5 11.5L4.5 10l3.2-3.2M14 15l1.5 5 3-3.2" stroke="#ffe598" stroke-width="2"/>',
+    },
   }
-  return `<span class="choice-crest" aria-hidden="true"><svg viewBox="0 0 24 24">${paths[id] ?? paths.power}</svg></span>`
+  const entry = icons[id] ?? icons.power
+  return `<span class="choice-crest" style="background:${entry.bg}" aria-hidden="true"><svg viewBox="0 0 24 24">${entry.svg}</svg></span>`
 }
 const mobileControls = document.querySelector<HTMLElement>('#mobile-controls')!
 const mobileJoystick = document.querySelector<HTMLElement>('#mobile-joystick')!
@@ -271,6 +290,10 @@ class BattleScene extends Phaser.Scene {
   private shadowGraphics!: Phaser.GameObjects.Graphics
   private atmosphere!: SceneAtmosphere
   private playerSprite!: Phaser.GameObjects.Sprite
+  private heroWeaponSprite!: Phaser.GameObjects.Image
+  private playerAttackAnim = 0
+  private playerAttackAngle = 0
+  private playerWalkPhase = 0
   private enemySprites = new Map<number, Phaser.GameObjects.Sprite>()
   private xpDropSprites = new Map<number, Phaser.GameObjects.Image>()
   private xpPickupSprites: Array<{ sprite: Phaser.GameObjects.Image; life: number }> = []
@@ -380,6 +403,17 @@ class BattleScene extends Phaser.Scene {
     this.load.image('bamboo-ground', `${assetRoot}environments/bamboo-ground.png`)
     this.load.image('stone-lantern', `${assetRoot}environments/stone-lantern.png`)
     this.load.image('bamboo-border-cluster', `${assetRoot}environments/bamboo-border-cluster.png`)
+    this.load.image('hero-shanlan', `${assetRoot}characters/panda-wanderer.png`)
+    this.load.image('hero-qingtuan', `${assetRoot}characters/qingtuan.png`)
+    this.load.image('hero-shimo', `${assetRoot}characters/shimo.png`)
+    this.load.image('enemy-chaser', `${assetRoot}enemies/redfang-chaser.png`)
+    this.load.image('enemy-shooter', `${assetRoot}enemies/cyan-lantern-shooter.png`)
+    this.load.image('enemy-dasher', `${assetRoot}enemies/violet-horn-dasher.png`)
+    this.load.image('enemy-boar', `${assetRoot}enemies/shellback-boar.png`)
+    this.load.image('enemy-assassin', `${assetRoot}enemies/weasel-assassin.png`)
+    this.load.image('enemy-sorcerer', `${assetRoot}enemies/fox-sorcerer.png`)
+    this.load.image('bamboo-staff', `${assetRoot}weapons/bamboo-staff.png`)
+    this.load.image('iron-bamboo-shield', `${assetRoot}weapons/iron-bamboo-shield.png`)
     this.load.image('slash-arc', `${assetRoot}effects/slash-arc.png`)
     this.load.image('spirit-bamboo-xp', `${assetRoot}drops/spirit-bamboo-xp.png`)
     this.load.image('copper-coin', `${assetRoot}drops/copper-coin.png`)
@@ -402,11 +436,13 @@ class BattleScene extends Phaser.Scene {
     this.load.image('corrupted-root-warning', `${assetRoot}effects/corrupted-root-warning.png`)
     this.load.image('corrupted-root-burst', `${assetRoot}effects/corrupted-root-burst.png`)
     this.load.image('ink-shield-aura', `${assetRoot}effects/ink-shield-aura.png`)
-    for (const animation of animationSets) {
-      if (['panda', 'qingtuan', 'shimo'].some((prefix) => animation.key.startsWith(`${prefix}-`) && prefix !== characters[selectedCharacter].animation)) continue
-      for (let index = 1; index <= animation.frames; index += 1) {
-        const frame = String(index).padStart(2, '0')
-        this.load.image(`${animation.key}-${frame}`, `${assetRoot}animations/${animation.path}/${frame}.png`)
+    if (import.meta.env.DEV && new URLSearchParams(location.search).has('playtest-motion')) {
+      for (const animation of animationSets) {
+        if (['panda', 'qingtuan', 'shimo'].some((prefix) => animation.key.startsWith(`${prefix}-`) && prefix !== characters[selectedCharacter].animation)) continue
+        for (let index = 1; index <= animation.frames; index += 1) {
+          const frame = String(index).padStart(2, '0')
+          this.load.image(`${animation.key}-${frame}`, `${assetRoot}animations/${animation.path}/${frame}.png`)
+        }
       }
     }
   }
@@ -614,8 +650,8 @@ class BattleScene extends Phaser.Scene {
       const boss = this.state.enemies.find((enemy) => enemy.kind === 'boss')
       if (boss) { boss.x = 850; boss.y = 500; boss.hp = 120; boss.maxHp = 600 }
     }
-    this.cameras.main.setBackgroundColor('#122a1e')
-    this.add.tileSprite(800, 500, 1600, 1000, 'bamboo-ground').setDepth(-10)
+    this.cameras.main.setBackgroundColor('#0f2219')
+    this.add.image(800, 500, 'bamboo-ground').setDisplaySize(1600, 1000).setDepth(-10)
     this.atmosphere = new SceneAtmosphere(this, 1600, 1000)
     this.atmosphere.buildWorld()
     this.shadowGraphics = this.add.graphics().setDepth(SHADOW_DEPTH)
@@ -624,18 +660,22 @@ class BattleScene extends Phaser.Scene {
       this.atmosphere?.destroy()
       soundEngine.setMode('menu')
     })
-    for (const animation of animationSets) {
-      if (['panda', 'qingtuan', 'shimo'].some((prefix) => animation.key.startsWith(`${prefix}-`) && prefix !== characters[selectedCharacter].animation)) continue
-      this.anims.create({
-        key: animation.key,
-        frames: Array.from({ length: animation.frames }, (_, index) => ({ key: `${animation.key}-${String(index + 1).padStart(2, '0')}` })),
-        frameRate: animation.frameRate,
-        repeat: animation.repeat,
-      })
+    if (import.meta.env.DEV && new URLSearchParams(location.search).has('playtest-motion')) {
+      for (const animation of animationSets) {
+        if (['panda', 'qingtuan', 'shimo'].some((prefix) => animation.key.startsWith(`${prefix}-`) && prefix !== characters[selectedCharacter].animation)) continue
+        this.anims.create({
+          key: animation.key,
+          frames: Array.from({ length: animation.frames }, (_, index) => ({ key: `${animation.key}-${String(index + 1).padStart(2, '0')}` })),
+          frameRate: animation.frameRate,
+          repeat: animation.repeat,
+        })
+      }
     }
-    const playerAnimation = characters[this.state.characterId].animation
-    this.playerSprite = this.add.sprite(this.state.player.x, this.state.player.y, `${playerAnimation}-idle-01`).setOrigin(0.5, 1).setScale(68 / 96).play(`${playerAnimation}-idle`)
-    this.shieldAura = this.add.image(this.state.player.x, this.state.player.y - 26, 'ink-shield-aura').setDisplaySize(104, 104).setVisible(false)
+    const heroTextureKey = `hero-${this.state.characterId}`
+    this.playerSprite = this.add.sprite(this.state.player.x, this.state.player.y, heroTextureKey).setOrigin(0.5, 0.94).setScale(88 / 512)
+    const initialWeaponTex = this.state.characterId === 'shanlan' ? 'bamboo-staff' : this.state.characterId === 'qingtuan' ? 'leaf-dart' : 'iron-bamboo-shield'
+    this.heroWeaponSprite = this.add.image(this.state.player.x + 24, this.state.player.y - 32, initialWeaponTex).setDisplaySize(44, 44).setDepth(this.state.player.y + 4)
+    this.shieldAura = this.add.image(this.state.player.x, this.state.player.y - 26, 'ink-shield-aura').setDisplaySize(112, 112).setVisible(false)
     this.cameras.main.setBounds(0, 0, 1600, 1000)
     this.cameras.main.centerOn(this.state.player.x, this.state.player.y)
     this.game.events.once(Phaser.Core.Events.POST_RENDER, async () => {
@@ -746,7 +786,9 @@ class BattleScene extends Phaser.Scene {
         sprites.clear()
       }
       keyboard.resetKeys()
-      this.playerSprite.play(`${characters[this.state.characterId].animation}-idle`)
+      this.playerAttackAnim = 0
+      this.playerWalkPhase = 0
+      this.playerSprite.setTexture(`hero-${this.state.characterId}`)
       resultOverlay.hidden = true
       resultRetry.blur()
       pauseOverlay.hidden = true
@@ -949,13 +991,25 @@ class BattleScene extends Phaser.Scene {
       }
       const character = characters[this.state.characterId]
       const buildSummary = getBuildSummary(this.state)
+      const coreTiles = [
+        { label: t('生命'), val: `${Math.ceil(this.state.player.hp)}/${this.state.player.maxHp}`, tone: 'hp' },
+        { label: t('全部伤害'), val: `${Math.round(this.state.player.damage * 100)}%`, tone: 'dmg' },
+        { label: t('攻击速度'), val: `${Math.round(this.state.player.attackSpeed * 100)}%`, tone: 'spd' },
+        { label: t('暴击率'), val: `${Math.round(this.state.player.criticalChance * 100)}%`, tone: 'crit' },
+        { label: t('移动速度'), val: `${Math.round(this.state.player.moveSpeed * 100)}%`, tone: 'move' },
+        { label: t('护甲'), val: `${Math.round(this.state.player.armor)}`, tone: 'armor' },
+      ]
       shopStats.innerHTML = `
-        <div class="shop-character"><img src="${import.meta.env.BASE_URL}${character.portrait}" alt=""><strong>${t(character.name)}</strong><span>${t(character.role)}</span></div>
+        <div class="shop-character">
+          <span class="shop-char-halo"><img src="${import.meta.env.BASE_URL}${character.portrait}" alt=""></span>
+          <div><strong>${t(character.name)}</strong><span>${t(character.role)}</span></div>
+        </div>
+        <div class="shop-core-grid">${coreTiles.map((tile) => `<div class="core-tile" data-tone="${tile.tone}"><small>${tile.label}</small><b>${tile.val}</b></div>`).join('')}</div>
         <section class="build-summary"><h4>${t('当前构筑')}</h4>${buildSummary.length ? buildSummary.map(({ label, sources }) => `<p><strong>${label}</strong><small>${t('来源：{0}', sources.join(t('、')))}</small></p>`).join('') : `<p>${t('初始招式 · 尚未形成强化方向')}</p>`}</section>
-        <dl>
+        <details class="shop-all-stats"><summary>${t('查看全部详细属性')}</summary><dl>
           <div><dt>${t('生命')}</dt><dd>${Math.ceil(this.state.player.hp)} / ${this.state.player.maxHp}</dd></div>
           ${buildStatFields.filter(({ key }) => key !== 'maxHp').map(({ key, label, scale, unit }) => `<div><dt>${t(label)}</dt><dd>${key === 'shieldPower' && this.state.characterId !== 'shimo' || (key === 'projectileCount' || key === 'projectileSpeed') && this.state.characterId !== 'qingtuan' || key === 'meleeRange' && this.state.characterId === 'qingtuan' ? t('不适用') : `${Math.round(this.state.player[key] * scale)}${unit}`}</dd></div>`).join('')}
-        </dl><p class="stat-help">${t('伤害与速度百分比为当前倍率；基础波次恢复 35%。近战作用于杖、盾、拳套和竹刃；远程作用于飞叶、爆竹、茶焰和竹弩。暴击仅作用于杖、盾、飞叶、拳套和爆竹。行囊合计为这组宝物的净贡献，已计入上下限与天赋。')}</p>`
+        </dl><p class="stat-help">${t('伤害与速度百分比为当前倍率；基础波次恢复 35%。近战作用于杖、盾、拳套和竹刃；远程作用于飞叶、爆竹、茶焰和竹弩。暴击仅作用于杖、盾、飞叶、拳套和爆竹。行囊合计为这组宝物的净贡献，已计入上下限与天赋。')}</p></details>`
       shopCards.innerHTML = ''
       this.state.shopChoices.forEach((id, index) => {
         const article = document.createElement('article')
@@ -982,7 +1036,7 @@ class BattleScene extends Phaser.Scene {
         const locked = this.state.lockedShopIndices.includes(index)
         article.dataset.rarity = product.rarity
         article.classList.toggle('locked', locked)
-        article.innerHTML = `<kbd>${index + 1}</kbd><img src="${import.meta.env.BASE_URL}${product.image}" alt=""><small>${t(product.rarity)} · ${signatureWeapon ? maxLevel ? t('Lv.5 · 已满级') : t('专属武器 · Lv.{0} → Lv.{1}', weaponLevel, weaponLevel + 1) : commonWeapon ? t('武器 · {0}', weaponLevel >= 5 ? t('Lv.5 · 已满级') : weaponLevel > 0 ? `Lv.${weaponLevel} → Lv.${weaponLevel + 1}` : t('新武器 · Lv.1')) : t('宝物')}</small><strong>${t(product.name)}</strong><span>${t(product.description)}</span><em>${t(product.preview)}</em>`
+        article.innerHTML = `<kbd>${index + 1}</kbd><div class="shop-pedestal"><img src="${import.meta.env.BASE_URL}${product.image}" alt=""></div><small>${t(product.rarity)} · ${signatureWeapon ? maxLevel ? t('Lv.5 · 已满级') : t('专属武器 · Lv.{0} → Lv.{1}', weaponLevel, weaponLevel + 1) : commonWeapon ? t('武器 · {0}', weaponLevel >= 5 ? t('Lv.5 · 已满级') : weaponLevel > 0 ? `Lv.${weaponLevel} → Lv.${weaponLevel + 1}` : t('新武器 · Lv.1')) : t('宝物')}</small><strong>${t(product.name)}</strong><span>${t(product.description)}</span><em>${t(product.preview)}</em>`
         if (commonWeapon || signatureWeapon) {
           article.querySelector('em')!.textContent = getWeaponDetails(this.state, id, true)
           article.querySelector('em')!.className = 'weapon-growth'
@@ -1603,12 +1657,19 @@ class BattleScene extends Phaser.Scene {
     }
 
     const liveEnemyIds = new Set<number>()
+    const enemyBaseSizes: Record<string, number> = {
+      chaser: 68,
+      shooter: 68,
+      dasher: 88,
+      boar: 82,
+      assassin: 72,
+      sorcerer: 80,
+      boss: 214,
+    }
     for (const enemy of this.state.enemies) {
       liveEnemyIds.add(enemy.id)
       let sprite = this.enemySprites.get(enemy.id)
-      const definition = enemy.kind === 'boss' ? null : enemyDefinitions[enemy.kind]
-      const size = enemy.kind === 'boss' ? 176 : (definition?.size ?? 54) + (enemy.elite ? 14 : 0)
-      const family = definition?.animation ?? ''
+      const size = (enemyBaseSizes[enemy.kind] ?? 68) + (enemy.kind !== 'boss' && enemy.elite ? 18 : 0)
       if ((enemy.kind === 'assassin' || enemy.elite) && (enemy.telegraph ?? 0) > 0) {
         const directionX = enemy.vx || (this.state.player.x - enemy.x) / Math.max(1, Math.hypot(this.state.player.x - enemy.x, this.state.player.y - enemy.y))
         const directionY = enemy.vy || (this.state.player.y - enemy.y) / Math.max(1, Math.hypot(this.state.player.x - enemy.x, this.state.player.y - enemy.y))
@@ -1623,78 +1684,149 @@ class BattleScene extends Phaser.Scene {
           graphics.lineStyle(index === 1 ? 6 : 3, enemy.elite ? 0xe3a83b : 0xd9554d, 0.42 + progress * 0.42).lineBetween(enemy.x + directionX * start + sideX * (index - 1) * 9, enemy.y + directionY * start + sideY * (index - 1) * 9, enemy.x + directionX * (start + 31), enemy.y + directionY * (start + 31))
         }
       }
-      // 精英敌人的印记已升级至 SceneAtmosphere.drawShadowsAndAuras 脚下旋转古朴弧纹。
+      const texKey = enemy.kind === 'boss' ? 'corrupted-bamboo-giant' : `enemy-${enemy.kind}`
       if (!sprite) {
-        sprite = enemy.kind === 'boss'
-          ? this.add.sprite(enemy.x, enemy.y, 'corrupted-bamboo-giant').setOrigin(0.5, 1).setDisplaySize(size, size)
-          : this.add.sprite(enemy.x, enemy.y, `${family}-move-01`).setOrigin(0.5, 1).setScale(size / 96).play(`${family}-move`)
+        sprite = this.add.sprite(enemy.x, enemy.y, texKey).setOrigin(0.5, 0.94)
         this.enemySprites.set(enemy.id, sprite)
       }
-      const attacking = enemy.kind === 'chaser' ? enemy.elite ? (enemy.telegraph ?? 0) > 0 || enemy.dashTime > 0 : Math.hypot(this.state.player.x - enemy.x, this.state.player.y - enemy.y) < 42 : enemy.kind === 'dasher' || enemy.kind === 'assassin' ? enemy.dashTime > 0 || (enemy.telegraph ?? 0) > 0 : enemy.kind === 'boar' ? Math.hypot(this.state.player.x - enemy.x, this.state.player.y - enemy.y) < 48 : enemy.cooldown > (enemy.kind === 'sorcerer' ? 3.65 : 1.45)
       const hit = this.enemyHits.get(enemy.id)
       const hitPause = hit?.pause ?? 0
       if (battleActive && hit) {
         hit.pause = Math.max(0, hit.pause - delta / 1000)
         hit.life = Math.max(0, hit.life - delta / 1000)
       }
-      const flashing = (hit?.life ?? 0) > 0.06
+      const flashing = (hit?.life ?? 0) > 0.055
       const hitReaction = (hit?.life ?? 0) / 0.12
-      if (enemy.kind !== 'boss') {
-        if (attacking && (!this.attackingEnemyIds.has(enemy.id) || !sprite.anims.isPlaying)) sprite.play(`${family}-attack`, true)
-        else if (sprite.anims.currentAnim?.key !== `${family}-attack` || !sprite.anims.isPlaying) sprite.play(`${family}-move`, true)
-        if (attacking) this.attackingEnemyIds.add(enemy.id)
-        else this.attackingEnemyIds.delete(enemy.id)
-        const facingX = enemy.facingX ?? this.state.player.x - enemy.x
-        if (Math.abs(facingX) > 0.05) sprite.setFlipX(facingX < 0)
-        sprite.anims.timeScale = hitPause > 0 ? 0 : gameSettings.reducedMotion && sprite.anims.currentAnim?.key !== `${family}-attack` ? 0.5 : 1
+      const facingX = enemy.facingX ?? this.state.player.x - enemy.x
+      if (enemy.kind !== 'boss' && Math.abs(facingX) > 0.05) sprite.setFlipX(facingX < 0)
+
+      // 2.5D Spring-Physics Procedural Motion per Enemy Archetype
+      const phaseOffset = enemy.id * 1.37
+      const animTime = hitPause > 0 ? 0 : this.state.time
+      const isFloating = enemy.kind === 'shooter' || enemy.kind === 'sorcerer'
+      const isCharging = enemy.dashTime > 0 || (enemy.telegraph ?? 0) > 0
+      let bobY = 0
+      let tilt = 0
+      let sx = 1
+      let sy = 1
+      if (!gameSettings.reducedMotion) {
+        if (enemy.kind === 'boss') {
+          const bRate = enemy.enraged ? 5.6 : enemy.phase === 2 ? 3.8 : 2.6
+          const breath = Math.sin(animTime * bRate)
+          sx = 1 + breath * 0.026
+          sy = 1 - breath * 0.022
+          bobY = Math.abs(Math.sin(animTime * (bRate * 0.7))) * -4
+        } else if (isFloating) {
+          bobY = -6 + Math.sin(animTime * 3.4 + phaseOffset) * 5
+          tilt = Math.sin(animTime * 2.1 + phaseOffset) * 0.055
+          sx = 1 + Math.sin(animTime * 3.4 + phaseOffset) * 0.025
+          sy = 1 - Math.sin(animTime * 3.4 + phaseOffset) * 0.025
+        } else {
+          const hopFreq = enemy.kind === 'chaser' || enemy.kind === 'assassin' ? 11.5 : enemy.kind === 'boar' ? 7.5 : 9.2
+          const hopRaw = Math.abs(Math.sin(animTime * hopFreq + phaseOffset))
+          bobY = -hopRaw * (isCharging ? 9 : 5.5)
+          tilt = Math.sin(animTime * hopFreq + phaseOffset) * (isCharging ? 0.12 : 0.065) * (facingX < 0 ? -1 : 1)
+          const squash = (1 - hopRaw) * 0.06
+          sx = (isCharging ? 1.1 : 1) + squash
+          sy = (isCharging ? 0.94 : 1) - squash * 0.85
+        }
       }
-      const enemyAttacking = sprite.anims.currentAnim?.key === `${family}-attack` && sprite.anims.isPlaying
-      const generatedEnemy = enemy.kind === 'boar' || enemy.kind === 'assassin' || enemy.kind === 'sorcerer'
-      const actionScale = enemy.kind === 'boss' ? 1 + (gameSettings.reducedMotion ? 0 : Math.sin(this.state.time * (enemy.enraged ? 6 : 3)) * 0.018) : generatedEnemy ? enemy.kind === 'assassin' && enemy.dashTime > 0 ? 1.06 : 1 : (enemy.kind === 'dasher' && enemy.dashTime > 0 ? 1.12 : 1) * (
-        enemyAttacking ? enemy.kind === 'chaser' ? 0.9 : enemy.kind === 'dasher' ? 0.625 : 0.51 : 1
-      )
-      const baseScale = enemy.kind === 'boss' ? size / 512 : size / 96
-      sprite.setPosition(enemy.x, enemy.y).setDepth(enemy.y).setScale(baseScale * actionScale * (1 + hitReaction * 0.04), baseScale * actionScale * (1 - hitReaction * 0.04))
-      if (enemy.kind === 'boss' && enemy.phase === 2) sprite.setTint(enemy.enraged ? 0xff8c92 : 0xd9a8ff)
-      else if (enemy.elite) sprite.setTint(0xffc477)
+      const texW = sprite.texture.getSourceImage()?.width || (enemy.kind === 'boss' ? 512 : 320)
+      const baseScale = size / texW
+      sprite
+        .setPosition(enemy.x, enemy.y + bobY)
+        .setDepth(enemy.y)
+        .setRotation(tilt)
+        .setScale(baseScale * sx * (1 + hitReaction * 0.14), baseScale * sy * (1 - hitReaction * 0.12))
+      if (enemy.kind === 'boss' && enemy.phase === 2) sprite.setTint(enemy.enraged ? 0xff949a : 0xdfb2ff)
+      else if (enemy.elite) sprite.setTint(0xffd28a)
+      else if (enemy.kind === 'dasher' && enemy.dashTime > 0) sprite.setTint(0xe0b4ff)
       else sprite.clearTint()
       sprite.setBlendMode(flashing ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL)
       if (enemy.kind !== 'boss' && enemy.hp < enemy.maxHp) {
-        graphics.fillStyle(0x221715, 0.7).fillRect(enemy.x - 18, enemy.y - size - 5, 36, 4)
-        graphics.fillStyle(0xd9554d, 0.9).fillRect(enemy.x - 18, enemy.y - size - 5, 36 * Math.max(0, enemy.hp / enemy.maxHp), 4)
+        const bw = enemy.elite ? 50 : 40
+        const bx = enemy.x - bw / 2
+        const by = enemy.y - size - 8
+        graphics.fillStyle(0x0b1611, 0.86).fillRoundedRect(bx - 1, by - 1, bw + 2, 7, 3)
+        graphics.lineStyle(1, enemy.elite ? 0xe6b34b : 0x5c4738, 0.72).strokeRoundedRect(bx - 1, by - 1, bw + 2, 7, 3)
+        graphics.fillStyle(enemy.elite ? 0xf59e0b : 0xe04f44, 0.95).fillRoundedRect(bx, by, Math.max(2, bw * Math.max(0, enemy.hp / enemy.maxHp)), 5, 2)
       }
     }
     for (const [id, sprite] of this.enemySprites) if (!liveEnemyIds.has(id)) { sprite.destroy(); this.enemySprites.delete(id); this.enemyHits.delete(id); this.attackingEnemyIds.delete(id) }
 
     const { x, y, dashTime } = this.state.player
-    if (dashTime > 0) graphics.fillStyle(0xd4ffb8, 0.22).fillCircle(x, y, 38)
+    if (dashTime > 0) graphics.fillStyle(0xd4ffb8, 0.22).fillCircle(x, y, 42)
     const shieldRatio = this.state.player.shieldMax > 0 ? this.state.player.shield / this.state.player.shieldMax : 0
-    const shieldPulse = 1 + (gameSettings.reducedMotion ? 0 : Math.sin(this.state.time * 2.3) * 0.018)
-    this.shieldAura.setPosition(x, y - 10).setDepth(y + 1).setVisible(shieldRatio > 0).setAlpha(0.1 + shieldRatio * 0.09 + (gameSettings.reducedMotion ? 0 : Math.sin(this.state.time * 4) * 0.018)).setDisplaySize(102 * shieldPulse, 72 * shieldPulse)
-    const playerAnimation = characters[this.state.characterId].animation
+    const shieldPulse = 1 + (gameSettings.reducedMotion ? 0 : Math.sin(this.state.time * 2.3) * 0.022)
+    this.shieldAura.setPosition(x, y - 16).setDepth(y + 1).setVisible(shieldRatio > 0).setAlpha(0.14 + shieldRatio * 0.12 + (gameSettings.reducedMotion ? 0 : Math.sin(this.state.time * 4) * 0.02)).setDisplaySize(114 * shieldPulse, 82 * shieldPulse)
     const latestAttack = this.state.attacks.filter((attack) => attack.kind !== 'fists').at(-1)
     if (latestAttack && latestAttack.id > this.lastAttackId) {
       this.lastAttackId = latestAttack.id
-      this.playerSprite.setFlipX(Math.cos(latestAttack.angle) < 0).play(`${playerAnimation}-attack`, true)
+      this.playerAttackAnim = 0.24
+      this.playerAttackAngle = latestAttack.angle
+      this.playerSprite.setFlipX(Math.cos(latestAttack.angle) < 0)
     }
     const latestProjectile = this.state.characterId === 'qingtuan' ? this.state.playerProjectiles.filter((projectile) => projectile.kind === 'leaf' && !projectile.returning).at(-1) : undefined
     if (latestProjectile && latestProjectile.id > this.lastPlayerProjectileId) {
       this.lastPlayerProjectileId = latestProjectile.id
-      this.playerSprite.setFlipX(latestProjectile.vx < 0).play(`${playerAnimation}-attack`, true)
+      this.playerAttackAnim = 0.18
+      this.playerAttackAngle = Math.atan2(latestProjectile.vy, latestProjectile.vx)
+      this.playerSprite.setFlipX(latestProjectile.vx < 0)
     }
-    const playerAttacking = this.playerSprite.anims.currentAnim?.key === `${playerAnimation}-attack` && this.playerSprite.anims.isPlaying
+    if (battleActive && this.playerAttackAnim > 0) {
+      this.playerAttackAnim = Math.max(0, this.playerAttackAnim - frameDt)
+    }
+    const movingDist = Math.hypot(x - previousPlayerX, y - previousPlayerY)
+    const moving = battleActive && movingDist > 0.01
+    if (moving) this.playerWalkPhase += frameDt * 13.5
     const moveX = dashTime > 0 ? this.state.player.dashX : inputX
-    if (!playerAttacking && battleActive) {
-      const moving = Math.hypot(x - previousPlayerX, y - previousPlayerY) > 0.001
-      this.playerSprite.play(`${playerAnimation}-${moving ? 'run' : 'idle'}`, true)
-      if (Math.abs(moveX) > 0.05) this.playerSprite.setFlipX(moveX < 0)
+    if (this.playerAttackAnim <= 0 && battleActive && Math.abs(moveX) > 0.05) {
+      this.playerSprite.setFlipX(moveX < 0)
     }
-    this.playerSprite.anims.timeScale = gameSettings.reducedMotion && !playerAttacking ? 0.5 : 1
     const playerHurt = this.state.player.hitCooldown > 0
     const playerHit = this.state.effects.find((effect) => effect.kind === 'player-hit' && effect.life > 0.23)
     const playerHitReaction = playerHit ? (playerHit.life - 0.23) / 0.12 : 0
-    const playerScale = playerAttacking ? this.state.characterId === 'shanlan' ? 68 / 96 * 0.56 : 68 / 128 : 68 / 96
-    this.playerSprite.setPosition(x, y).setDepth(y).setRotation(0).setScale(playerScale * (1 + playerHitReaction * 0.06), playerScale * (1 - playerHitReaction * 0.08)).setAlpha(playerHurt ? 0.85 + Math.sin(this.state.time * 18) * 0.15 : 1)
+    const attackProg = this.playerAttackAnim > 0 ? 1 - this.playerAttackAnim / 0.24 : 0
+    const lungePush = this.playerAttackAnim > 0 ? Math.sin(attackProg * Math.PI) * 7 : 0
+    const hopOffset = !gameSettings.reducedMotion && moving ? -Math.abs(Math.sin(this.playerWalkPhase)) * 7.5 : !gameSettings.reducedMotion ? Math.sin(this.state.time * 3.1) * 1.6 : 0
+    const walkSquash = !gameSettings.reducedMotion && moving ? (1 - Math.abs(Math.sin(this.playerWalkPhase))) * 0.055 : !gameSettings.reducedMotion ? Math.sin(this.state.time * 3.1) * 0.022 : 0
+    const heroTilt = gameSettings.reducedMotion ? 0 : dashTime > 0 ? (this.playerSprite.flipX ? -0.18 : 0.18) : moving ? Math.sin(this.playerWalkPhase) * 0.075 : 0
+    const heroBaseScale = 88 / 512
+    const heroX = x + Math.cos(this.playerAttackAngle) * lungePush
+    const heroY = y + Math.sin(this.playerAttackAngle) * lungePush * 0.5 + hopOffset
+    this.playerSprite
+      .setPosition(heroX, heroY)
+      .setDepth(y)
+      .setRotation(heroTilt)
+      .setScale(
+        heroBaseScale * (1 + walkSquash + playerHitReaction * 0.1 + (this.playerAttackAnim > 0 ? 0.06 : 0)),
+        heroBaseScale * (1 - walkSquash * 0.85 - playerHitReaction * 0.1 - (this.playerAttackAnim > 0 ? 0.04 : 0)),
+      )
+      .setAlpha(playerHurt ? 0.84 + Math.sin(this.state.time * 20) * 0.16 : 1)
+
+    // Show luminous signature weapon swing arc ONLY during active strikes (avoids doubling the 3D figurine's held weapon while idle)
+    const weaponTex = this.state.characterId === 'shanlan'
+      ? (this.state.signatureWeaponEvolved ? 'coiling-dragon-bamboo' : 'bamboo-staff')
+      : this.state.characterId === 'qingtuan'
+        ? (this.state.signatureWeaponEvolved ? 'myriad-leaf-return' : 'leaf-dart')
+        : (this.state.signatureWeaponEvolved ? 'immovable-bear-mountain' : 'iron-bamboo-shield')
+    if (this.heroWeaponSprite.texture.key !== weaponTex) this.heroWeaponSprite.setTexture(weaponTex)
+    if (this.playerAttackAnim > 0) {
+      const swingArc = (attackProg - 0.5) * (this.state.characterId === 'shanlan' ? 2.2 : 1.15)
+      const wAngle = this.playerAttackAngle + swingArc
+      const reach = this.state.characterId === 'shanlan' ? 48 : this.state.characterId === 'shimo' ? 42 : 38
+      this.heroWeaponSprite
+        .setVisible(true)
+        .setPosition(x + Math.cos(wAngle) * reach, y - 28 + Math.sin(wAngle) * reach * 0.72)
+        .setRotation(wAngle + Math.PI * 0.25)
+        .setDisplaySize(this.state.signatureWeaponEvolved ? 56 : 46, this.state.signatureWeaponEvolved ? 56 : 46)
+        .setDepth(y + 5)
+        .setAlpha(Math.sin(attackProg * Math.PI) * 0.95)
+      if (this.state.signatureWeaponEvolved) this.heroWeaponSprite.setTint(0xffe896)
+      else this.heroWeaponSprite.clearTint()
+    } else {
+      this.heroWeaponSprite.setVisible(false)
+    }
 
     const healthFill = document.querySelector<HTMLElement>('#health-fill')
     const xpFill = document.querySelector<HTMLElement>('#xp-fill')
@@ -1917,46 +2049,142 @@ class BattleScene extends Phaser.Scene {
   }
 }
 
+const HERO_SPOTLIGHT_META: Record<CharacterId, { stats: [number, number, number]; passive: string; weakness: string }> = {
+  shanlan: {
+    stats: [66, 84, 65],
+    passive: '每第 4 次近战变为 180° 旋风，并恢复生命。',
+    weakness: '弱点：攻击距离较短',
+  },
+  qingtuan: {
+    stats: [38, 82, 94],
+    passive: '每第 6 次射击分裂为 3 枚飞叶。',
+    weakness: '弱点：生命较低',
+  },
+  shimo: {
+    stats: [96, 58, 42],
+    passive: '每 8 秒获得护盾，破盾时震开周围敌人。',
+    weakness: '弱点：移动速度较慢',
+  },
+}
+
+const syncHeroSpotlight = (characterId: CharacterId): void => {
+  selectedCharacter = characterId
+  const character = characters[characterId]
+  const meta = HERO_SPOTLIGHT_META[characterId]
+  const spotlight = document.querySelector<HTMLElement>('#hero-spotlight')
+  if (spotlight) spotlight.dataset.hero = characterId
+  const portrait = document.querySelector<HTMLImageElement>('#spotlight-portrait')
+  if (portrait) {
+    portrait.src = `${import.meta.env.BASE_URL}${character.portrait}`
+    portrait.alt = t(character.name)
+    portrait.classList.remove('spotlight-pop')
+    void portrait.offsetWidth
+    portrait.classList.add('spotlight-pop')
+  }
+  const roleEl = document.querySelector<HTMLElement>('#spotlight-role')
+  if (roleEl) roleEl.textContent = t(character.role)
+  const nameEl = document.querySelector<HTMLElement>('#spotlight-name')
+  if (nameEl) nameEl.textContent = t(character.name)
+  const mottoEl = document.querySelector<HTMLElement>('#spotlight-motto')
+  if (mottoEl) mottoEl.textContent = `「${t(HERO_MOTTOS[characterId])}」`
+  const wImg = document.querySelector<HTMLImageElement>('#spotlight-weapon-img')
+  if (wImg) wImg.src = `${import.meta.env.BASE_URL}${character.weaponImage}`
+  const wName = document.querySelector<HTMLElement>('#spotlight-weapon-name')
+  if (wName) wName.textContent = t(character.weaponName)
+  const wDesc = document.querySelector<HTMLElement>('#spotlight-weapon-desc')
+  if (wDesc) wDesc.textContent = t(character.weaponDescription)
+  const statsEl = document.querySelector<HTMLElement>('#spotlight-stats')
+  if (statsEl) {
+    const labels = [t('生存'), t('输出'), t('机动')]
+    statsEl.innerHTML = meta.stats
+      .map((val, idx) => `<span class="stat-bar"><em>${labels[idx]}</em><i><b style="width: ${val}%"></b></i></span>`)
+      .join('')
+  }
+  const passiveEl = document.querySelector<HTMLElement>('#spotlight-passive')
+  if (passiveEl) passiveEl.textContent = t(meta.passive)
+  const weakEl = document.querySelector<HTMLElement>('#spotlight-weakness')
+  if (weakEl) weakEl.textContent = t(meta.weakness)
+  const startBtnLabel = document.querySelector<HTMLElement>('#start-battle-btn span')
+  if (startBtnLabel) startBtnLabel.textContent = t('踏入竹林 · 立即出战')
+  document.querySelectorAll<HTMLButtonElement>('[data-character]').forEach((card) => {
+    const active = card.dataset.character === characterId
+    card.classList.toggle('is-selected', active)
+    card.setAttribute('aria-pressed', String(active))
+  })
+}
+
+const launchBattleWithHero = (characterId: CharacterId): void => {
+  if (gameStarting) return
+  gameStarting = true
+  selectedCharacter = characterId
+  const character = characters[characterId]
+  const characterSelect = document.querySelector<HTMLElement>('#character-select')
+  const characterName = document.querySelector<HTMLElement>('#character-name')
+  const healthText = document.querySelector<HTMLElement>('#health-text')
+  const weaponImage = document.querySelector<HTMLImageElement>('#weapon-image')
+  const weaponName = document.querySelector<HTMLElement>('#weapon-name')
+  const weaponCopy = document.querySelector<HTMLElement>('#weapon-copy')
+  const loadingPortrait = document.querySelector<HTMLImageElement>('#loading-portrait')!
+  loadingPortrait.src = `${import.meta.env.BASE_URL}${character.portrait}`
+  loadingPortrait.alt = t(character.name)
+  if (hudHeroPortrait) {
+    hudHeroPortrait.src = `${import.meta.env.BASE_URL}${character.portrait}`
+    hudHeroPortrait.alt = t(character.name)
+  }
+  if (loadingMotto) loadingMotto.textContent = t(HERO_MOTTOS[characterId])
+  soundEngine.unlock()
+  soundEngine.playSelectHero()
+  document.querySelector<HTMLElement>('#loading-title')!.textContent = t('{0} · 即将出战', t(character.name))
+  loadingOverlay.hidden = false
+  if (characterSelect) characterSelect.hidden = true
+  if (characterName) characterName.textContent = t(character.name)
+  const maxHp = character.baseStats.maxHp
+  if (healthText) healthText.textContent = `${maxHp} / ${maxHp}`
+  if (weaponImage) {
+    weaponImage.src = `${import.meta.env.BASE_URL}${character.weaponImage}`
+    weaponImage.alt = t(character.weaponName)
+  }
+  if (weaponName) weaponName.textContent = t(character.weaponName)
+  if (weaponCopy) weaponCopy.textContent = t(character.weaponDescription)
+  new Phaser.Game({
+    type: Phaser.AUTO, parent: 'game', width: 960, height: 540, backgroundColor: '#0f2219', scene: BattleScene,
+    loader: { timeout: 15000 },
+    render: { antialias: true }, scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+  })
+}
+
+syncHeroSpotlight(selectedCharacter)
+for (const langBtn of document.querySelectorAll<HTMLButtonElement>('[data-language]')) {
+  langBtn.addEventListener('click', () => syncHeroSpotlight(selectedCharacter))
+}
+document.querySelector<HTMLButtonElement>('#start-battle-btn')?.addEventListener('click', () => {
+  launchBattleWithHero(selectedCharacter)
+})
+window.addEventListener('keydown', (event) => {
+  const selectVisible = !document.querySelector<HTMLElement>('#character-select')?.hidden
+  if (!selectVisible || gameStarting) return
+  if (event.code === 'Enter') {
+    event.preventDefault()
+    launchBattleWithHero(selectedCharacter)
+  } else if (event.code === 'Digit1') {
+    syncHeroSpotlight('shanlan')
+  } else if (event.code === 'Digit2') {
+    syncHeroSpotlight('qingtuan')
+  } else if (event.code === 'Digit3') {
+    syncHeroSpotlight('shimo')
+  }
+})
 document.querySelectorAll<HTMLButtonElement>('[data-character]').forEach((button) => {
   button.addEventListener('click', () => {
     if (gameStarting) return
     const characterId = button.dataset.character
     if (characterId !== 'shanlan' && characterId !== 'qingtuan' && characterId !== 'shimo') return
-    gameStarting = true
-    selectedCharacter = characterId
-    const character = characters[characterId]
-    const characterSelect = document.querySelector<HTMLElement>('#character-select')
-    const characterName = document.querySelector<HTMLElement>('#character-name')
-    const healthText = document.querySelector<HTMLElement>('#health-text')
-    const weaponImage = document.querySelector<HTMLImageElement>('#weapon-image')
-    const weaponName = document.querySelector<HTMLElement>('#weapon-name')
-    const weaponCopy = document.querySelector<HTMLElement>('#weapon-copy')
-    const loadingPortrait = document.querySelector<HTMLImageElement>('#loading-portrait')!
-    loadingPortrait.src = `${import.meta.env.BASE_URL}${character.portrait}`
-    loadingPortrait.alt = t(character.name)
-    if (hudHeroPortrait) {
-      hudHeroPortrait.src = `${import.meta.env.BASE_URL}${character.portrait}`
-      hudHeroPortrait.alt = t(character.name)
+    if (characterId === selectedCharacter) {
+      launchBattleWithHero(characterId)
+    } else {
+      soundEngine.unlock()
+      soundEngine.playShopLock()
+      syncHeroSpotlight(characterId)
     }
-    if (loadingMotto) loadingMotto.textContent = t(HERO_MOTTOS[characterId])
-    soundEngine.unlock()
-    soundEngine.playSelectHero()
-    document.querySelector<HTMLElement>('#loading-title')!.textContent = t('{0} · 即将出战', t(character.name))
-    loadingOverlay.hidden = false
-    if (characterSelect) characterSelect.hidden = true
-    if (characterName) characterName.textContent = t(character.name)
-    const maxHp = character.baseStats.maxHp
-    if (healthText) healthText.textContent = `${maxHp} / ${maxHp}`
-    if (weaponImage) {
-      weaponImage.src = `${import.meta.env.BASE_URL}${character.weaponImage}`
-      weaponImage.alt = t(character.weaponName)
-    }
-    if (weaponName) weaponName.textContent = t(character.weaponName)
-    if (weaponCopy) weaponCopy.textContent = t(character.weaponDescription)
-    new Phaser.Game({
-      type: Phaser.AUTO, parent: 'game', width: 960, height: 540, backgroundColor: '#173527', scene: BattleScene,
-      loader: { timeout: 15000 },
-      render: { antialias: true }, scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-    })
   })
 })
