@@ -180,6 +180,37 @@ document.querySelector<HTMLElement>('.pause-settings')!.addEventListener('change
     settingsStatus.textContent = t('浏览器未允许保存，本次设置仍会生效')
   }
 })
+const itemIconsContainer = document.querySelector<HTMLElement>('#item-icons')
+const itemTooltipEl = document.querySelector<HTMLElement>('#item-tooltip')
+const playfieldEl = document.querySelector<HTMLElement>('.playfield')
+if (itemIconsContainer && itemTooltipEl && playfieldEl) {
+  const showItemTip = (target: EventTarget | null) => {
+    const tile = target instanceof HTMLElement ? target.closest<HTMLElement>('.item-detail') : null
+    if (!tile) return
+    const tipTitle = tile.dataset.tipTitle ?? ''
+    const tipRarity = tile.dataset.tipRarity ?? ''
+    const tipDesc = tile.dataset.tipDesc ?? ''
+    if (!tipTitle) return
+    itemTooltipEl.dataset.rarity = tile.dataset.rarity ?? ''
+    itemTooltipEl.innerHTML = `<small>${tipRarity}</small><strong>${tipTitle}</strong><span>${tipDesc}</span>`
+    itemTooltipEl.hidden = false
+    const pf = playfieldEl.getBoundingClientRect()
+    const rect = tile.getBoundingClientRect()
+    const tipW = itemTooltipEl.offsetWidth || 220
+    const left = Math.max(12, Math.min(pf.width - tipW - 12, rect.left - pf.left + rect.width / 2 - tipW / 2))
+    const bottom = Math.max(12, pf.bottom - rect.top + 10)
+    itemTooltipEl.style.left = `${Math.round(left)}px`
+    itemTooltipEl.style.bottom = `${Math.round(bottom)}px`
+  }
+  const hideItemTip = () => { itemTooltipEl.hidden = true }
+  itemIconsContainer.addEventListener('mouseover', (e) => showItemTip(e.target))
+  itemIconsContainer.addEventListener('focusin', (e) => showItemTip(e.target))
+  itemIconsContainer.addEventListener('mouseout', (e) => {
+    const related = e.relatedTarget instanceof HTMLElement ? e.relatedTarget.closest('.item-detail') : null
+    if (!related) hideItemTip()
+  })
+  itemIconsContainer.addEventListener('focusout', hideItemTip)
+}
 const buildStatFields = [
   { key: 'maxHp', label: '生命上限', scale: 1, unit: '' },
   { key: 'shieldPower', label: '护盾效果·石墨', scale: 100, unit: '%' },
@@ -756,10 +787,16 @@ class BattleScene extends Phaser.Scene {
       }
       if (this.state.pendingUpgrade && ['Digit1', 'Digit2', 'Digit3'].includes(event.code)) {
         const choice = this.state.upgradeChoices[Number(event.code.slice(-1)) - 1]
-        if (choice) chooseUpgrade(this.state, choice)
+        if (choice) {
+          soundEngine.playShopLock()
+          chooseUpgrade(this.state, choice)
+        }
       }
       if (this.state.shopOpen && ['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(event.code)) {
-        buyItem(this.state, Number(event.code.slice(-1)) - 1)
+        if (buyItem(this.state, Number(event.code.slice(-1)) - 1)) {
+          soundEngine.playShopBuy()
+          this.overlayMode = ''
+        }
       }
       if (event.code === 'Enter' && this.state.shopOpen && !(event.target instanceof HTMLButtonElement)) void this.startNextWave()
       if (event.code === 'Escape' && !this.state.gameOver && !this.state.victory && !this.state.pendingUpgrade && !this.state.shopOpen) {
@@ -921,7 +958,14 @@ class BattleScene extends Phaser.Scene {
       this.state.shopChoices.forEach((id, index) => {
         const article = document.createElement('article')
         article.className = 'shop-card'
-        if (!id) return
+        if (!id) {
+          if (!shopSoldOut) {
+            article.className = 'shop-card shop-card-sold'
+            article.innerHTML = `<kbd>${index + 1}</kbd><div class="shop-sold-badge"><strong>${t('已购入')}</strong><small>${t('已收入行囊')}</small></div>`
+            shopCards.append(article)
+          }
+          return
+        }
         const signatureWeapon = isSignatureWeaponId(id)
         const commonWeapon = isWeaponId(id)
         const product = commonWeapon ? weapons[id] : signatureWeapon ? signatureWeapons[id] : items[id]
@@ -935,6 +979,7 @@ class BattleScene extends Phaser.Scene {
         const lockButton = document.createElement('button')
         const locked = this.state.lockedShopIndices.includes(index)
         article.dataset.rarity = product.rarity
+        article.classList.toggle('locked', locked)
         article.innerHTML = `<kbd>${index + 1}</kbd><img src="${import.meta.env.BASE_URL}${product.image}" alt=""><small>${t(product.rarity)} · ${signatureWeapon ? maxLevel ? t('Lv.5 · 已满级') : t('专属武器 · Lv.{0} → Lv.{1}', weaponLevel, weaponLevel + 1) : commonWeapon ? t('武器 · {0}', weaponLevel >= 5 ? t('Lv.5 · 已满级') : weaponLevel > 0 ? `Lv.${weaponLevel} → Lv.${weaponLevel + 1}` : t('新武器 · Lv.1')) : t('宝物')}</small><strong>${t(product.name)}</strong><span>${t(product.description)}</span><em>${t(product.preview)}</em>`
         if (commonWeapon || signatureWeapon) {
           article.querySelector('em')!.textContent = getWeaponDetails(this.state, id, true)
@@ -1014,7 +1059,10 @@ class BattleScene extends Phaser.Scene {
         sellButton.type = 'button'
         sellButton.textContent = t('出售 +{0}', Math.floor(weapon.price * level * 0.6))
         sellButton.addEventListener('click', () => {
-          if (sellWeapon(this.state, id)) this.overlayMode = ''
+          if (sellWeapon(this.state, id)) {
+            soundEngine.playCoin()
+            this.overlayMode = ''
+          }
         })
         row.append(sellButton)
         shopWeapons.append(row)
@@ -1036,7 +1084,10 @@ class BattleScene extends Phaser.Scene {
         }).join(t('；'))
         button.innerHTML = `<img src="${import.meta.env.BASE_URL}${item.image}" alt=""><span><strong>${t(item.name)} ×${count}</strong><small>${t('单件：{0}', t(item.description))}</small><small>${t('当前合计：{0}{1}', id === 'panda-roller' ? t('闪避结束震击 32 伤害（唯一）') : id === 'tumbler-charm' ? t('每局一次 · {0}', this.state.lastStandUsed ? t('已触发') : t('待命')) : id === 'chain-copper-clasp' ? t('同目标连击 {0}/5 · 当前 +{1}%', this.state.comboHits, this.state.comboHits * 4) : id === 'guild-token' ? t('每次刷新至少稀有 · 当前刷新 {0} 铜钱', this.state.shopRefreshCost) : id === 'wine-immortal-gourd' ? t('溢出治疗触发 5 秒 +20% 全伤{0}', this.state.player.overflowDamageTime > 0 ? t(' · 剩余 {0} 秒', this.state.player.overflowDamageTime.toFixed(1)) : '') : id === 'bamboo-totem' ? t('站定 {0}/2 秒 · 当前增伤 {1}%', this.state.stationaryTime.toFixed(1), Math.round(this.state.totemBonus * 100)) : id === 'thunder-drum' ? t('攻击计数 {0}/10 · 每跳 180 · 齐射计 1 次；{1}', this.state.thunderAttacks, total) : id === 'taiji-jade' ? `${this.state.characterId === 'shimo' ? t('护盾增加/破裂触发气功波') : t('当前无护盾来源 · 气功波不生效')}；${total}` : id === 'army-breaker-token' ? t('暴击击杀触发爆炸；{0}', total) : total || t('已受属性上下限约束'), id === 'bamboo-dew-pill' ? t('；即时治疗不累计') : '')}</small><em>${t('出售一件 +{0} 铜钱', Math.floor(item.price * 0.6))}</em></span>`
         button.addEventListener('click', () => {
-          if (sellItem(this.state, this.state.ownedItems.indexOf(id))) this.overlayMode = ''
+          if (sellItem(this.state, this.state.ownedItems.indexOf(id))) {
+            soundEngine.playCoin()
+            this.overlayMode = ''
+          }
         })
         shopInventory.append(button)
       })
@@ -1679,18 +1730,21 @@ class BattleScene extends Phaser.Scene {
       talentStatus.hidden = !status
       talentStatus.textContent = status
     }
+    const remainingSeconds = Math.max(0, Math.ceil(this.state.waveDuration - this.state.waveTime))
     const values: Record<string, string> = {
       '#character-name': t(characters[this.state.characterId].name),
       '#health-text': `${Math.ceil(this.state.player.hp)} / ${this.state.player.maxHp}`,
       '#xp-text': `${this.state.player.xp} / ${this.state.player.nextXp}`,
       '#level': String(this.state.player.level), '#wave': String(this.state.wave),
-      '#wave-time': `${String(Math.floor(Math.max(0, Math.ceil(this.state.waveDuration - this.state.waveTime)) / 60)).padStart(2, '0')}:${String(Math.max(0, Math.ceil(this.state.waveDuration - this.state.waveTime)) % 60).padStart(2, '0')}`,
+      '#wave-time': `${String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`,
       '#kills': String(this.state.kills), '#coins': String(this.state.player.coins),
     }
     for (const [selector, value] of Object.entries(values)) {
       const element = document.querySelector<HTMLElement>(selector)
       if (element && element.textContent !== value) element.textContent = value
     }
+    const waveTimeEl = document.querySelector<HTMLElement>('#wave-time')
+    if (waveTimeEl) waveTimeEl.classList.toggle('stats-urgent', this.state.wave < 10 && remainingSeconds > 0 && remainingSeconds <= 10 && battleActive)
     const weaponStrip = document.querySelector<HTMLElement>('#weapon-strip')
     const weaponHudMode = `${locale}-${this.state.characterId}-${this.state.signatureWeaponLevel}-${this.state.signatureWeaponEvolved}-${Object.entries(this.state.weaponLevels).join('-')}-${this.state.player.extraProjectiles}`
     if (weaponStrip && weaponHudMode !== this.weaponHudMode) {
@@ -1751,7 +1805,12 @@ class BattleScene extends Phaser.Scene {
     mobileDash.disabled = this.state.player.dashCooldown > 0
     mobileDash.querySelector<HTMLElement>('small')!.textContent = this.state.player.dashCooldown === 0 ? t('就绪') : `${this.state.player.dashCooldown.toFixed(1)}s`
     const hurtVignette = document.querySelector<HTMLElement>('#hurt-vignette')
-    if (hurtVignette) hurtVignette.classList.toggle('active', this.state.effects.some((effect) => effect.kind === 'player-hit'))
+    if (hurtVignette) {
+      hurtVignette.classList.toggle('active', this.state.effects.some((effect) => effect.kind === 'player-hit'))
+      hurtVignette.classList.toggle('low-hp', hpPct <= 30 && hpPct > 0 && !this.state.gameOver && !this.state.victory)
+    }
+    const itemTooltip = document.querySelector<HTMLElement>('#item-tooltip')
+    if (itemTooltip && (!battleActive || this.state.shopOpen || this.state.pendingUpgrade)) itemTooltip.hidden = true
     const buildHudMode = `${weaponHudMode}-${this.state.chosenUpgrades.join('-')}-${this.state.ownedItems.join('-')}-${this.state.lastStandUsed}`
     if (buildHudMode !== this.buildHudMode) {
       this.buildHudMode = buildHudMode
@@ -1766,7 +1825,9 @@ class BattleScene extends Phaser.Scene {
         itemIcons.innerHTML = ownedItemIds.length ? ownedItemIds.map((id) => {
           const item = items[id]
           const count = this.state.ownedItems.filter((ownedId) => ownedId === id).length
-          return `<div class="item-detail" data-rarity="${item.rarity}" title="${t(item.name)}${count > 1 ? ` ×${count}` : ''} · ${t(item.description)}"><img src="${import.meta.env.BASE_URL}${item.image}" alt="${t(item.name)}">${count > 1 ? `<i class="item-count">×${count}</i>` : ''}<span><b>${t(item.name)}${count > 1 ? ` ×${count}` : ''}</b><small>${count > 1 ? t('每件：') : ''}${t(item.description)}</small></span></div>`
+          const label = `${t(item.name)}${count > 1 ? ` ×${count}` : ''}`
+          const desc = `${count > 1 ? t('每件：') : ''}${t(item.description)}`
+          return `<div class="item-detail" tabindex="0" data-rarity="${item.rarity}" data-tip-title="${label}" data-tip-rarity="${t(item.rarity)}" data-tip-desc="${desc}" aria-label="${label} · ${desc}"><img src="${import.meta.env.BASE_URL}${item.image}" alt="${t(item.name)}">${count > 1 ? `<i class="item-count">×${count}</i>` : ''}<span><b>${label}</b><small>${desc}</small></span></div>`
         }).join('') : `<small class="item-empty">${t('尚未获得宝物')}</small>`
       }
     }

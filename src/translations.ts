@@ -138,6 +138,8 @@ export const english: Readonly<Record<string, string>> = {
   "单件：{0}": "Each: {0}",
   "当前合计：{0}{1}": "Total now: {0}{1}",
   "出售一件 +{0} 铜钱": "Sell one: +{0} coins",
+  "已购入": "Purchased",
+  "已收入行囊": "Added to pouch",
   "百分点": " pp",
   "出售 +{0}": "Sell +{0}",
   "尚未获得通用武器": "No general weapons yet",
