@@ -12,7 +12,7 @@ import { parseBattleRecords } from './records.js'
 import { PokiSession } from './poki.js'
 import { soundEngine } from './game/audio/sfx.js'
 import { BOSS_COPY, HERO_MOTTOS, WAVE_BANNERS, getCritCallout, getDamageTextMotion } from './game/ui/flavor.js'
-import { BattleRenderer3D } from './game/render3d/battle-engine-3d.js'
+import { BattleRenderer2D } from './game/render2d/battle-engine-2d.js'
 import {
   ACHIEVEMENTS,
   DOJO_UPGRADES,
@@ -442,9 +442,9 @@ const buildStatFields = [
   { key: 'waveHealing', label: '额外波次恢复', scale: 100, unit: '%' },
 ] as const
 
-class BattleController3D {
+class BattleController2D {
   private state = createGameState(crypto.getRandomValues(new Uint32Array(1))[0], selectedCharacter)
-  private renderer3d: BattleRenderer3D
+  private renderer3d: BattleRenderer2D
   private rafId = 0
   private lastTs = 0
   private heldKeys = new Set<string>()
@@ -490,7 +490,7 @@ class BattleController3D {
     this.lastKnownWave = this.state.wave
     this.lastKnownKills = this.state.kills
     const mount = document.querySelector<HTMLElement>('#game')!
-    this.renderer3d = new BattleRenderer3D(mount, assetRoot, this.state.characterId)
+    this.renderer3d = new BattleRenderer2D(mount, assetRoot, this.state.characterId)
     this.bindInputs()
 
     loadingProgress.value = 100
@@ -1654,7 +1654,7 @@ const launchBattleWithHero = (characterId: CharacterId): void => {
   if (weaponName) weaponName.textContent = t(character.weaponName)
   if (weaponCopy) weaponCopy.textContent = t(character.weaponDescription)
   requestAnimationFrame(() => {
-    new BattleController3D()
+    new BattleController2D()
   })
 }
 
