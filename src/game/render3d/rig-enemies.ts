@@ -3,6 +3,7 @@ import type { EnemyState } from '../simulation/state.js'
 import {
   createFigurineMaterial,
   getBambooStalkTexture,
+  getContactShadowTexture,
   getCorruptedBarkTexture,
   getFoxFaceTexture,
   getStrawHatTexture,
@@ -39,6 +40,16 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false): EnemyRig
   }
 
   const eliteRim = elite ? 0xffd266 : undefined
+
+  // Grounded AO Contact Shadow Disc under every enemy & Boss!
+  const shadowSize = kind === 'boss' ? 5.8 : kind === 'dasher' || kind === 'boar' ? 2.1 : 1.55
+  const contactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(shadowSize, shadowSize),
+    new THREE.MeshBasicMaterial({ map: getContactShadowTexture(), transparent: true, opacity: kind === 'boss' ? 0.95 : 0.85, depthWrite: false }),
+  )
+  contactShadow.rotation.x = -Math.PI / 2
+  contactShadow.position.y = 0.025
+  root.add(contactShadow)
 
   if (kind === 'chaser') {
     // 赤牙妖狐 — Articulated 3D Fiery Fox Chaser
@@ -78,6 +89,17 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false): EnemyRig
     const nose = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), pawMat)
     nose.position.set(0, 0.93, 0.88)
     bodyPivot.add(nose)
+    // Sculpted cheek fur tufts + darker rust dorsal stripe for overhead Pop-Mart richness
+    const dorsalStripe = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.4, 6, 8), addMat({ color: 0xa63116, roughness: 0.62 }))
+    dorsalStripe.rotation.x = Math.PI * 0.45
+    dorsalStripe.position.set(0, 0.86, -0.06)
+    bodyPivot.add(dorsalStripe)
+    for (const dir of [-1, 1]) {
+      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 6), creamMat)
+      tuft.position.set(dir * 0.38, 0.92, 0.42)
+      tuft.rotation.z = -dir * 1.15
+      bodyPivot.add(tuft)
+    }
 
     for (const dir of [-1, 1]) {
       const ear = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.48, 10), furMat)
@@ -262,6 +284,13 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false): EnemyRig
       eye.position.set(dir * 0.28, 0.9, 0.68)
       bodyPivot.add(eye)
     }
+    // Spiky bristled boar mane along back ridge
+    for (let m = 0; m < 4; m += 1) {
+      const bristle = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 6), addMat({ color: 0x3b1f14, roughness: 0.7 }))
+      bristle.position.set(0, 1.32 - m * 0.03, 0.36 - m * 0.24)
+      bristle.rotation.x = -0.35
+      bodyPivot.add(bristle)
+    }
 
     for (const [lx, lz] of [[-0.36, 0.4], [0.36, 0.4], [-0.36, -0.4], [0.36, -0.4]] as const) {
       const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.32, 6, 10), hideMat)
@@ -293,12 +322,21 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false): EnemyRig
     head.position.set(0, 1.32, 0.12)
     bodyPivot.add(head)
 
-    // Iconic wide woven conical bamboo straw hat ("斗笠")
+    // Iconic wide woven conical bamboo straw hat ("斗笠") + metallic rim + flowing crimson ninja scarf!
     const hat = new THREE.Mesh(new THREE.ConeGeometry(0.86, 0.38, 22), hatMat)
     hat.position.set(0, 1.58, 0.1)
     hat.rotation.x = 0.12
     hat.castShadow = true
     bodyPivot.add(hat)
+    const hatRim = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.032, 8, 24), addMat({ color: 0xd9a84e, roughness: 0.35, metalness: 0.65 }))
+    hatRim.rotation.x = Math.PI / 2 + 0.12
+    hatRim.position.set(0, 1.4, 0.12)
+    bodyPivot.add(hatRim)
+    const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.72), crimsonMat)
+    scarfTail.position.set(0, 1.12, -0.44)
+    scarfTail.rotation.x = 0.22
+    bodyPivot.add(scarfTail)
+    tailPivot = scarfTail
 
     for (const dir of [-1, 1]) {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), eyeMat)
@@ -400,7 +438,7 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false): EnemyRig
     mantle.castShadow = true
     bodyPivot.add(mantle)
 
-    // Glowing swirling Amethyst Spirit Vortex in Chest!
+    // Glowing swirling Amethyst Spirit Vortex in Chest + 3 orbiting spirit shards + ground corruption ring!
     const coreGroup = new THREE.Group()
     coreGroup.position.set(0, 2.75, 1.32)
     bodyPivot.add(coreGroup)
@@ -408,7 +446,21 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false): EnemyRig
     coreGroup.add(coreSphere)
     const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.09, 10, 24), vortexMat)
     coreGroup.add(coreRing)
+    for (let k = 0; k < 3; k += 1) {
+      const a = (k / 3) * Math.PI * 2
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), vortexMat)
+      shard.position.set(Math.cos(a) * 1.15, Math.sin(a) * 1.15, 0.15)
+      coreGroup.add(shard)
+    }
     vortexCore = coreGroup
+
+    const bossAura = new THREE.Mesh(
+      new THREE.RingGeometry(2.35, 2.68, 36),
+      new THREE.MeshBasicMaterial({ color: 0xb048ff, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false }),
+    )
+    bossAura.rotation.x = -Math.PI / 2
+    bossAura.position.y = 0.06
+    root.add(bossAura)
 
     // Carved ancient wooden mask head + fierce glowing violet eyes
     const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.78, 1), barkMat)
