@@ -66,6 +66,10 @@ interface EnemyVisualEntry {
   hitLife: number
 }
 
+const COMBO_TIER_COLORS: readonly number[] = [0x72f59e, 0x5ce8f5, 0xffd84d, 0xff8838, 0xe080ff]
+const COMBO_TIER_ACCENTS: readonly number[] = [0xd8ffe6, 0xd4fcff, 0xfff4b0, 0xffe07a, 0xffd84d]
+const BOUNTY_FOUNTAIN_COLORS: readonly number[] = [0xffd84d, 0xfff3a8, 0x6ef5a4, 0xffb838]
+
 function lerpAngle(current: number, target: number, alpha: number): number {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI
   if (diff < -Math.PI) diff += Math.PI * 2
@@ -130,7 +134,13 @@ export class BattleRenderer3D {
   private heroAttackIsWhirlwind = false
   private heroAttackYaw = 0
   private heroRingGroup: THREE.Group
+  private heroRingMat: THREE.MeshBasicMaterial
   private heroShieldBubble: THREE.Mesh
+  private heroFeverAura: THREE.Group
+  private feverOuterRing: THREE.Mesh
+  private feverInnerRing: THREE.Mesh
+  private feverOrbGroup: THREE.Group
+  private feverSparkTimer = 0
 
   private enemyEntries = new Map<number, EnemyVisualEntry>()
   private dropMeshes = new Map<number, THREE.Object3D>()
@@ -217,9 +227,10 @@ export class BattleRenderer3D {
     this.heroRingGroup = new THREE.Group()
     this.heroRingGroup.position.y = 0.05
     const ringColor = characterId === 'qingtuan' ? 0x52e0aa : characterId === 'shimo' ? 0x67dce3 : 0xf0be54
+    this.heroRingMat = new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false })
     const ringMesh = new THREE.Mesh(
       new THREE.RingGeometry(0.95, 1.08, 32),
-      new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false }),
+      this.heroRingMat,
     )
     ringMesh.rotation.x = -Math.PI / 2
     this.heroRingGroup.add(ringMesh)
@@ -248,6 +259,78 @@ export class BattleRenderer3D {
     this.heroShieldBubble.visible = false
     this.scene.add(this.heroShieldBubble)
 
+    // Pre-allocated 3D Fever Mode Golden-Jade Aura Group (Zero GC during Unmatched Fever!)
+    this.heroFeverAura = new THREE.Group()
+    this.heroFeverAura.position.y = 0.09
+    this.heroFeverAura.visible = false
+    this.feverOuterRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.52, 0.055, 8, 36),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd84d,
+        transparent: true,
+        opacity: 0.86,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    this.feverOuterRing.rotation.x = Math.PI / 2
+    const nodeGeo = new THREE.OctahedronGeometry(0.1, 0)
+    const nodeMat = new THREE.MeshBasicMaterial({
+      color: 0xfff2a6,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i / 4) * Math.PI * 2
+      const node = new THREE.Mesh(nodeGeo, nodeMat)
+      node.position.set(Math.cos(a) * 1.52, Math.sin(a) * 1.52, 0)
+      this.feverOuterRing.add(node)
+    }
+    this.heroFeverAura.add(this.feverOuterRing)
+
+    this.feverInnerRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.12, 1.34, 8),
+      new THREE.MeshBasicMaterial({
+        color: 0x62f5a4,
+        transparent: true,
+        opacity: 0.48,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    this.feverInnerRing.rotation.x = -Math.PI / 2
+    this.feverInnerRing.position.y = 0.01
+    this.heroFeverAura.add(this.feverInnerRing)
+
+    this.feverOrbGroup = new THREE.Group()
+    const emberGeo = new THREE.OctahedronGeometry(0.15, 0)
+    const emberGoldMat = new THREE.MeshBasicMaterial({
+      color: 0xffe46b,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const emberAmberMat = new THREE.MeshBasicMaterial({
+      color: 0xffae38,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    for (let i = 0; i < 6; i += 1) {
+      const ang = (i / 6) * Math.PI * 2
+      const ember = new THREE.Mesh(emberGeo, i % 2 === 0 ? emberGoldMat : emberAmberMat)
+      ember.position.set(Math.cos(ang) * 1.42, 0.42 + (i % 2) * 0.16, Math.sin(ang) * 1.42)
+      ember.scale.set(0.85, 1.5, 0.85)
+      this.feverOrbGroup.add(ember)
+    }
+    this.heroFeverAura.add(this.feverOrbGroup)
+    this.scene.add(this.heroFeverAura)
+
     // Pre-allocate 3D Particle Pool (Zero GC spikes in combat!)
     const partGeo = new THREE.OctahedronGeometry(0.16, 0)
     for (let i = 0; i < 160; i += 1) {
@@ -258,9 +341,9 @@ export class BattleRenderer3D {
       this.particles.push({ active: false, mesh, vx: 0, vy: 0, vz: 0, gravity: 14, life: 0, maxLife: 0.3, baseScale: 1, spin: 0 })
     }
 
-    // Pre-allocate 3D Ground Shockwave Ring Pool (Crits, Kills, Dash, Shield Break, Boss Slams!)
-    const ringGeo = new THREE.RingGeometry(0.76, 1.0, 28)
-    for (let i = 0; i < 18; i += 1) {
+    // Pre-allocate 3D Ground Shockwave Ring Pool (Razor-sleek Hades-style energy ripples!)
+    const ringGeo = new THREE.RingGeometry(0.88, 1.0, 32)
+    for (let i = 0; i < 22; i += 1) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xffe066,
         transparent: true,
@@ -437,6 +520,87 @@ export class BattleRenderer3D {
     }
   }
 
+  spawnComboBurst(simX: number, simY: number, tier: number): void {
+    if (this.disposed) return
+    const wx = simToWorldX(simX)
+    const wz = simToWorldZ(simY)
+    const clampedTier = Math.max(1, Math.min(5, Math.round(tier)))
+    const idx = clampedTier - 1
+    const primaryColor = COMBO_TIER_COLORS[idx]
+    const accentColor = COMBO_TIER_ACCENTS[idx]
+
+    // Vibrant expanding 3D shockwave ring colored by combo milestone tier
+    const endR = 2.8 + clampedTier * 0.65
+    const dur = 0.3 + clampedTier * 0.04
+    this.spawnShockwave(wx, wz, primaryColor, 0.55, endR, dur)
+    if (clampedTier >= 4) {
+      this.spawnShockwave(wx, wz, accentColor, 0.35, endR * 0.68, dur * 0.82)
+    }
+    this.flashImpactLight(wx, wz, primaryColor, 12 + clampedTier * 2.4)
+
+    // Burst 3D sparkles from pre-allocated particle pool
+    const count = 10 + clampedTier * 3
+    let spawned = 0
+    for (const p of this.particles) {
+      if (p.active) continue
+      const ang = (spawned / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35
+      const spd = (3.4 + clampedTier * 0.55) * (0.65 + Math.random() * 0.75)
+      p.active = true
+      p.mesh.visible = true
+      p.mesh.position.set(wx + Math.cos(ang) * 0.35, 0.75 + Math.random() * 0.55, wz + Math.sin(ang) * 0.35)
+      p.vx = Math.cos(ang) * spd
+      p.vy = 3.2 + Math.random() * 3.8
+      p.vz = Math.sin(ang) * spd
+      p.gravity = 7.5
+      p.maxLife = 0.34 + Math.random() * 0.24
+      p.life = p.maxLife
+      p.baseScale = (1.05 + clampedTier * 0.1) * (0.72 + Math.random() * 0.55)
+      p.spin = (Math.random() - 0.5) * 15
+      const mat = p.mesh.material as THREE.MeshBasicMaterial
+      const col = spawned % 3 === 0 ? primaryColor : spawned % 3 === 1 ? accentColor : 0xffffff
+      mat.color.setHex(col)
+      mat.opacity = 1
+      spawned += 1
+      if (spawned >= count) break
+    }
+  }
+
+  spawnBountyCelebrate(simX: number, simY: number): void {
+    if (this.disposed) return
+    const wx = simToWorldX(simX)
+    const wz = simToWorldZ(simY)
+
+    // Dual expanding Gold & Jade 3D shockwave rings + golden light flash
+    this.spawnShockwave(wx, wz, 0xffd84d, 0.55, 5.4, 0.48)
+    this.spawnShockwave(wx, wz, 0x62f5a0, 0.35, 3.8, 0.36)
+    this.flashImpactLight(wx, wz, 0xffe066, 18)
+
+    // Brief golden particle fountain cascading upward from hero
+    const count = 22
+    let spawned = 0
+    for (const p of this.particles) {
+      if (p.active) continue
+      const ang = Math.random() * Math.PI * 2
+      const spd = 1.4 + Math.random() * 2.5
+      p.active = true
+      p.mesh.visible = true
+      p.mesh.position.set(wx + (Math.random() - 0.5) * 0.5, 0.8 + Math.random() * 0.45, wz + (Math.random() - 0.5) * 0.5)
+      p.vx = Math.cos(ang) * spd
+      p.vy = 5.4 + Math.random() * 4.2
+      p.vz = Math.sin(ang) * spd
+      p.gravity = 11.5
+      p.maxLife = 0.45 + Math.random() * 0.32
+      p.life = p.maxLife
+      p.baseScale = 1.0 + Math.random() * 0.65
+      p.spin = (Math.random() - 0.5) * 14
+      const mat = p.mesh.material as THREE.MeshBasicMaterial
+      mat.color.setHex(BOUNTY_FOUNTAIN_COLORS[spawned % BOUNTY_FOUNTAIN_COLORS.length])
+      mat.opacity = 1
+      spawned += 1
+      if (spawned >= count) break
+    }
+  }
+
   spawnDamageText(simX: number, simY: number, label: string, color: string, stroke: string, fontSize: number, isCrit: boolean): void {
     if (this.disposed) return
     const el = document.createElement('div')
@@ -477,8 +641,13 @@ export class BattleRenderer3D {
       this.heroRig.root.scale.setScalar(1.18)
       this.scene.add(this.heroRig.root)
     }
+    for (const p of this.particles) { p.active = false; p.mesh.visible = false }
     for (const sw of this.shockwaves) { sw.active = false; sw.mesh.visible = false }
     for (const g of this.dashGhosts) { g.active = false; g.mesh.visible = false }
+    this.heroFeverAura.visible = false
+    this.feverSparkTimer = 0
+    this.heroRingGroup.scale.setScalar(1)
+    this.heroRingMat.opacity = 0.65
     this.impactLight.intensity = 0
     this.impactLightLife = 0
     this.levelUpPillar.visible = false
@@ -490,7 +659,16 @@ export class BattleRenderer3D {
   sync(
     state: GameState,
     dt: number,
-    opts: { battleActive: boolean; reducedMotion: boolean; screenShake: boolean; moving: boolean; moveDx: number; moveDy: number },
+    opts: {
+      battleActive: boolean
+      reducedMotion: boolean
+      screenShake: boolean
+      moving: boolean
+      moveDx: number
+      moveDy: number
+      feverActive?: boolean
+      comboTier?: number
+    },
   ): void {
     if (this.disposed) return
     const safeDt = opts.battleActive ? Math.min(0.08, Math.max(0, dt)) : 0
@@ -586,6 +764,65 @@ export class BattleRenderer3D {
       this.heroShieldBubble.position.set(hx, 1.15, hz)
       this.heroShieldBubble.scale.setScalar(sp)
       ;(this.heroShieldBubble.material as THREE.MeshStandardMaterial).opacity = 0.14 + shieldRatio * 0.16
+    }
+
+    // Subtle Hero Ground Stance Ring pulse scaled by Combo Milestone Tier
+    const comboTier = opts.comboTier ? Math.max(0, Math.min(5, opts.comboTier)) : 0
+    if (comboTier > 0) {
+      const tierPulse = opts.reducedMotion ? 0 : Math.sin(state.time * (5 + comboTier * 1.1)) * 0.03
+      this.heroRingGroup.scale.setScalar(1 + comboTier * 0.03 + tierPulse)
+      this.heroRingMat.opacity = Math.min(0.95, 0.65 + comboTier * 0.055)
+    } else {
+      this.heroRingGroup.scale.setScalar(1)
+      this.heroRingMat.opacity = 0.65
+    }
+
+    // 3D Momentum Fever Mode Golden-Jade Aura + Orbiting Ember Crystals + Rising Flame Sparks!
+    const feverActive = Boolean(opts.feverActive)
+    this.heroFeverAura.visible = feverActive
+    if (feverActive) {
+      this.heroFeverAura.position.set(hx, 0.09, hz)
+      const auraPulse = opts.reducedMotion ? 1 : 1 + Math.sin(state.time * 9.5) * 0.055
+      this.feverOuterRing.scale.setScalar(auraPulse)
+      if (!opts.reducedMotion) {
+        this.feverOuterRing.rotation.z = -state.time * 2.8
+        this.feverInnerRing.rotation.z = state.time * 3.6
+        this.feverOrbGroup.rotation.y = state.time * 5.2
+        for (let i = 0; i < this.feverOrbGroup.children.length; i += 1) {
+          const orb = this.feverOrbGroup.children[i]
+          orb.position.y = 0.44 + Math.sin(state.time * 6.5 + i * 1.05) * 0.18
+          orb.rotation.y = state.time * 7 + i
+          orb.rotation.x = state.time * 4 + i
+        }
+      }
+      if (opts.battleActive && !opts.reducedMotion) {
+        this.feverSparkTimer -= safeDt
+        if (this.feverSparkTimer <= 0) {
+          this.feverSparkTimer = 0.07
+          for (const p of this.particles) {
+            if (p.active) continue
+            const ang = Math.random() * Math.PI * 2
+            const r = 0.65 + Math.random() * 0.85
+            p.active = true
+            p.mesh.visible = true
+            p.mesh.position.set(hx + Math.cos(ang) * r, 0.18 + Math.random() * 0.35, hz + Math.sin(ang) * r)
+            p.vx = Math.cos(ang) * (0.35 + Math.random() * 0.65)
+            p.vy = 2.6 + Math.random() * 2.2
+            p.vz = Math.sin(ang) * (0.35 + Math.random() * 0.65)
+            p.gravity = -0.8
+            p.maxLife = 0.38 + Math.random() * 0.22
+            p.life = p.maxLife
+            p.baseScale = 0.78 + Math.random() * 0.52
+            p.spin = (Math.random() - 0.5) * 10
+            const pm = p.mesh.material as THREE.MeshBasicMaterial
+            pm.color.setHex(Math.random() < 0.75 ? 0xffdf5c : 0x7ef5a6)
+            pm.opacity = 0.95
+            break
+          }
+        }
+      }
+    } else {
+      this.feverSparkTimer = 0
     }
 
     // 2. Sync 3D Enemies & Boss
@@ -991,13 +1228,15 @@ export class BattleRenderer3D {
     // 10. Update World Atmosphere (Bamboo Sway, Lanterns, Leaves, Fireflies, Wave Lighting)
     this.world.update(state.time, safeDt, state.wave, bossNow?.phase ?? 0, Boolean(bossNow?.enraged), opts.reducedMotion)
 
-    // 11. Smooth Isometric 3D Camera Follow + Crit Screen Shake!
+    // 11. Smooth Isometric 3D Camera Follow + Fever Pull-In + Crit Screen Shake!
     const clampX = THREE.MathUtils.clamp(hx, -24, 24)
     const clampZ = THREE.MathUtils.clamp(hz, -12, 13)
     const bossZoom = bossNow ? 2.6 : 0
+    const feverPullY = feverActive ? -0.8 : 0
+    const feverPullZ = feverActive ? -0.7 : 0
     const desiredCamX = clampX
-    const desiredCamY = 17.0 + bossZoom
-    const desiredCamZ = clampZ + 17.2 + bossZoom * 0.88
+    const desiredCamY = 17.0 + bossZoom + feverPullY
+    const desiredCamZ = clampZ + 17.2 + bossZoom * 0.88 + feverPullZ
     const camLerp = opts.battleActive ? Math.min(1, safeDt * 7.5) : 1
     this.camPos.x += (desiredCamX - this.camPos.x) * camLerp
     this.camPos.y += (desiredCamY - this.camPos.y) * camLerp
