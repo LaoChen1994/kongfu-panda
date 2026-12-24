@@ -708,6 +708,103 @@ export class SoundEngine {
   private isDocumentHidden(): boolean {
     return typeof document !== 'undefined' && document.hidden
   }
+
+  public playComboTier(tier: number): void {
+    const ctx = this.readySfxContext()
+    if (!ctx) return
+    const safeTier = clamp(Math.floor(Number.isFinite(tier) ? tier : 1), 1, 5)
+    const motifs: readonly (readonly number[])[] = [
+      [523.25, 659.25],
+      [587.33, 783.99, 880.0],
+      [659.25, 783.99, 1046.5],
+      [783.99, 880.0, 1046.5, 1318.51],
+      [880.0, 1046.5, 1174.66, 1318.51, 1567.98],
+    ]
+    const notes = motifs[safeTier - 1]
+    const hasShimmer = safeTier >= 3
+    if (!this.canPlay(ctx, 'combo-tier', 140, notes.length + (hasShimmer ? 1 : 0))) return
+
+    const now = ctx.currentTime
+    // 连击阶梯五声扬音：段位越高音域与泛音越华丽
+    notes.forEach((freq, index) => {
+      const start = now + index * 0.042
+      this.spawnTone(
+        ctx,
+        this.sfxBus,
+        start,
+        'triangle',
+        freq,
+        freq * 1.006,
+        0.24 + safeTier * 0.025,
+        0.064 + safeTier * 0.008,
+        2800 + safeTier * 220,
+      )
+    })
+    if (hasShimmer) {
+      const peakFreq = notes[notes.length - 1]
+      const peakStart = now + (notes.length - 1) * 0.042
+      this.spawnTone(ctx, this.sfxBus, peakStart, 'sine', peakFreq * 2, peakFreq * 1.99, 0.26, 0.032, 4200)
+    }
+  }
+
+  public playFeverStart(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'fever-start', 300, 8)) return
+
+    const now = ctx.currentTime
+    // 爽快竹鼓重击 + 昂扬炽热五声和弦
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 168, 56, 0.24, 0.22)
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 420, 210, 0.075, 0.11, 1800)
+    this.spawnNoise(ctx, this.sfxBus, now, 0.08, 'bandpass', 1450, 580, 1.6, 0.11)
+    this.spawnTone(ctx, this.sfxBus, now + 0.02, 'sine', 261.63, 261.63, 0.68, 0.11, 1600)
+
+    const chord = [523.25, 659.25, 783.99, 1046.5] as const
+    chord.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + 0.03 + index * 0.028, 'triangle', freq, freq, 0.54, 0.078, 3400)
+    })
+  }
+
+  public playAchievementUnlock(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'achievement-unlock', 260, 6)) return
+
+    const now = ctx.currentTime
+    // 澄澈玉磬五声琶音
+    const arpeggio = [523.25, 659.25, 783.99, 1046.5, 1318.51] as const
+    arpeggio.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + index * 0.062, 'sine', freq, freq, 0.42, 0.072, 3600)
+    })
+    this.spawnTone(ctx, this.sfxBus, now + 4 * 0.062, 'sine', 2637.02, 2620, 0.34, 0.026, 4800)
+  }
+
+  public playDojoUpgrade(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'dojo-upgrade', 120, 5)) return
+
+    const now = ctx.currentTime
+    // 温润铸器敲鸣 + 上行五声钟韵
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 329.63, 293.66, 0.09, 0.11, 1600)
+    this.spawnNoise(ctx, this.sfxBus, now, 0.045, 'bandpass', 2200, 1200, 2.2, 0.065)
+
+    const chime = [392.0, 523.25, 659.25] as const
+    chime.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + 0.045 + index * 0.06, 'triangle', freq, freq * 1.004, 0.36, 0.076, 2400)
+    })
+  }
+
+  public playMagnetSweep(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'magnet-sweep', 300, 6)) return
+
+    const now = ctx.currentTime
+    // 灵动竹风清啸 + 上扬风铃晶光
+    this.spawnNoise(ctx, this.sfxBus, now, 0.38, 'bandpass', 520, 2600, 1.8, 0.095)
+
+    const chimes = [659.25, 783.99, 880.0, 1046.5, 1318.51] as const
+    chimes.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + 0.02 + index * 0.05, 'sine', freq, freq * 1.015, 0.24, 0.048, 3800)
+    })
+  }
 }
 
 export const soundEngine = new SoundEngine()

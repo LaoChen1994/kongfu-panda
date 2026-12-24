@@ -55,9 +55,21 @@
                   <h2>选择你的熊猫侠客</h2>
                 </div>
               </div>
-              <div class="language-controls" role="group" aria-label="Language / 语言">
-                <button type="button" data-language="zh-CN" lang="zh-CN">中文</button>
-                <button type="button" data-language="en" lang="en">English</button>
+              <div class="title-header-actions">
+                <div class="meta-bar" role="group" aria-label="局外成长与功勋">
+                  <span class="essence-pill" title="灵竹魄 · 局外永久升级货币">🎋 <b id="meta-essence-count">0</b></span>
+                  <button id="open-dojo-btn" class="meta-nav-btn" type="button">
+                    <span>竹林武馆</span>
+                    <i id="dojo-affordable-dot" class="meta-dot" hidden aria-hidden="true"></i>
+                  </button>
+                  <button id="open-achievements-btn" class="meta-nav-btn" type="button">
+                    <span>江湖功勋 <b id="meta-ach-count">0/12</b></span>
+                  </button>
+                </div>
+                <div class="language-controls" role="group" aria-label="Language / 语言">
+                  <button type="button" data-language="zh-CN" lang="zh-CN">中文</button>
+                  <button type="button" data-language="en" lang="en">English</button>
+                </div>
               </div>
             </header>
 
@@ -97,7 +109,18 @@
               </section>
 
               <div class="hero-roster-col">
-                <p class="character-lead">三位功夫熊猫各具绝学，点击切换鉴赏 3D 精模，再次点击或按出战键即刻开战。</p>
+                <div id="run-mode-bar" class="run-mode-bar" role="radiogroup" aria-label="试炼模式">
+                  <button type="button" class="mode-chip is-active" data-run-mode="standard" aria-checked="true">
+                    <strong>标准试炼</strong><small>经典</small>
+                  </button>
+                  <button type="button" class="mode-chip" data-run-mode="frenzy" aria-checked="false">
+                    <strong>无双狂潮</strong><small>爽局 +35%</small>
+                  </button>
+                  <button type="button" class="mode-chip" data-run-mode="master" aria-checked="false">
+                    <strong>宗师修罗</strong><small>高难 +60%</small>
+                  </button>
+                </div>
+                <p id="run-mode-desc" class="character-lead">原汁原味 10 波竹林守卫，稳步构筑流派。</p>
                 <div class="character-cards">
                   <button class="character-card is-selected" type="button" data-character="shanlan" aria-pressed="true">
                     <span class="character-role">近战 · 爆发</span>
@@ -217,6 +240,7 @@
               <span id="result-seal" class="result-seal"></span>
             </header>
             <div class="result-scroll" tabindex="0" aria-label="战报详情，可滚动查看">
+              <section id="result-essence-box" class="result-essence-box" hidden></section>
               <dl id="result-stats" class="result-stats"></dl>
               <p id="result-cause" class="result-cause"></p>
               <div class="result-columns">
@@ -228,7 +252,7 @@
               <p id="result-record" class="result-record"></p>
               <p id="result-save-status" class="result-help" role="status"></p>
             </div>
-            <footer class="result-actions"><button id="result-retry" type="button">再战一局 <kbd>R</kbd></button><button id="result-select" type="button">返回选人</button></footer>
+            <footer class="result-actions"><button id="result-retry" type="button">再战一局 <kbd>R</kbd></button><button id="result-dojo-btn" class="result-dojo-btn" type="button">前往武馆变强</button><button id="result-select" type="button">返回选人</button></footer>
           </section>
         </div>
 
@@ -269,7 +293,57 @@
           </div>
         </div>
 
+        <div id="dojo-overlay" class="overlay meta-overlay" hidden>
+          <section class="overlay-card meta-modal" role="dialog" aria-modal="true" aria-labelledby="dojo-modal-title">
+            <header class="meta-modal-head">
+              <div>
+                <p class="choice-kicker">灵竹谷 · 永久淬炼</p>
+                <h2 id="dojo-modal-title">竹林武馆</h2>
+              </div>
+              <div class="meta-modal-head-right">
+                <span class="essence-pill is-large">🎋 灵竹魄 <b id="dojo-essence-balance">0</b></span>
+                <button id="dojo-refund-btn" class="meta-secondary-btn" type="button">免费洗点</button>
+                <button id="dojo-close-btn" class="meta-close-btn" type="button" aria-label="关闭武馆">✕</button>
+              </div>
+            </header>
+            <p class="meta-modal-lead">每局战斗无论胜负都会收获灵竹魄，点亮武馆永久秘技，下一局开场即变强！</p>
+            <div id="dojo-grid" class="dojo-grid"></div>
+          </section>
+        </div>
+
+        <div id="achievements-overlay" class="overlay meta-overlay" hidden>
+          <section class="overlay-card meta-modal" role="dialog" aria-modal="true" aria-labelledby="ach-modal-title">
+            <header class="meta-modal-head">
+              <div>
+                <p class="choice-kicker">灵竹谷 · 侠名录</p>
+                <h2 id="ach-modal-title">江湖功勋簿 <small id="ach-modal-progress">0 / 12</small></h2>
+              </div>
+              <button id="ach-close-btn" class="meta-close-btn" type="button" aria-label="关闭功勋簿">✕</button>
+            </header>
+            <p class="meta-modal-lead">局内达成功勋即刻弹出贺榜并赠送灵竹魄，助你更快修成无双宗师！</p>
+            <div id="achievements-grid" class="achievements-grid"></div>
+          </section>
+        </div>
+
         <div id="hurt-vignette" class="hurt-vignette"></div>
+        <div id="reward-toast" class="reward-toast" role="status" hidden></div>
+        <div id="bounty-card" class="bounty-card" hidden>
+          <div class="bounty-head"><span class="bounty-tag">本波悬赏</span><strong id="bounty-title"></strong></div>
+          <div class="bounty-progress-row">
+            <div class="bounty-track"><i id="bounty-fill"></i></div>
+            <small id="bounty-progress-text">0 / 6</small>
+          </div>
+          <small id="bounty-reward" class="bounty-reward"></small>
+        </div>
+        <div id="combo-hud" class="combo-hud" hidden>
+          <div class="combo-count-row"><b id="combo-count">0</b><span>连斩</span></div>
+          <em id="combo-rank" class="combo-rank">初露锋芒</em>
+          <div class="combo-decay-track"><i id="combo-decay-fill"></i></div>
+          <div class="fever-meter-wrap">
+            <div class="fever-meter-head"><span id="fever-label">无双气势</span><b id="fever-pct">0%</b></div>
+            <div class="fever-track"><i id="fever-fill"></i></div>
+          </div>
+        </div>
         <div id="wave-banner" class="wave-banner" role="status" hidden></div>
         <div id="boss-announcement" class="boss-announcement" hidden>最终波 · 腐竹巨灵苏醒</div>
         <div id="evolution-announcement" class="evolution-announcement" hidden>

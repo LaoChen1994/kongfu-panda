@@ -13,6 +13,31 @@ import { PokiSession } from './poki.js'
 import { soundEngine } from './game/audio/sfx.js'
 import { BOSS_COPY, HERO_MOTTOS, WAVE_BANNERS, getCritCallout, getDamageTextMotion } from './game/ui/flavor.js'
 import { BattleRenderer3D } from './game/render3d/battle-engine-3d.js'
+import {
+  ACHIEVEMENTS,
+  DOJO_UPGRADES,
+  RUN_MODES,
+  applyDojoAndModeToState,
+  buyDojoUpgrade,
+  calculateRunEssenceReward,
+  evaluateLiveAchievements,
+  getDojoUpgradeCost,
+  getNextAffordableDojoHint,
+  loadMetaSave,
+  refundAllDojoUpgrades,
+  saveMetaSave,
+  type RunMode,
+} from './game/meta/progression.js'
+import {
+  createMomentumState,
+  getComboTierForCount,
+  onWaveEntered,
+  recordCritHit,
+  recordDash,
+  recordKill,
+  stepMomentum,
+  type MomentumState,
+} from './game/meta/momentum.js'
 
 const poki = new PokiSession()
 const pokiBuild = import.meta.env.MODE === 'poki'
@@ -30,6 +55,8 @@ setLocale(resolveLocale(savedLocale, navigator.language))
 applyStaticTranslations()
 let selectedCharacter: CharacterId = 'shanlan'
 let gameStarting = false
+const metaSave = loadMetaSave()
+let selectedRunMode: RunMode = metaSave.selectedMode
 let battleRecords = parseBattleRecords(null)
 let recordsAvailable = true
 try {
@@ -98,6 +125,158 @@ const waveBannerEl = document.querySelector<HTMLElement>('#wave-banner')
 const healthTrailEl = document.querySelector<HTMLElement>('#health-trail')
 const bossTrailEl = document.querySelector<HTMLElement>('#boss-trail')
 const healthCardEl = document.querySelector<HTMLElement>('.health-card')
+const dojoOverlay = document.querySelector<HTMLElement>('#dojo-overlay')
+const achievementsOverlay = document.querySelector<HTMLElement>('#achievements-overlay')
+const rewardToastEl = document.querySelector<HTMLElement>('#reward-toast')
+const bountyCardEl = document.querySelector<HTMLElement>('#bounty-card')
+const comboHudEl = document.querySelector<HTMLElement>('#combo-hud')
+
+interface ToastItem { kicker: string; title: string; sub: string; tone: 'gold' | 'jade' | 'violet' }
+const toastQueue: ToastItem[] = []
+let activeToastTimer = 0
+
+const pushRewardToast = (item: ToastItem): void => {
+  toastQueue.push(item)
+  if (activeToastTimer <= 0) showNextRewardToast()
+}
+const showNextRewardToast = (): void => {
+  if (!rewardToastEl) return
+  const next = toastQueue.shift()
+  if (!next) {
+    rewardToastEl.hidden = true
+    activeToastTimer = 0
+    return
+  }
+  rewardToastEl.dataset.tone = next.tone
+  rewardToastEl.innerHTML = `<small>${next.kicker}</small><strong>${next.title}</strong><span>${next.sub}</span>`
+  rewardToastEl.hidden = false
+  activeToastTimer = 2.9
+}
+const tickRewardToast = (dt: number): void => {
+  if (activeToastTimer <= 0) return
+  activeToastTimer -= dt
+  if (activeToastTimer <= 0) showNextRewardToast()
+}
+
+const syncMetaHeaderUI = (): void => {
+  const essEl = document.querySelector<HTMLElement>('#meta-essence-count')
+  if (essEl) essEl.textContent = String(metaSave.essence)
+  const dojoBal = document.querySelector<HTMLElement>('#dojo-essence-balance')
+  if (dojoBal) dojoBal.textContent = String(metaSave.essence)
+  const achCount = document.querySelector<HTMLElement>('#meta-ach-count')
+  if (achCount) achCount.textContent = `${metaSave.unlockedAchievements.length}/${ACHIEVEMENTS.length}`
+  const achProg = document.querySelector<HTMLElement>('#ach-modal-progress')
+  if (achProg) achProg.textContent = `${metaSave.unlockedAchievements.length} / ${ACHIEVEMENTS.length}`
+  const dot = document.querySelector<HTMLElement>('#dojo-affordable-dot')
+  const hint = getNextAffordableDojoHint(metaSave)
+  if (dot) dot.hidden = !(hint && hint.canAffordNow)
+}
+
+const renderDojoModal = (): void => {
+  syncMetaHeaderUI()
+  const grid = document.querySelector<HTMLElement>('#dojo-grid')
+  if (!grid) return
+  grid.innerHTML = DOJO_UPGRADES.map((up) => {
+    const lv = metaSave.dojoLevels[up.id] ?? 0
+    const maxed = lv >= up.maxLevel
+    const cost = getDojoUpgradeCost(up.id, lv)
+    const canBuy = !maxed && metaSave.essence >= cost
+    const pips = Array.from({ length: up.maxLevel }, (_, i) => `<i class="${i < lv ? 'is-on' : ''}"></i>`).join('')
+    return `<article class="dojo-card${maxed ? ' is-maxed' : ''}">
+      <div class="dojo-card-top">
+        <span class="dojo-icon">${up.icon}</span>
+        <div><strong>${up.name}</strong><small>Lv.${lv} / ${up.maxLevel}</small></div>
+      </div>
+      <p class="dojo-effect">${up.effectPerLevel}</p>
+      <div class="dojo-pips">${pips}</div>
+      <button type="button" class="dojo-buy-btn" data-dojo-buy="${up.id}" ${!canBuy ? 'disabled' : ''}>
+        ${maxed ? '已臻化境' : `🎋 ${cost} 灵竹魄 · 升级`}
+      </button>
+    </article>`
+  }).join('')
+  grid.querySelectorAll<HTMLButtonElement>('[data-dojo-buy]').forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.dataset.dojoBuy as (typeof DOJO_UPGRADES)[number]['id']
+      if (buyDojoUpgrade(metaSave, id)) {
+        saveMetaSave(metaSave)
+        soundEngine.unlock()
+        soundEngine.playDojoUpgrade()
+        renderDojoModal()
+      }
+    }
+  })
+}
+
+const renderAchievementsModal = (): void => {
+  syncMetaHeaderUI()
+  const grid = document.querySelector<HTMLElement>('#achievements-grid')
+  if (!grid) return
+  const unlocked = new Set(metaSave.unlockedAchievements)
+  grid.innerHTML = ACHIEVEMENTS.map((ach) => {
+    const done = unlocked.has(ach.id)
+    return `<article class="ach-card${done ? ' is-unlocked' : ''}">
+      <span class="ach-badge">${ach.badge}</span>
+      <div class="ach-body">
+        <strong>${ach.name}</strong>
+        <p>${ach.desc}</p>
+      </div>
+      <span class="ach-reward">${done ? '已达成' : `+${ach.rewardEssence} 🎋`}</span>
+    </article>`
+  }).join('')
+}
+
+const syncRunModeUI = (mode: RunMode): void => {
+  selectedRunMode = mode
+  metaSave.selectedMode = mode
+  saveMetaSave(metaSave)
+  document.querySelectorAll<HTMLButtonElement>('[data-run-mode]').forEach((btn) => {
+    const active = btn.dataset.runMode === mode
+    btn.classList.toggle('is-active', active)
+    btn.setAttribute('aria-checked', String(active))
+  })
+  const descEl = document.querySelector<HTMLElement>('#run-mode-desc')
+  if (descEl) descEl.textContent = RUN_MODES[mode].desc
+}
+
+document.querySelector<HTMLButtonElement>('#open-dojo-btn')?.addEventListener('click', () => {
+  soundEngine.unlock()
+  soundEngine.playShopLock()
+  renderDojoModal()
+  if (dojoOverlay) dojoOverlay.hidden = false
+})
+document.querySelector<HTMLButtonElement>('#dojo-close-btn')?.addEventListener('click', () => {
+  if (dojoOverlay) dojoOverlay.hidden = true
+})
+document.querySelector<HTMLButtonElement>('#dojo-refund-btn')?.addEventListener('click', () => {
+  const refunded = refundAllDojoUpgrades(metaSave)
+  if (refunded > 0) {
+    saveMetaSave(metaSave)
+    soundEngine.unlock()
+    soundEngine.playCoin()
+    renderDojoModal()
+  }
+})
+document.querySelector<HTMLButtonElement>('#open-achievements-btn')?.addEventListener('click', () => {
+  soundEngine.unlock()
+  soundEngine.playShopLock()
+  renderAchievementsModal()
+  if (achievementsOverlay) achievementsOverlay.hidden = false
+})
+document.querySelector<HTMLButtonElement>('#ach-close-btn')?.addEventListener('click', () => {
+  if (achievementsOverlay) achievementsOverlay.hidden = true
+})
+document.querySelectorAll<HTMLButtonElement>('[data-run-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const m = btn.dataset.runMode
+    if (m === 'standard' || m === 'frenzy' || m === 'master') {
+      soundEngine.unlock()
+      soundEngine.playShopLock()
+      syncRunModeUI(m)
+    }
+  })
+})
+syncMetaHeaderUI()
+syncRunModeUI(selectedRunMode)
 
 let savedMuted: boolean | null = null
 try {
@@ -298,9 +477,18 @@ class BattleController3D {
   private mobileInputX = 0
   private mobileInputY = 0
   private mobileShopTab: 'market' | 'summary' | 'inventory' = 'market'
+  private momentum: MomentumState = createMomentumState()
+  private lastKnownWave = 0
+  private lastKnownKills = 0
+  private achievementPollTimer = 0
+  private magnetActiveWave = 0
 
   constructor() {
+    applyDojoAndModeToState(this.state, metaSave, selectedRunMode)
     this.applyDevPlaytestOverrides()
+    onWaveEntered(this.momentum, this.state.wave, this.state.kills, this.state.player.coins, this.state.seed)
+    this.lastKnownWave = this.state.wave
+    this.lastKnownKills = this.state.kills
     const mount = document.querySelector<HTMLElement>('#game')!
     this.renderer3d = new BattleRenderer3D(mount, assetRoot, this.state.characterId)
     this.bindInputs()
@@ -380,6 +568,41 @@ class BattleController3D {
       this.state.player.attackSpeed = 2
       this.state.player.hp = 500
       this.state.player.maxHp = 500
+    }
+    if (import.meta.env.DEV && params.has('playtest-fever')) {
+      this.state.spawnTimer = 99
+      this.state.player.nextXp = 99999
+      this.state.player.hitCooldown = 12
+      this.state.enemies = [0, 1, 2, 3, 4, 5].map((idx) => ({
+        id: this.state.nextId++,
+        kind: idx % 2 === 0 ? 'chaser' : 'boar',
+        x: 900 + idx * 36,
+        y: 460 + (idx % 2) * 70,
+        hp: 260,
+        maxHp: 260,
+        cooldown: 99,
+        dashTime: 0,
+        vx: 0,
+        vy: 0,
+      }))
+      this.momentum.combo = 28
+      this.momentum.maxCombo = 28
+      this.momentum.comboTimer = 3.2
+      this.momentum.comboTier = 3
+      this.momentum.feverActive = true
+      this.momentum.feverTimer = 6.8
+      this.momentum.feverGauge = 85
+      this.momentum.feverTriggers = 1
+      pushRewardToast({ kicker: '🏆 江湖功勋达成', title: '无双狂潮 · 25连斩', sub: '奖励 +25 灵竹魄', tone: 'gold' })
+    }
+    if (import.meta.env.DEV && params.has('playtest-result')) {
+      this.state.wave = 5
+      this.state.kills = 94
+      this.state.time = 215
+      this.state.player.hp = 0
+      this.state.gameOver = true
+      this.momentum.maxCombo = 29
+      this.momentum.bountiesCompleted = 3
     }
   }
 
@@ -523,6 +746,12 @@ class BattleController3D {
 
     resultRetry.onclick = () => {
       this.state = createGameState(crypto.getRandomValues(new Uint32Array(1))[0], this.state.characterId)
+      applyDojoAndModeToState(this.state, metaSave, selectedRunMode)
+      this.momentum = createMomentumState()
+      onWaveEntered(this.momentum, this.state.wave, 0, this.state.player.coins, this.state.seed)
+      this.lastKnownWave = this.state.wave
+      this.lastKnownKills = 0
+      this.magnetActiveWave = 0
       this.lastAttackId = 0
       this.lastPlayerProjectileId = 0
       this.dashQueued = false
@@ -807,11 +1036,103 @@ class BattleController3D {
     const prevDashTime = this.state.player.dashTime
     poki.setPlaying(battleActive)
 
+    const modeSpec = RUN_MODES[selectedRunMode]
+    tickRewardToast(dt)
+
     if (battleActive) {
-      stepGame(this.state, { x: inputX, y: inputY, dash: this.dashQueued }, dt)
+      // Crunchy Hades-style Hitstop on crits + exhilarating Fever cadence boost!
+      const hitstopScale = this.momentum.hitstopTimer > 0 && !gameSettings.reducedMotion ? 0.16 : 1
+      const feverCadence = this.momentum.feverActive ? 1.2 : 1
+      const simDt = dt * hitstopScale * feverCadence
+      stepGame(this.state, { x: inputX, y: inputY, dash: this.dashQueued }, simDt)
+
+      // Wave transition detection -> fresh Bounty Quest!
+      if (this.state.wave !== this.lastKnownWave) {
+        this.lastKnownWave = this.state.wave
+        onWaveEntered(this.momentum, this.state.wave, this.state.kills, this.state.player.coins, this.state.seed)
+      }
+
+      // Scale newly spawned enemy HP slightly for Frenzy/Master trial modes
+      if (modeSpec.enemyHpScale !== 1 && this.state.enemies.length > 0) {
+        for (const en of this.state.enemies) {
+          if (en.kind !== 'boss' && !(en as { _modeScaled?: boolean })._modeScaled) {
+            ;(en as { _modeScaled?: boolean })._modeScaled = true
+            en.maxHp = Math.max(4, Math.round(en.maxHp * modeSpec.enemyHpScale))
+            en.hp = en.maxHp
+          }
+        }
+      }
+
+      // Track newly scored kills -> Combo Tiers + Fever Charge!
+      if (this.state.kills > this.lastKnownKills) {
+        const deltaKills = this.state.kills - this.lastKnownKills
+        this.lastKnownKills = this.state.kills
+        for (let k = 0; k < deltaKills; k += 1) {
+          const { newTier, feverStarted } = recordKill(this.momentum, modeSpec.feverChargeScale)
+          if (newTier) {
+            soundEngine.playComboTier(newTier.tier)
+            this.renderer3d.spawnComboBurst(this.state.player.x, this.state.player.y, newTier.tier)
+          }
+          if (feverStarted) {
+            soundEngine.playFeverStart()
+            this.renderer3d.triggerShake(0.45, 0.2)
+            this.renderer3d.spawnComboBurst(this.state.player.x, this.state.player.y, 4)
+            pushRewardToast({ kicker: '🔥 气势满溢', title: '无双狂热爆发！', sub: '8 秒全速激战 · 连斩势不可挡', tone: 'gold' })
+          }
+        }
+      }
+
       if (prevDashTime === 0 && this.state.player.dashTime > 0) {
+        recordDash(this.momentum)
         soundEngine.playDash()
         this.renderer3d.spawnBurst(this.state.player.x, this.state.player.y, 'dash-puff', 1.1)
+      }
+
+      // Wave-End Full-Screen Magnet Vacuum Sweep!
+      const waveRem = Math.max(0, this.state.waveDuration - this.state.waveTime)
+      const momEvents = stepMomentum(this.momentum, dt, {
+        wave: this.state.wave,
+        waveRemaining: waveRem,
+        kills: this.state.kills,
+        coins: this.state.player.coins,
+        battleActive,
+      })
+      if (momEvents.bountyCompleted) {
+        const b = momEvents.bountyCompleted
+        this.state.player.coins += b.rewardCoins
+        this.state.player.xp += b.rewardXp
+        soundEngine.playAchievementUnlock()
+        this.renderer3d.spawnBountyCelebrate(this.state.player.x, this.state.player.y)
+        pushRewardToast({
+          kicker: '🎯 本波悬赏达成',
+          title: b.title,
+          sub: `即刻赏赐 +${b.rewardCoins} 铜钱 · +${b.rewardXp} 灵竹`,
+          tone: 'jade',
+        })
+      }
+      if (momEvents.magnetSweepStarted) {
+        this.magnetActiveWave = this.state.wave
+        soundEngine.playMagnetSweep()
+        pushRewardToast({ kicker: '🧲 灵竹聚气', title: '全场掉落磁吸！', sub: '本波即将收官，尽数收入囊中', tone: 'jade' })
+      }
+      if (this.magnetActiveWave === this.state.wave && waveRem <= 2.65 && this.state.drops.length > 0) {
+        for (const drop of this.state.drops) {
+          const dx = this.state.player.x - drop.x
+          const dy = this.state.player.y - drop.y
+          const dist = Math.hypot(dx, dy)
+          if (dist > 6) {
+            const pull = Math.min(dist, 680 * dt)
+            drop.x += (dx / dist) * pull
+            drop.y += (dy / dist) * pull
+          }
+        }
+      }
+
+      // Poll real-time achievements every 0.45s
+      this.achievementPollTimer -= dt
+      if (this.achievementPollTimer <= 0) {
+        this.achievementPollTimer = 0.45
+        this.checkAndCelebrateAchievements()
       }
     }
     this.dashQueued = false
@@ -898,6 +1219,7 @@ class BattleController3D {
         }
       }
       if (effect.kind === 'crit' || effect.kind === 'projectile-crit' || effect.kind === 'firecracker-crit') {
+        recordCritHit(this.momentum)
         this.renderer3d.triggerShake(0.28, 0.1)
         soundEngine.playHit(true, effect.kind !== 'crit')
         this.renderer3d.spawnBurst(effect.x, effect.y + 24, 'crit', 1.15)
@@ -934,6 +1256,8 @@ class BattleController3D {
       moving: battleActive && Math.hypot(moveDx, moveDy) > 0.05,
       moveDx,
       moveDy,
+      feverActive: this.momentum.feverActive,
+      comboTier: this.momentum.comboTier,
     })
 
     // Sync Onboarding, Shop/Upgrade Overlay & HUD
@@ -1071,8 +1395,74 @@ class BattleController3D {
     const buildPanel = document.querySelector<HTMLElement>('.build-panel')
     if (buildPanel) buildPanel.classList.toggle('has-items', this.state.ownedItems.length > 0)
 
+    // Sync Wave Bounty Quest Card & Combo/Fever Momentum HUD
+    if (bountyCardEl) {
+      const b = this.momentum.bounty
+      bountyCardEl.hidden = !b || this.state.shopOpen || this.state.gameOver || this.state.victory
+      if (b) {
+        bountyCardEl.classList.toggle('is-done', b.completed)
+        const titleEl = document.querySelector<HTMLElement>('#bounty-title')
+        const fillEl = document.querySelector<HTMLElement>('#bounty-fill')
+        const progText = document.querySelector<HTMLElement>('#bounty-progress-text')
+        const rewardEl = document.querySelector<HTMLElement>('#bounty-reward')
+        if (titleEl) titleEl.textContent = b.title
+        if (fillEl) fillEl.style.width = `${Math.min(100, (b.progress / Math.max(1, b.target)) * 100)}%`
+        if (progText) progText.textContent = b.completed ? '已达成' : `${b.progress} / ${b.target}`
+        if (rewardEl) rewardEl.textContent = b.completed ? '赏金已入囊！' : `赏金：+${b.rewardCoins} 铜钱 · +${b.rewardXp} 灵竹`
+      }
+    }
+    if (comboHudEl) {
+      const showCombo = (this.momentum.combo >= 2 || this.momentum.feverActive || this.momentum.feverGauge > 0) && !this.state.shopOpen && !this.state.gameOver && !this.state.victory
+      comboHudEl.hidden = !showCombo
+      if (showCombo) {
+        const tierSpec = getComboTierForCount(this.momentum.combo)
+        comboHudEl.classList.toggle('is-fever', this.momentum.feverActive)
+        comboHudEl.style.setProperty('--combo-accent', this.momentum.feverActive ? '#ffcf4d' : tierSpec.color)
+        const countEl = document.querySelector<HTMLElement>('#combo-count')
+        const rankEl = document.querySelector<HTMLElement>('#combo-rank')
+        const decayEl = document.querySelector<HTMLElement>('#combo-decay-fill')
+        const feverLabel = document.querySelector<HTMLElement>('#fever-label')
+        const feverPct = document.querySelector<HTMLElement>('#fever-pct')
+        const feverFill = document.querySelector<HTMLElement>('#fever-fill')
+        if (countEl) countEl.textContent = String(this.momentum.combo)
+        if (rankEl) rankEl.textContent = this.momentum.feverActive ? '🔥 无双狂热' : (tierSpec.title || '连击起势')
+        if (decayEl) decayEl.style.width = `${Math.max(0, Math.min(100, (this.momentum.comboTimer / this.momentum.comboMaxTimer) * 100))}%`
+        if (feverLabel) feverLabel.textContent = this.momentum.feverActive ? `狂热余威 ${this.momentum.feverTimer.toFixed(1)}s` : '无双气势'
+        if (feverPct) feverPct.textContent = `${Math.round(this.momentum.feverGauge)}%`
+        if (feverFill) feverFill.style.width = `${Math.max(0, Math.min(100, this.momentum.feverGauge))}%`
+      }
+    }
+
     if ((this.state.gameOver || this.state.victory) && !this.resultShown) {
       this.showResultOverlay()
+    }
+  }
+
+  private checkAndCelebrateAchievements(): void {
+    const unlocked = evaluateLiveAchievements(metaSave, {
+      kills: this.state.kills,
+      maxCombo: this.momentum.maxCombo,
+      feverTriggers: this.momentum.feverTriggers,
+      bountiesCompleted: this.momentum.bountiesCompleted,
+      coins: this.state.player.coins,
+      weaponCount: 1 + weaponIds.filter((id) => (this.state.weaponLevels[id] ?? 0) > 0).length,
+      signatureEvolved: this.state.signatureWeaponEvolved,
+      wave: this.state.wave,
+      bossMet: this.state.enemies.some((e) => e.kind === 'boss') || this.state.wave >= 10,
+      victory: this.state.victory,
+    })
+    if (unlocked.length > 0) {
+      saveMetaSave(metaSave)
+      syncMetaHeaderUI()
+      soundEngine.playAchievementUnlock()
+      for (const ach of unlocked) {
+        pushRewardToast({
+          kicker: `${ach.badge} 江湖功勋达成`,
+          title: ach.name,
+          sub: `${ach.desc} · 奖励 +${ach.rewardEssence} 灵竹魄`,
+          tone: 'gold',
+        })
+      }
     }
   }
 
@@ -1121,6 +1511,55 @@ class BattleController3D {
     document.querySelector<HTMLElement>('#result-upgrades')!.innerHTML = [...new Set(this.state.chosenUpgrades)].map((id) => `<div><span><b>${t(upgrades[id].name)} ×${this.state.chosenUpgrades.filter((c) => c === id).length}</b></span></div>`).join('') || `<p class="result-empty">${t('尚未习得强化。')}</p>`
 
     const debugRun = import.meta.env.DEV && [...new URLSearchParams(location.search).keys()].some((k) => k.startsWith('playtest-'))
+    this.checkAndCelebrateAchievements()
+    const reward = calculateRunEssenceReward({
+      wave: this.state.wave,
+      kills: this.state.kills,
+      maxCombo: this.momentum.maxCombo,
+      bountiesCompleted: this.momentum.bountiesCompleted,
+      victory: this.state.victory,
+      mode: selectedRunMode,
+    })
+    if (!debugRun) {
+      metaSave.essence += reward.total
+      metaSave.totalEssenceEarned += reward.total
+      metaSave.totalRuns += 1
+      metaSave.totalKills += this.state.kills
+      metaSave.bestCombo = Math.max(metaSave.bestCombo, this.momentum.maxCombo)
+      saveMetaSave(metaSave)
+      syncMetaHeaderUI()
+    }
+    const essenceBox = document.querySelector<HTMLElement>('#result-essence-box')
+    if (essenceBox) {
+      const nextHint = getNextAffordableDojoHint(metaSave)
+      const hintLine = nextHint
+        ? nextHint.canAffordNow
+          ? `<span class="essence-hook is-ready">✨ 灵竹魄已充足！可立即升级武馆【${nextHint.upgrade.name}】变强！</span>`
+          : `<span class="essence-hook">再赚 <b>${nextHint.missing}</b> 灵竹魄即可升级武馆【${nextHint.upgrade.name}】，再来一局！</span>`
+        : `<span class="essence-hook is-ready">🏆 竹林武馆全部秘技已满级，挑战宗师修罗吧！</span>`
+      essenceBox.hidden = false
+      essenceBox.innerHTML = `
+        <div class="essence-reward-head">
+          <div><small>${RUN_MODES[selectedRunMode].name} · 战利品结算</small><strong>🎋 本局收获 +${reward.total} 灵竹魄</strong></div>
+          <span class="essence-total-now">当前持有 <b>${metaSave.essence}</b></span>
+        </div>
+        <div class="essence-breakdown">
+          <span>波次 +${reward.waveEssence}</span>
+          <span>斩妖 +${reward.killEssence}</span>
+          <span>最高 ${this.momentum.maxCombo} 连斩 +${reward.comboEssence}</span>
+          <span>悬赏 ${this.momentum.bountiesCompleted} 次 +${reward.bountyEssence}</span>
+          ${reward.victoryBonus > 0 ? `<span>通关 +${reward.victoryBonus}</span>` : ''}
+          ${reward.modeMultiplier > 1 ? `<span>模式 ×${reward.modeMultiplier}</span>` : ''}
+        </div>
+        ${hintLine}`
+    }
+    const resultDojoBtn = document.querySelector<HTMLButtonElement>('#result-dojo-btn')
+    if (resultDojoBtn) {
+      resultDojoBtn.onclick = () => {
+        renderDojoModal()
+        if (dojoOverlay) dojoOverlay.hidden = false
+      }
+    }
     if (!debugRun) {
       const rec = battleRecords[this.state.characterId]
       rec.runs += 1
@@ -1220,6 +1659,7 @@ const launchBattleWithHero = (characterId: CharacterId): void => {
 }
 
 syncHeroSpotlight(selectedCharacter)
+;(window as unknown as { __pandaReady?: boolean }).__pandaReady = true
 for (const langBtn of document.querySelectorAll<HTMLButtonElement>('[data-language]')) {
   langBtn.addEventListener('click', () => syncHeroSpotlight(selectedCharacter))
 }
