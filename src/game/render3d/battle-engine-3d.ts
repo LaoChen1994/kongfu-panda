@@ -31,6 +31,22 @@ interface Particle3D {
   spin: number
 }
 
+interface ShockwaveRing3D {
+  active: boolean
+  mesh: THREE.Mesh
+  life: number
+  maxLife: number
+  startRadius: number
+  endRadius: number
+}
+
+interface DashGhost3D {
+  active: boolean
+  mesh: THREE.Mesh
+  life: number
+  maxLife: number
+}
+
 interface FloatingTextItem {
   el: HTMLDivElement
   wx: number
@@ -129,6 +145,15 @@ export class BattleRenderer3D {
   private corruptionWalls: THREE.Group | null = null
 
   private particles: Particle3D[] = []
+  private shockwaves: ShockwaveRing3D[] = []
+  private dashGhosts: DashGhost3D[] = []
+  private impactLight: THREE.PointLight
+  private impactLightLife = 0
+  private impactLightMaxIntensity = 12
+  private levelUpPillar: THREE.Mesh
+  private levelUpPillarLife = 0
+  private footstepTimer = 0
+  private dashGhostTimer = 0
   private floatingTexts: FloatingTextItem[] = []
   private shakeTime = 0
   private shakeDuration = 0.15
@@ -225,13 +250,68 @@ export class BattleRenderer3D {
 
     // Pre-allocate 3D Particle Pool (Zero GC spikes in combat!)
     const partGeo = new THREE.OctahedronGeometry(0.16, 0)
-    for (let i = 0; i < 140; i += 1) {
+    for (let i = 0; i < 160; i += 1) {
       const mat = new THREE.MeshBasicMaterial({ color: 0xffe084, transparent: true, opacity: 0.95 })
       const mesh = new THREE.Mesh(partGeo, mat)
       mesh.visible = false
       this.scene.add(mesh)
       this.particles.push({ active: false, mesh, vx: 0, vy: 0, vz: 0, gravity: 14, life: 0, maxLife: 0.3, baseScale: 1, spin: 0 })
     }
+
+    // Pre-allocate 3D Ground Shockwave Ring Pool (Crits, Kills, Dash, Shield Break, Boss Slams!)
+    const ringGeo = new THREE.RingGeometry(0.76, 1.0, 28)
+    for (let i = 0; i < 18; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffe066,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+      const mesh = new THREE.Mesh(ringGeo, mat)
+      mesh.rotation.x = -Math.PI / 2
+      mesh.visible = false
+      this.scene.add(mesh)
+      this.shockwaves.push({ active: false, mesh, life: 0, maxLife: 0.28, startRadius: 0.5, endRadius: 2.5 })
+    }
+
+    // Pre-allocate 3D Wind-Step Dash Afterimage Ghosts
+    const ghostGeo = new THREE.CapsuleGeometry(0.46, 0.9, 6, 12)
+    const ghostColor = characterId === 'qingtuan' ? 0x52f2b0 : characterId === 'shimo' ? 0x67dce3 : 0xffe078
+    for (let i = 0; i < 6; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: ghostColor,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+      const mesh = new THREE.Mesh(ghostGeo, mat)
+      mesh.visible = false
+      this.scene.add(mesh)
+      this.dashGhosts.push({ active: false, mesh, life: 0, maxLife: 0.24 })
+    }
+
+    // Dynamic Zero-Shadow Combat Impact PointLight (lights up stone tiles on Crit / Slam / Level-Up!)
+    this.impactLight = new THREE.PointLight(0xffe078, 0, 14, 1.6)
+    this.impactLight.position.set(0, 2.2, 0)
+    this.scene.add(this.impactLight)
+
+    // Radiant 3D Golden Ascension Light Pillar for Level-Ups!
+    this.levelUpPillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.1, 1.45, 14, 20, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe680,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    )
+    this.levelUpPillar.visible = false
+    this.scene.add(this.levelUpPillar)
 
     this.resize()
     window.addEventListener('resize', this.resize)
@@ -266,10 +346,58 @@ export class BattleRenderer3D {
     this.shakeTime = Math.max(this.shakeTime, duration)
   }
 
+  spawnShockwave(wx: number, wz: number, color: number, startR: number, endR: number, duration = 0.28): void {
+    for (const sw of this.shockwaves) {
+      if (sw.active) continue
+      sw.active = true
+      sw.mesh.visible = true
+      sw.mesh.position.set(wx, 0.08, wz)
+      sw.mesh.scale.setScalar(startR)
+      sw.startRadius = startR
+      sw.endRadius = endR
+      sw.maxLife = duration
+      sw.life = duration
+      const mat = sw.mesh.material as THREE.MeshBasicMaterial
+      mat.color.setHex(color)
+      mat.opacity = 0.92
+      break
+    }
+  }
+
+  private flashImpactLight(wx: number, wz: number, color: number, intensity: number): void {
+    this.impactLight.position.set(wx, 2.2, wz)
+    this.impactLight.color.setHex(color)
+    this.impactLightMaxIntensity = intensity
+    this.impactLight.intensity = intensity
+    this.impactLightLife = 0.24
+  }
+
   spawnBurst(simX: number, simY: number, kind: Burst3DKind, scale = 1): void {
     if (this.disposed) return
     const wx = simToWorldX(simX)
     const wz = simToWorldZ(simY)
+    // Trigger 3D expanding ground shockwave rings & dynamic impact light for juicy combat feel!
+    if (kind === 'crit') {
+      this.spawnShockwave(wx, wz, 0xffe066, 0.45, 2.5 * scale, 0.24)
+      this.flashImpactLight(wx, wz, 0xffd866, 13)
+    } else if (kind === 'kill') {
+      this.spawnShockwave(wx, wz, 0x86f598, 0.4, 2.1 * scale, 0.26)
+    } else if (kind === 'dash-puff') {
+      this.spawnShockwave(wx, wz, 0x62f5b4, 0.55, 2.6, 0.26)
+      this.flashImpactLight(wx, wz, 0x62f5b4, 10)
+    } else if (kind === 'shield-break') {
+      this.spawnShockwave(wx, wz, 0x67dce3, 0.7, 4.6, 0.34)
+      this.flashImpactLight(wx, wz, 0x67dce3, 16)
+    } else if (kind === 'boss-slam') {
+      this.spawnShockwave(wx, wz, 0xc864ff, 0.8, 5.2 * scale, 0.38)
+      this.flashImpactLight(wx, wz, 0xd068ff, 18)
+    } else if (kind === 'level-up') {
+      this.spawnShockwave(wx, wz, 0xffe478, 0.6, 5.0, 0.45)
+      this.flashImpactLight(wx, wz, 0xffe478, 18)
+      this.levelUpPillar.position.set(wx, 7, wz)
+      this.levelUpPillar.visible = true
+      this.levelUpPillarLife = 0.65
+    }
     const count = kind === 'crit' || kind === 'boss-slam' || kind === 'level-up' ? Math.round(14 * scale) : Math.round(7 * scale)
     const colorMap: Record<Burst3DKind, number[]> = {
       hit: [0xfff2cc, 0x9bcb66],
@@ -349,6 +477,12 @@ export class BattleRenderer3D {
       this.heroRig.root.scale.setScalar(1.18)
       this.scene.add(this.heroRig.root)
     }
+    for (const sw of this.shockwaves) { sw.active = false; sw.mesh.visible = false }
+    for (const g of this.dashGhosts) { g.active = false; g.mesh.visible = false }
+    this.impactLight.intensity = 0
+    this.impactLightLife = 0
+    this.levelUpPillar.visible = false
+    this.levelUpPillarLife = 0
     this.heroAttackTimer = 0
     this.heroWalkPhase = 0
   }
@@ -372,6 +506,48 @@ export class BattleRenderer3D {
     }
     if (opts.moving && opts.battleActive) {
       this.heroWalkPhase += safeDt * 14.5
+      // Spawn subtle 3D stone footstep dust puffs as hero sprints!
+      this.footstepTimer -= safeDt
+      if (this.footstepTimer <= 0 && !opts.reducedMotion && state.player.dashTime <= 0) {
+        this.footstepTimer = 0.16
+        for (const p of this.particles) {
+          if (p.active) continue
+          p.active = true
+          p.mesh.visible = true
+          p.mesh.position.set(hx + (Math.random() - 0.5) * 0.45, 0.14, hz + (Math.random() - 0.5) * 0.45)
+          p.vx = (Math.random() - 0.5) * 1.1
+          p.vy = 0.9 + Math.random() * 0.8
+          p.vz = (Math.random() - 0.5) * 1.1
+          p.gravity = 2.0
+          p.maxLife = 0.32
+          p.life = 0.32
+          p.baseScale = 0.85
+          p.spin = 3
+          const pm = p.mesh.material as THREE.MeshBasicMaterial
+          pm.color.setHex(0xd6d2b6)
+          pm.opacity = 0.55
+          break
+        }
+      }
+    }
+    // Spawn 3D Wind-Step Dash Ghost Afterimages while dashing!
+    if (state.player.dashTime > 0 && opts.battleActive && !opts.reducedMotion) {
+      this.dashGhostTimer -= safeDt
+      if (this.dashGhostTimer <= 0) {
+        this.dashGhostTimer = 0.045
+        for (const g of this.dashGhosts) {
+          if (g.active) continue
+          g.active = true
+          g.mesh.visible = true
+          g.mesh.position.set(hx, 1.05, hz)
+          g.mesh.rotation.y = this.heroYaw
+          g.mesh.scale.set(1, 1, 1.15)
+          g.maxLife = 0.24
+          g.life = 0.24
+          ;(g.mesh.material as THREE.MeshBasicMaterial).opacity = 0.48
+          break
+        }
+      }
     }
 
     let targetYaw = this.heroYaw
@@ -761,7 +937,7 @@ export class BattleRenderer3D {
       this.corruptionWalls = null
     }
 
-    // 9. Update 3D Burst Particles
+    // 9. Update 3D Burst Particles, Shockwave Rings, Dash Ghosts, Dynamic Impact Light & Ascension Pillar
     for (const p of this.particles) {
       if (!p.active) continue
       if (opts.battleActive) {
@@ -777,6 +953,39 @@ export class BattleRenderer3D {
       const ratio = Math.max(0, p.life / p.maxLife)
       p.mesh.scale.setScalar(p.baseScale * ratio)
       ;(p.mesh.material as THREE.MeshBasicMaterial).opacity = ratio
+    }
+    for (const sw of this.shockwaves) {
+      if (!sw.active) continue
+      if (opts.battleActive) {
+        sw.life -= safeDt
+        if (sw.life <= 0) { sw.active = false; sw.mesh.visible = false; continue }
+      }
+      const prog = 1 - Math.max(0, sw.life / sw.maxLife)
+      const ease = 1 - Math.pow(1 - prog, 2.4)
+      sw.mesh.scale.setScalar(sw.startRadius + (sw.endRadius - sw.startRadius) * ease)
+      ;(sw.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - prog) * 0.9
+    }
+    for (const g of this.dashGhosts) {
+      if (!g.active) continue
+      if (opts.battleActive) {
+        g.life -= safeDt
+        if (g.life <= 0) { g.active = false; g.mesh.visible = false; continue }
+      }
+      const ratio = Math.max(0, g.life / g.maxLife)
+      g.mesh.scale.set(0.85 + ratio * 0.15, 0.9 + ratio * 0.1, 1.15)
+      ;(g.mesh.material as THREE.MeshBasicMaterial).opacity = ratio * 0.45
+    }
+    if (this.impactLightLife > 0 && opts.battleActive) {
+      this.impactLightLife = Math.max(0, this.impactLightLife - safeDt)
+      this.impactLight.intensity = this.impactLightMaxIntensity * (this.impactLightLife / 0.24)
+    }
+    if (this.levelUpPillarLife > 0) {
+      this.levelUpPillarLife = Math.max(0, this.levelUpPillarLife - Math.min(0.05, dt))
+      const lp = this.levelUpPillarLife / 0.65
+      this.levelUpPillar.position.set(hx, 7, hz)
+      this.levelUpPillar.scale.set(1.25 - lp * 0.35, 1, 1.25 - lp * 0.35)
+      ;(this.levelUpPillar.material as THREE.MeshBasicMaterial).opacity = lp * 0.42
+      if (this.levelUpPillarLife <= 0) this.levelUpPillar.visible = false
     }
 
     // 10. Update World Atmosphere (Bamboo Sway, Lanterns, Leaves, Fireflies, Wave Lighting)

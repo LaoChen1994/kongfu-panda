@@ -3,6 +3,7 @@ import type { CharacterId } from '../content/characters.js'
 import {
   createFigurineMaterial,
   getBambooStalkTexture,
+  getContactShadowTexture,
   getTaijiShieldTexture,
   getWuxiaTunicTexture,
 } from './textures.js'
@@ -21,7 +22,10 @@ export interface HeroRig {
   weaponBase: THREE.Group
   weaponEvolved: THREE.Group
   shieldMesh?: THREE.Mesh
+  contactShadow: THREE.Mesh
   materials: THREE.MeshStandardMaterial[]
+  baseEmissive: Array<{ hex: number; intensity: number }>
+  hitTintActive: boolean
   evolvedShown: boolean
 }
 
@@ -36,10 +40,21 @@ export function buildHeroRig(characterId: CharacterId): HeroRig {
   root.add(bodyPivot)
 
   const materials: THREE.MeshStandardMaterial[] = []
+  const baseEmissive: Array<{ hex: number; intensity: number }> = []
   const registerMat = (m: THREE.MeshStandardMaterial) => {
     materials.push(m)
+    baseEmissive.push({ hex: m.emissive.getHex(), intensity: m.emissiveIntensity })
     return m
   }
+
+  // Grounded AO Contact Shadow Disc directly under the figurine's feet
+  const contactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.65, 1.65),
+    new THREE.MeshBasicMaterial({ map: getContactShadowTexture(), transparent: true, opacity: 0.9, depthWrite: false }),
+  )
+  contactShadow.rotation.x = -Math.PI / 2
+  contactShadow.position.y = 0.028
+  root.add(contactShadow)
 
   const isShimo = characterId === 'shimo'
   const isQingtuan = characterId === 'qingtuan'
@@ -131,7 +146,7 @@ export function buildHeroRig(characterId: CharacterId): HeroRig {
   tail.position.set(0, 0.16, -0.44 * scaleBody)
   torso.add(tail)
 
-  // Shimo sculpted iron-bronze lamellar shoulder pauldrons
+  // Shimo sculpted iron-bronze lamellar shoulder pauldrons + Hero-specific shoulder accents
   if (isShimo) {
     for (const dir of [-1, 1]) {
       const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), ironMat)
@@ -144,7 +159,28 @@ export function buildHeroRig(characterId: CharacterId): HeroRig {
       trim.rotation.x = Math.PI / 2
       trim.rotation.y = dir * 0.35
       torso.add(trim)
+      const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), jadeMat)
+      rivet.position.set(dir * 0.54, 0.72, 0.14)
+      torso.add(rivet)
     }
+  } else if (isQingtuan) {
+    // Leaf-shaped emerald ranger capelet draping over shoulders
+    const capelet = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.50, 0.24, 16, 1, true), scarfMat)
+    capelet.position.y = 0.65
+    capelet.castShadow = true
+    torso.add(capelet)
+  } else {
+    // Shanlan layered martial shoulder epaulets + hanging jade waist tassel
+    for (const dir of [-1, 1]) {
+      const ep = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), goldMat)
+      ep.position.set(dir * 0.43, 0.68, 0)
+      ep.rotation.z = -dir * 0.48
+      torso.add(ep)
+    }
+    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.24, 8), jadeMat)
+    tassel.position.set(0.24, 0.08, 0.36)
+    tassel.rotation.x = 0.22
+    torso.add(tassel)
   }
 
   // 2. Physically Sculpted 3D Chibi Panda Head (ZERO UV Stretching!)
@@ -240,7 +276,32 @@ export function buildHeroRig(characterId: CharacterId): HeroRig {
     leaf2.rotation.z = -1.25
     leaf2.scale.setScalar(0.75)
     headPivot.add(leaf2)
-  } else if (!isShimo) {
+    // Twin fluttering jade hair ribbons
+    for (const dir of [-1, 1]) {
+      const rib = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.28, 6, 8), jadeMat)
+      rib.position.set(dir * 0.16, headR * 0.84, -0.18)
+      rib.rotation.x = -0.85
+      rib.rotation.z = dir * 0.35
+      headPivot.add(rib)
+    }
+  } else if (isShimo) {
+    // Determined dark martial-master brow ridges
+    for (const dir of [-1, 1]) {
+      const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.14, 6, 8), darkFurMat)
+      brow.position.set(dir * 0.19, 0.17, headR * 0.92)
+      brow.rotation.z = Math.PI / 2 + dir * 0.25
+      headPivot.add(brow)
+    }
+  } else {
+    // Shanlan iconic cinnabar-gold martial headband + fluttering head tuft
+    const headbandMat = registerMat(createFigurineMaterial({ color: 0xc93b2b, roughness: 0.44, rimColor: 0xffc88a, rimStrength: 0.36 }))
+    const headband = new THREE.Mesh(new THREE.TorusGeometry(headR * 0.92, 0.048, 10, 24), headbandMat)
+    headband.rotation.x = Math.PI / 2 + 0.16
+    headband.position.set(0, headR * 0.42, 0)
+    headPivot.add(headband)
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), goldMat)
+    knot.position.set(0, headR * 0.32, -headR * 0.94)
+    headPivot.add(knot)
     const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.2, 10), creamFurMat)
     tuft.position.set(0, headR * 0.95, 0.06)
     tuft.rotation.x = 0.28
@@ -411,6 +472,16 @@ export function buildHeroRig(characterId: CharacterId): HeroRig {
       mesh.position.set(-0.20, -0.32, 0.36)
       mesh.rotation.z = 0.18
       mesh.castShadow = true
+      // Glowing cyan-gold bevel rim ring around the 3D Taiji Shield
+      const rimMat = registerMat(createFigurineMaterial({
+        color: evolved ? 0xffe484 : 0x67dce3,
+        emissive: evolved ? 0xc28a18 : 0x1ca8b8,
+        emissiveIntensity: 0.9,
+        roughness: 0.2,
+      }))
+      const shieldRim = new THREE.Mesh(new THREE.TorusGeometry(evolved ? 0.78 : 0.68, 0.036, 8, 28), rimMat)
+      shieldRim.rotation.x = Math.PI / 2
+      mesh.add(shieldRim)
       return mesh
     }
     shieldMesh = buildShield(false)
@@ -434,7 +505,10 @@ export function buildHeroRig(characterId: CharacterId): HeroRig {
     weaponBase,
     weaponEvolved,
     shieldMesh,
+    contactShadow,
     materials,
+    baseEmissive,
+    hitTintActive: false,
     evolvedShown: false,
   }
 }
@@ -541,16 +615,24 @@ export function animateHeroRig(rig: HeroRig, input: HeroAnimInput): void {
     seg.rotation.z = wave * 0.45
   })
 
+  // Scale contact shadow slightly as the hero hops/dashes
+  const heightRatio = Math.max(0.75, 1 - rig.bodyPivot.position.y * 0.45)
+  rig.contactShadow.scale.setScalar(heightRatio)
+
   if (hitFlash > 0) {
     rig.bodyPivot.scale.multiplyScalar(1 + hitFlash * 0.08)
   }
-  for (const m of rig.materials) {
-    if (hitFlash > 0.15) {
+  if (hitFlash > 0.15) {
+    rig.hitTintActive = true
+    for (const m of rig.materials) {
       m.emissive.setHex(0xff6b52)
       m.emissiveIntensity = hitFlash * 0.75
-    } else if (m.emissive.getHex() === 0xff6b52) {
-      m.emissive.setHex(0x000000)
-      m.emissiveIntensity = 0
     }
+  } else if (rig.hitTintActive) {
+    rig.hitTintActive = false
+    rig.materials.forEach((m, idx) => {
+      m.emissive.setHex(rig.baseEmissive[idx].hex)
+      m.emissiveIntensity = rig.baseEmissive[idx].intensity
+    })
   }
 }

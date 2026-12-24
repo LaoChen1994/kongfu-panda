@@ -46,17 +46,17 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
   const hemiLight = new THREE.HemisphereLight(0xcff5d8, 0x26382b, 1.05)
   scene.add(hemiLight)
 
-  const sunLight = new THREE.DirectionalLight(0xfff1d0, 1.85)
+  const sunLight = new THREE.DirectionalLight(0xfff1d0, 1.9)
   sunLight.position.set(-24, 38, 18)
   sunLight.castShadow = true
   sunLight.shadow.mapSize.set(1024, 1024)
   sunLight.shadow.camera.near = 6
-  sunLight.shadow.camera.far = 110
-  sunLight.shadow.camera.left = -46
-  sunLight.shadow.camera.right = 46
-  sunLight.shadow.camera.top = 34
-  sunLight.shadow.camera.bottom = -34
-  sunLight.shadow.bias = -0.0005
+  sunLight.shadow.camera.far = 105
+  sunLight.shadow.camera.left = -36
+  sunLight.shadow.camera.right = 36
+  sunLight.shadow.camera.top = 28
+  sunLight.shadow.camera.bottom = -28
+  sunLight.shadow.bias = -0.00045
   sunLight.shadow.normalBias = 0.02
   scene.add(sunLight)
 
@@ -262,6 +262,31 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
       lanternLights.push({ light: pt, baseIntensity: 8.5, phase: idx * 1.4, halo })
     }
   })
+
+  // 4b. 4 Carved Jade-Capped Guardian Corner Pillars (outside combat center, rich 3D depth)
+  const jadeCapMat = createFigurineMaterial({ color: 0x3f9660, emissive: 0x164a2b, emissiveIntensity: 0.45, roughness: 0.28, rimColor: 0xaef5c2, rimStrength: 0.42 })
+  const pillarCoords: Array<[number, number]> = [
+    [simToWorldX(150), simToWorldZ(165)],
+    [simToWorldX(1450), simToWorldZ(165)],
+    [simToWorldX(150), simToWorldZ(855)],
+    [simToWorldX(1450), simToWorldZ(855)],
+  ]
+  for (const [px, pz] of pillarCoords) {
+    const pGroup = new THREE.Group()
+    pGroup.position.set(px, 0, pz)
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.5), stoneMat)
+    plinth.position.y = 0.25
+    plinth.castShadow = true
+    plinth.receiveShadow = true
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 2.2, 8), stoneMat)
+    col.position.y = 1.55
+    col.castShadow = true
+    const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.44, 0), jadeCapMat)
+    cap.position.y = 3.05
+    cap.castShadow = true
+    pGroup.add(plinth, col, cap)
+    group.add(pGroup)
+  }
 
   // 5. Drifting 3D Sculpted Bamboo Leaves & Floating Golden Fireflies
   const leaves: SanctuaryWorld['leaves'] = []

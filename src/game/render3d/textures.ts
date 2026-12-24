@@ -480,6 +480,19 @@ export function getSoftGlowTexture(): THREE.CanvasTexture {
   })
 }
 
+/** Grounded Ambient-Occlusion Contact Shadow Disc (grounds every 3D figurine onto stone) */
+export function getContactShadowTexture(): THREE.CanvasTexture {
+  return makeCanvasTexture('contact-shadow', 128, 128, (ctx, w, h) => {
+    const g = ctx.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2)
+    g.addColorStop(0, 'rgba(5, 14, 10, 0.72)')
+    g.addColorStop(0.48, 'rgba(5, 14, 10, 0.42)')
+    g.addColorStop(0.82, 'rgba(5, 14, 10, 0.12)')
+    g.addColorStop(1, 'rgba(5, 14, 10, 0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, w, h)
+  })
+}
+
 /** Glowing 3D Slash Arc Texture for Bamboo Staff / Shield / Whirlwind Attacks */
 export function getSlashRibbonTexture(): THREE.CanvasTexture {
   return makeCanvasTexture('slash-ribbon-3d', 256, 128, (ctx, w, h) => {
