@@ -1,18 +1,18 @@
 import { t, locale, setLocale, resolveLocale, applyStaticTranslations } from './i18n.js'
 import './style.css'
-import { buyItem, chooseUpgrade, continueWave, createGameState, getBambooWeaponCount, getWeaponGrowth, getShopPrice, refreshShop, refreshUpgrades, sellItem, sellWeapon, stepGame, toggleShopLock } from './simulation.js'
+import { buyItem, chooseUpgrade, continueWave, createGameState, getBambooWeaponCount, getWeaponGrowth, getShopPrice, openTreasureChest, refreshShop, refreshUpgrades, sellItem, sellWeapon, stepGame, toggleShopLock } from './simulation.js'
 import { characters, type CharacterId } from './game/content/characters.js'
-import type { GameState } from './game/simulation/state.js'
+import type { ChestOpenResult, ChestReward, DamageSource, GameState } from './game/simulation/state.js'
 import { injurySources } from './game/content/enemies.js'
 import { items } from './game/content/items.js'
 import { upgrades } from './game/content/upgrades.js'
-import { isSignatureWeaponId, isWeaponId, signatureWeapons, weaponIds, weapons } from './game/content/weapons.js'
+import { getWeaponSynergyHints, isSignatureWeaponId, isWeaponId, signatureWeapons, weaponEvolutions, weaponIds, weapons } from './game/content/weapons.js'
 import { getBuildSummary, getWeaponDetails } from './build-presentation.js'
 import { parseBattleRecords } from './records.js'
 import { PokiSession } from './poki.js'
 import { soundEngine } from './game/audio/sfx.js'
-import { BOSS_COPY, HERO_MOTTOS, WAVE_BANNERS, getCritCallout, getDamageTextMotion } from './game/ui/flavor.js'
-import { BattleRenderer2D } from './game/render2d/battle-engine-2d.js'
+import { BOSS_COPY, HERO_MOTTOS, WAVE_BANNERS, getCritCallout, getDamageTextMotion, type DamageTextTier } from './game/ui/flavor.js'
+import { BattleRenderer2D, type SyncOptions2D } from './game/render2d/battle-engine-2d.js'
 import {
   ACHIEVEMENTS,
   DOJO_UPGRADES,
@@ -37,7 +37,67 @@ import {
   recordKill,
   stepMomentum,
   type MomentumState,
+  type WaveBounty,
 } from './game/meta/momentum.js'
+
+const LOCK_ICON_CLOSED = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'
+const LOCK_ICON_OPEN = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.6-1.7"/></svg>'
+
+const formatBountyTitle = (b: WaveBounty): string => {
+  if (b.wave >= 10) return t('激战巨灵 · 闪避 3 次')
+  switch (b.kind) {
+    case 'kills': return t('竹林清剿 · 击杀 {0} 敌', b.target)
+    case 'combo': return t('气势如虹 · 连击达 {0}', b.target)
+    case 'dashes': return t('踏竹身法 · 闪避 {0} 次', b.target)
+    case 'coins': return t('聚宝寻金 · 收集 {0} 金币', b.target)
+  }
+}
+
+const formatChestRewardTitle = (r: ChestReward): string => {
+  if (r.kind === 'coins') {
+    const m = r.title.match(/\d+/)
+    return t('{0} 铜钱', m ? m[0] : r.title)
+  }
+  if (r.kind === 'xp') {
+    const m = r.title.match(/\d+/)
+    return t('{0} 灵竹经验', m ? m[0] : r.title)
+  }
+  return t(r.title)
+}
+
+const formatChestRewardSubtitle = (r: ChestReward): string => {
+  if (r.kind === 'weapon-level') return r.subtitle
+  return t(r.subtitle)
+}
+
+const damageSourceCrestSvg = (source: string): string => {
+  if (source === 'thunder-talisman') {
+    return '<span class="result-dmg-crest" style="color:#9beeff;background:rgba(16,42,68,0.88)" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 2L4.5 13.5h6.5l-1 8.5 9.5-12h-6.5z"/></svg></span>'
+  }
+  if (source === 'weapon-evolution') {
+    return '<span class="result-dmg-crest" style="color:#ffe478;background:rgba(68,46,12,0.9)" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5l2.8 6 6.7.8-5 4.6 1.3 6.6L12 17.2 6.2 20.5l1.3-6.6-5-4.6 6.7-.8z"/></svg></span>'
+  }
+  if (source === 'panda-roll') {
+    return '<span class="result-dmg-crest" style="color:#a4f0c0;background:rgba(16,54,38,0.88)" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></span>'
+  }
+  return '<span class="result-dmg-crest" style="color:#f5b298;background:rgba(62,24,22,0.88)" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l3 6 6 3-6 3-3 6-3-6-6-3 6-3z"/></svg></span>'
+}
+
+type RendererVfxBridge = BattleRenderer2D & {
+  spawnThunderFlash?: () => void
+  spawnPropBreakBurst?: (simX: number, simY: number, kind?: 'wine-jar' | 'spirit-lantern') => void
+  spawnEvolutionAura?: (simX: number, simY: number) => void
+  spawnDamageText: (
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    stroke: string,
+    fontSize: number,
+    isCrit: boolean,
+    tier?: DamageTextTier,
+  ) => void
+}
 
 const poki = new PokiSession()
 const pokiBuild = import.meta.env.MODE === 'poki'
@@ -51,8 +111,15 @@ const gameShell = document.querySelector<HTMLElement>('.game-shell')!
 const assetRoot = `${import.meta.env.BASE_URL}assets/`
 let savedLocale: string | null = null
 try { savedLocale = localStorage.getItem('panda-language') } catch { /* ignore */ }
+const syncLanguageControlsAria = (): void => {
+  for (const group of document.querySelectorAll<HTMLElement>('.language-controls')) {
+    group.setAttribute('aria-label', locale === 'en' ? 'Language' : t('语言'))
+  }
+}
+
 setLocale(resolveLocale(savedLocale, navigator.language))
 applyStaticTranslations()
+syncLanguageControlsAria()
 let selectedCharacter: CharacterId = 'shanlan'
 let gameStarting = false
 const metaSave = loadMetaSave()
@@ -127,6 +194,7 @@ const bossTrailEl = document.querySelector<HTMLElement>('#boss-trail')
 const healthCardEl = document.querySelector<HTMLElement>('.health-card')
 const dojoOverlay = document.querySelector<HTMLElement>('#dojo-overlay')
 const achievementsOverlay = document.querySelector<HTMLElement>('#achievements-overlay')
+const chestOverlay = document.querySelector<HTMLElement>('#chest-overlay')
 const rewardToastEl = document.querySelector<HTMLElement>('#reward-toast')
 const bountyCardEl = document.querySelector<HTMLElement>('#bounty-card')
 const comboHudEl = document.querySelector<HTMLElement>('#combo-hud')
@@ -134,13 +202,38 @@ const comboHudEl = document.querySelector<HTMLElement>('#combo-hud')
 interface ToastItem { kicker: string; title: string; sub: string; tone: 'gold' | 'jade' | 'violet' }
 const toastQueue: ToastItem[] = []
 let activeToastTimer = 0
+let toastModalBlocked = false
+
+const isAnyBlockingOverlayVisible = (): boolean => {
+  return Boolean(
+    (pauseOverlay && !pauseOverlay.hidden)
+    || (resultOverlay && !resultOverlay.hidden)
+    || (chestOverlay && !chestOverlay.hidden)
+    || (dojoOverlay && !dojoOverlay.hidden)
+    || (achievementsOverlay && !achievementsOverlay.hidden)
+    || (!document.querySelector<HTMLElement>('#choice-overlay')?.hidden),
+  )
+}
+
+const isToastStageBlocked = (): boolean => {
+  return Boolean(
+    isAnyBlockingOverlayVisible()
+    || (waveBannerEl && !waveBannerEl.hidden)
+    || (!document.querySelector<HTMLElement>('#boss-announcement')?.hidden)
+    || (!document.querySelector<HTMLElement>('#evolution-announcement')?.hidden),
+  )
+}
 
 const pushRewardToast = (item: ToastItem): void => {
   toastQueue.push(item)
-  if (activeToastTimer <= 0) showNextRewardToast()
+  if (activeToastTimer <= 0 && !toastModalBlocked) showNextRewardToast()
 }
 const showNextRewardToast = (): void => {
   if (!rewardToastEl) return
+  if (toastModalBlocked || isToastStageBlocked()) {
+    rewardToastEl.hidden = true
+    return
+  }
   const next = toastQueue.shift()
   if (!next) {
     rewardToastEl.hidden = true
@@ -150,10 +243,19 @@ const showNextRewardToast = (): void => {
   rewardToastEl.dataset.tone = next.tone
   rewardToastEl.innerHTML = `<small>${next.kicker}</small><strong>${next.title}</strong><span>${next.sub}</span>`
   rewardToastEl.hidden = false
-  activeToastTimer = 2.9
+  activeToastTimer = 2.8
 }
 const tickRewardToast = (dt: number): void => {
-  if (activeToastTimer <= 0) return
+  toastModalBlocked = isToastStageBlocked()
+  if (toastModalBlocked) {
+    if (rewardToastEl) rewardToastEl.hidden = true
+    return
+  }
+  if (activeToastTimer <= 0) {
+    if (toastQueue.length > 0) showNextRewardToast()
+    return
+  }
+  if (rewardToastEl?.hidden) rewardToastEl.hidden = false
   activeToastTimer -= dt
   if (activeToastTimer <= 0) showNextRewardToast()
 }
@@ -161,6 +263,8 @@ const tickRewardToast = (dt: number): void => {
 const syncMetaHeaderUI = (): void => {
   const essEl = document.querySelector<HTMLElement>('#meta-essence-count')
   if (essEl) essEl.textContent = String(metaSave.essence)
+  const essPill = essEl?.closest<HTMLElement>('.essence-pill')
+  if (essPill) essPill.title = t('灵竹魄 · 局外永久升级货币')
   const dojoBal = document.querySelector<HTMLElement>('#dojo-essence-balance')
   if (dojoBal) dojoBal.textContent = String(metaSave.essence)
   const achCount = document.querySelector<HTMLElement>('#meta-ach-count')
@@ -185,12 +289,12 @@ const renderDojoModal = (): void => {
     return `<article class="dojo-card${maxed ? ' is-maxed' : ''}">
       <div class="dojo-card-top">
         <span class="dojo-icon">${up.icon}</span>
-        <div><strong>${up.name}</strong><small>Lv.${lv} / ${up.maxLevel}</small></div>
+        <div><strong>${t(up.name)}</strong><small>Lv.${lv} / ${up.maxLevel}</small></div>
       </div>
-      <p class="dojo-effect">${up.effectPerLevel}</p>
+      <p class="dojo-effect">${t(up.effectPerLevel)}</p>
       <div class="dojo-pips">${pips}</div>
       <button type="button" class="dojo-buy-btn" data-dojo-buy="${up.id}" ${!canBuy ? 'disabled' : ''}>
-        ${maxed ? '已臻化境' : `🎋 ${cost} 灵竹魄 · 升级`}
+        ${maxed ? t('已臻化境') : t('🎋 {0} 灵竹魄 · 升级', cost)}
       </button>
     </article>`
   }).join('')
@@ -217,10 +321,10 @@ const renderAchievementsModal = (): void => {
     return `<article class="ach-card${done ? ' is-unlocked' : ''}">
       <span class="ach-badge">${ach.badge}</span>
       <div class="ach-body">
-        <strong>${ach.name}</strong>
-        <p>${ach.desc}</p>
+        <strong>${t(ach.name)}</strong>
+        <p>${t(ach.desc)}</p>
       </div>
-      <span class="ach-reward">${done ? '已达成' : `+${ach.rewardEssence} 🎋`}</span>
+      <span class="ach-reward">${done ? t('已达成') : `+${ach.rewardEssence} 🎋`}</span>
     </article>`
   }).join('')
 }
@@ -235,7 +339,7 @@ const syncRunModeUI = (mode: RunMode): void => {
     btn.setAttribute('aria-checked', String(active))
   })
   const descEl = document.querySelector<HTMLElement>('#run-mode-desc')
-  if (descEl) descEl.textContent = RUN_MODES[mode].desc
+  if (descEl) descEl.textContent = t(RUN_MODES[mode].desc)
 }
 
 document.querySelector<HTMLButtonElement>('#open-dojo-btn')?.addEventListener('click', () => {
@@ -359,9 +463,15 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('[data-languag
     let languageSaved = true
     try { localStorage.setItem('panda-language', next) } catch { languageSaved = false }
     applyStaticTranslations()
+    syncLanguageControlsAria()
     renderCharacterRecords()
+    syncMetaHeaderUI()
+    syncRunModeUI(selectedRunMode)
+    if (dojoOverlay && !dojoOverlay.hidden) renderDojoModal()
+    if (achievementsOverlay && !achievementsOverlay.hidden) renderAchievementsModal()
     document.querySelector<HTMLElement>('#overlay-title')!.textContent = t('竹息凝神')
     document.querySelector<HTMLElement>('#overlay-copy')!.textContent = t('战斗与计时已暂停')
+    activeBattle?.onLocaleChanged()
     settingsStatus.textContent = languageSaved ? t('设置已保存') : t('浏览器未允许保存，本次设置仍会生效')
     for (const control of document.querySelectorAll('[data-language]')) control.setAttribute('aria-pressed', String(control.getAttribute('data-language') === locale))
     button.blur()
@@ -442,6 +552,8 @@ const buildStatFields = [
   { key: 'waveHealing', label: '额外波次恢复', scale: 100, unit: '%' },
 ] as const
 
+let activeBattle: BattleController2D | null = null
+
 class BattleController2D {
   private state = createGameState(crypto.getRandomValues(new Uint32Array(1))[0], selectedCharacter)
   private renderer3d: BattleRenderer2D
@@ -460,10 +572,13 @@ class BattleController2D {
   private loading = true
   private resultShown = false
   private evolutionShown = false
+  private evoQueue: Array<{ key: string; name: string; description: string; image: string }> = []
+  private seenEvolutionKeys = new Set<string>()
+  private evoBannerTimer = 0
   private sawOnboardingUpgrade = false
   private sawOnboardingShop = false
   private seenEffects = new Set<number>()
-  private trackedDrops = new Map<number, { kind: 'xp' | 'coin' | 'heal'; x: number; y: number }>()
+  private trackedDrops = new Map<number, { kind: 'xp' | 'coin' | 'heal' | 'magnet' | 'thunder'; x: number; y: number }>()
   private seenHazardTriggeredIds = new Set<number>()
   private healthTrailPct = 100
   private bossTrailPct = 100
@@ -482,8 +597,17 @@ class BattleController2D {
   private lastKnownKills = 0
   private achievementPollTimer = 0
   private magnetActiveWave = 0
+  private heartbeatTimer = 0.2
+  private chestOpen = false
+  private chestResult: ChestOpenResult | null = null
+  private chestPhase: 'shaking' | 'open' = 'shaking'
+  private chestShakeTimer = 0
+  private chestTickAccum = 0
+  private chestTickStep = 0
+  private chestClickBound = false
 
   constructor() {
+    activeBattle = this
     applyDojoAndModeToState(this.state, metaSave, selectedRunMode)
     this.applyDevPlaytestOverrides()
     onWaveEntered(this.momentum, this.state.wave, this.state.kills, this.state.player.coins, this.state.seed)
@@ -492,6 +616,7 @@ class BattleController2D {
     const mount = document.querySelector<HTMLElement>('#game')!
     this.renderer3d = new BattleRenderer2D(mount, assetRoot, this.state.characterId)
     this.bindInputs()
+    this.bindChestOverlay()
 
     loadingProgress.value = 100
     loadingPercent.textContent = '100%'
@@ -499,11 +624,232 @@ class BattleController2D {
       poki.loadingFinished()
       this.loading = false
       loadingOverlay.hidden = true
-      if (document.hidden || !document.hasFocus()) this.pauseBattle()
+      if (this.chestResult && !this.chestOpen) this.openChestCeremony(this.chestResult)
+      else if (document.hidden || !document.hasFocus()) this.pauseBattle()
     })
 
     this.lastTs = performance.now()
     this.tick(this.lastTs)
+  }
+
+  public onLocaleChanged(): void {
+    this.overlayMode = ''
+    this.weaponHudMode = ''
+    this.buildHudMode = ''
+    this.onboardingMode = ''
+    this.renderOnboarding()
+    if (this.paused) this.renderPauseAnalytics()
+    if (this.chestOpen && this.chestResult) this.renderChestCeremonyContent()
+  }
+
+  private bindChestOverlay(): void {
+    if (this.chestClickBound || !chestOverlay) return
+    this.chestClickBound = true
+    chestOverlay.addEventListener('click', (e) => {
+      if (!this.chestOpen) return
+      const target = e.target as HTMLElement | null
+      if (target?.closest('#chest-claim-btn')) {
+        this.claimChestRewards()
+        return
+      }
+      if (this.chestPhase === 'shaking') {
+        this.revealChestRewards()
+      }
+    })
+  }
+
+  private getChestTierText(tier: 1 | 3 | 5): string {
+    if (tier === 5) return t('至尊 5 连天赐！')
+    if (tier === 3) return t('幸运 3 连暴击！')
+    return t('天机开箱')
+  }
+
+  private renderChestCeremonyContent(): void {
+    if (!chestOverlay || !this.chestResult) return
+    const stage = chestOverlay.querySelector<HTMLElement>('.chest-stage')
+    const badge = document.querySelector<HTMLElement>('#chest-tier-badge')
+    const subtitle = document.querySelector<HTMLElement>('#chest-subtitle')
+    const boxWrap = document.querySelector<HTMLElement>('#chest-box-wrap')
+    const grid = document.querySelector<HTMLElement>('#chest-rewards-grid')
+    const skipHint = document.querySelector<HTMLElement>('#chest-skip-hint')
+    const claimBtn = document.querySelector<HTMLButtonElement>('#chest-claim-btn')
+    if (!stage || !badge || !subtitle || !boxWrap || !grid || !skipHint || !claimBtn) return
+
+    const res = this.chestResult
+    stage.dataset.tier = String(res.tier)
+    stage.dataset.phase = this.chestPhase
+    badge.dataset.tier = String(res.tier)
+    badge.textContent = this.getChestTierText(res.tier)
+    boxWrap.dataset.state = this.chestPhase
+
+    if (this.chestPhase === 'shaking') {
+      subtitle.textContent = t('秘宝开启中，灵光涌现…')
+      grid.hidden = true
+      skipHint.hidden = false
+      skipHint.textContent = t('点击任意处可跳过开箱动画')
+      claimBtn.hidden = true
+      return
+    }
+
+    const hasEvolve = res.rewards.some((r) => r.kind === 'weapon-evolve')
+    subtitle.textContent = (this.state.pendingChests ?? 0) > 0
+      ? t('还有 {0} 个宝箱待启', this.state.pendingChests)
+      : hasEvolve
+        ? t('天赐神兵觉醒！')
+        : t('✦ 秘宝')
+    skipHint.hidden = true
+    grid.hidden = false
+    grid.innerHTML = res.rewards.map((reward, idx) => {
+      const isEvolve = reward.kind === 'weapon-evolve'
+      const tagLabel = isEvolve
+        ? t('立即觉醒')
+        : reward.kind === 'weapon-level'
+          ? t('武器升级')
+          : reward.kind === 'item'
+            ? t(reward.rarity)
+            : reward.kind === 'coins'
+              ? t('铜钱袋')
+              : t('武馆灵露')
+      const iconHtml = reward.image
+        ? `<img src="${import.meta.env.BASE_URL}${reward.image}" alt="" />`
+        : `<span class="chest-glyph">${reward.kind === 'coins' ? '🪙' : '🎋'}</span>`
+      return `<article class="chest-reward-card${isEvolve ? ' is-evolve' : ''}" data-rarity="${reward.rarity}" style="animation-delay:${idx * 90}ms">
+        <span class="chest-reward-tag">${tagLabel}</span>
+        <div class="chest-reward-icon">${iconHtml}</div>
+        <strong>${formatChestRewardTitle(reward)}</strong>
+        <small>${formatChestRewardSubtitle(reward)}</small>
+      </article>`
+    }).join('')
+    claimBtn.hidden = false
+    claimBtn.innerHTML = `${t('收下宝藏')} <kbd>SPACE</kbd>`
+  }
+
+  private openChestCeremony(result: ChestOpenResult): void {
+    this.chestOpen = true
+    this.chestResult = result
+    this.chestPhase = 'shaking'
+    this.chestShakeTimer = gameSettings.reducedMotion ? 0.16 : 0.85
+    this.chestTickAccum = 0
+    this.chestTickStep = 0
+    this.resetMobileJoystick()
+    this.heldKeys.clear()
+    this.dashQueued = false
+    if (rewardToastEl) rewardToastEl.hidden = true
+    if (chestOverlay) chestOverlay.hidden = false
+    this.renderChestCeremonyContent()
+    if (gameSettings.reducedMotion) this.revealChestRewards()
+  }
+
+  private revealChestRewards(): void {
+    if (!this.chestOpen || !this.chestResult || this.chestPhase === 'open') return
+    this.chestPhase = 'open'
+    soundEngine.unlock()
+    soundEngine.playChestReveal(this.chestResult.tier)
+    this.renderChestCeremonyContent()
+    document.querySelector<HTMLButtonElement>('#chest-claim-btn')?.focus({ preventScroll: true })
+  }
+
+  private claimChestRewards(): void {
+    if (!this.chestOpen) return
+    this.chestOpen = false
+    this.chestResult = null
+    if (chestOverlay) chestOverlay.hidden = true
+    this.overlayMode = ''
+    this.weaponHudMode = ''
+    this.buildHudMode = ''
+    soundEngine.unlock()
+    soundEngine.playShopLock()
+    this.renderOnboarding()
+  }
+
+  private buildDamageEntries(): Array<{ name: string; image?: string; source: DamageSource; value: number }> {
+    const character = characters[this.state.characterId]
+    const signature = signatureWeapons[character.weaponId]
+    const stats = this.state.runStats
+    const evolvedMap = this.state.evolvedWeapons ?? {}
+    const entries: Array<{ name: string; image?: string; source: DamageSource; value: number }> = [
+      {
+        source: 'bamboo-staff',
+        name: this.state.characterId === 'shanlan' && this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(characters.shanlan.weaponName),
+        image: this.state.characterId === 'shanlan' && this.state.signatureWeaponEvolved ? signature.evolution.image : characters.shanlan.weaponImage,
+        value: stats.damage['bamboo-staff'] ?? 0,
+      },
+      {
+        source: 'leaf-dart',
+        name: this.state.characterId === 'qingtuan' && this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(characters.qingtuan.weaponName),
+        image: this.state.characterId === 'qingtuan' && this.state.signatureWeaponEvolved ? signature.evolution.image : characters.qingtuan.weaponImage,
+        value: stats.damage['leaf-dart'] ?? 0,
+      },
+      {
+        source: 'iron-bamboo-shield',
+        name: t('{0}（含破盾反击）', this.state.characterId === 'shimo' && this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(characters.shimo.weaponName)),
+        image: this.state.characterId === 'shimo' && this.state.signatureWeaponEvolved ? signature.evolution.image : characters.shimo.weaponImage,
+        value: stats.damage['iron-bamboo-shield'] ?? 0,
+      },
+      ...weaponIds.map((id) => {
+        const isEvo = Boolean(evolvedMap[id])
+        const evo = weaponEvolutions[id]
+        return {
+          source: id as DamageSource,
+          name: isEvo ? t(evo.name) : t(weapons[id].name),
+          image: isEvo ? evo.image : weapons[id].image,
+          value: stats.damage[id] ?? 0,
+        }
+      }),
+      { source: 'thunder-talisman', name: t('清屏天雷符'), value: stats.damage['thunder-talisman'] ?? 0 },
+      { source: 'weapon-evolution', name: t('神兵觉醒特效'), value: stats.damage['weapon-evolution'] ?? 0 },
+      { source: 'army-breaker-token', name: t(items['army-breaker-token'].name), image: items['army-breaker-token'].image, value: stats.damage['army-breaker-token'] ?? 0 },
+      { source: 'thunder-drum', name: t(items['thunder-drum'].name), image: items['thunder-drum'].image, value: stats.damage['thunder-drum'] ?? 0 },
+      { source: 'taiji-jade', name: t(items['taiji-jade'].name), image: items['taiji-jade'].image, value: stats.damage['taiji-jade'] ?? 0 },
+      { source: 'panda-roller', name: t(items['panda-roller'].name), image: items['panda-roller'].image, value: stats.damage['panda-roller'] ?? 0 },
+      { source: 'panda-roll', name: t(upgrades['panda-roll'].name), value: stats.damage['panda-roll'] ?? 0 },
+      { source: 'thorn-fur', name: t(upgrades['thorn-fur'].name), value: stats.damage['thorn-fur'] ?? 0 },
+      { source: 'barbed-backplate', name: t(items['barbed-backplate'].name), image: items['barbed-backplate'].image, value: stats.damage['barbed-backplate'] ?? 0 },
+    ]
+    return entries.filter((e) => e.value > 0).sort((a, b) => b.value - a.value)
+  }
+
+  private renderPauseAnalytics(): void {
+    const summaryEl = document.querySelector<HTMLElement>('#pause-dps-summary')
+    const listEl = document.querySelector<HTMLElement>('#pause-damage-list')
+    const relicsEl = document.querySelector<HTMLElement>('#pause-relics')
+    if (!summaryEl || !listEl || !relicsEl) return
+
+    const entries = this.buildDamageEntries()
+    const totalDamage = entries.reduce((s, e) => s + e.value, 0)
+    const elapsed = Math.max(1, this.state.time)
+    const totalDps = Math.round(totalDamage / elapsed)
+
+    summaryEl.innerHTML = [
+      [t('总输出'), Math.round(totalDamage).toLocaleString(locale)],
+      [t('当前 DPS'), totalDps.toLocaleString(locale)],
+      [t('开启宝箱'), String(this.state.chestsOpened ?? 0)],
+      [t('击碎机关'), String(this.state.propsBroken ?? 0)],
+    ].map(([label, val]) => `<div class="pause-kpi"><small>${label}</small><b>${val}</b></div>`).join('')
+
+    if (entries.length === 0) {
+      listEl.innerHTML = `<p class="pause-dmg-empty">${t('暂无输出记录，进入战斗后实时统计')}</p>`
+    } else {
+      listEl.innerHTML = entries.map((e) => {
+        const pct = Math.round((e.value / Math.max(1, totalDamage)) * 100)
+        const dps = Math.round(e.value / elapsed)
+        const iconHtml = e.image
+          ? `<img src="${import.meta.env.BASE_URL}${e.image}" alt="">`
+          : damageSourceCrestSvg(e.source)
+        return `<div class="pause-dmg-row">${iconHtml}<div><div class="pause-dmg-meta"><span>${e.name}</span><b>${Math.round(e.value).toLocaleString(locale)} · ${t('每秒 {0}', dps)} · ${pct}%</b></div><div class="pause-dmg-bar"><i style="width:${pct}%"></i></div></div></div>`
+      }).join('')
+    }
+
+    const ownedIds = [...new Set(this.state.ownedItems)]
+    if (ownedIds.length === 0) {
+      relicsEl.innerHTML = `<span class="pause-relic-empty">${t('尚无宝物')}</span>`
+    } else {
+      relicsEl.innerHTML = ownedIds.map((id) => {
+        const count = this.state.ownedItems.filter((o) => o === id).length
+        const item = items[id]
+        return `<span class="pause-relic-pill" title="${t(item.name)} ×${count}"><img src="${import.meta.env.BASE_URL}${item.image}" alt="${t(item.name)}">${count > 1 ? `<i>×${count}</i>` : ''}</span>`
+      }).join('')
+    }
   }
 
   private applyDevPlaytestOverrides(): void {
@@ -593,12 +939,127 @@ class BattleController2D {
       this.momentum.feverTimer = 6.8
       this.momentum.feverGauge = 85
       this.momentum.feverTriggers = 1
-      pushRewardToast({ kicker: '🏆 江湖功勋达成', title: '无双狂潮 · 25连斩', sub: '奖励 +25 灵竹魄', tone: 'gold' })
+      pushRewardToast({ kicker: t('🏆 江湖功勋达成'), title: t('无双狂潮 · 25连斩'), sub: t('奖励 +{0} 灵竹魄', 25), tone: 'gold' })
+    }
+    if (import.meta.env.DEV && params.has('playtest-chest')) {
+      this.state.wave = 5
+      this.state.chestsOpened = 1
+      this.state.propsBroken = 6
+      this.state.weaponLevels['spinning-bamboo-blade'] = 4
+      this.state.ownedItems.push('gale-leggings')
+      this.chestResult = {
+        tier: 3,
+        tierLabel: '幸运三连暴击',
+        rewards: [
+          {
+            kind: 'weapon-evolve',
+            title: weaponEvolutions['spinning-bamboo-blade'].name,
+            subtitle: weaponEvolutions['spinning-bamboo-blade'].description,
+            rarity: '传说',
+            image: weaponEvolutions['spinning-bamboo-blade'].image,
+            id: 'spinning-bamboo-blade',
+          },
+          {
+            kind: 'weapon-level',
+            title: weapons['firecracker-launcher'].name,
+            subtitle: 'Lv.2 → Lv.3',
+            rarity: '稀有',
+            image: weapons['firecracker-launcher'].image,
+            id: 'firecracker-launcher',
+          },
+          {
+            kind: 'item',
+            title: items['thunder-drum'].name,
+            subtitle: items['thunder-drum'].description,
+            rarity: '史诗',
+            image: items['thunder-drum'].image,
+            id: 'thunder-drum',
+          },
+        ],
+      }
+      this.state.pendingChests = 0
+    }
+    if (import.meta.env.DEV && params.has('playtest-evo')) {
+      this.state.wave = 7
+      this.state.spawnTimer = 99
+      this.state.player.nextXp = 99999
+      this.state.player.hp = 260
+      this.state.player.maxHp = 260
+      this.state.player.hitCooldown = 12
+      this.state.signatureWeaponLevel = 5
+      this.state.signatureWeaponEvolved = true
+      this.state.ownedItems = ['martial-belt', 'gale-leggings', 'tiger-seal']
+      this.state.weaponLevels = { 'spinning-bamboo-blade': 5, 'firecracker-launcher': 5 }
+      this.state.evolvedWeapons = { 'spinning-bamboo-blade': true, 'firecracker-launcher': true }
+      this.evolutionShown = true
+      this.state.runStats.damage = {
+        'bamboo-staff': 4820,
+        'spinning-bamboo-blade': 3650,
+        'firecracker-launcher': 2910,
+        'thunder-talisman': 840,
+        'weapon-evolution': 620,
+      }
+      this.state.time = 112
+      this.state.chestsOpened = 2
+      this.state.propsBroken = 8
+      this.state.enemies = [0, 1, 2, 3, 4, 5, 6, 7].map((idx) => ({
+        id: this.state.nextId++,
+        kind: idx % 3 === 0 ? 'boar' : idx % 3 === 1 ? 'chaser' : 'dasher',
+        x: this.state.player.x + Math.cos((idx / 8) * Math.PI * 2) * 195,
+        y: this.state.player.y + Math.sin((idx / 8) * Math.PI * 2) * 145,
+        hp: 360,
+        maxHp: 360,
+        cooldown: 99,
+        dashTime: 0,
+        vx: 0,
+        vy: 0,
+        elite: idx === 0,
+        affixes: idx === 0 ? ['shielded'] : undefined,
+        shield: idx === 0 ? 120 : undefined,
+        maxShield: idx === 0 ? 120 : undefined,
+      }))
+    }
+    if (import.meta.env.DEV && params.has('playtest-props')) {
+      this.state.wave = 6
+      this.state.spawnTimer = 99
+      this.state.player.nextXp = 99999
+      this.state.player.hp = 260
+      this.state.player.maxHp = 260
+      this.state.player.hitCooldown = 14
+      const px = this.state.player.x
+      const py = this.state.player.y
+      this.state.props = [
+        { id: this.state.nextId++, kind: 'wine-jar', x: px - 140, y: py + 45, hp: 30, maxHp: 30, hitFlash: 0 },
+        { id: this.state.nextId++, kind: 'spirit-lantern', x: px + 145, y: py - 55, hp: 30, maxHp: 30, hitFlash: 0 },
+      ]
+      this.state.chests = [
+        { id: this.state.nextId++, x: px - 95, y: py - 95, life: 30, age: 1.5 },
+      ]
+      this.state.drops = [
+        { id: this.state.nextId++, kind: 'magnet', x: px + 88, y: py + 76, value: 1 },
+        { id: this.state.nextId++, kind: 'thunder', x: px - 25, y: py + 115, value: 1 },
+      ]
+      this.state.enemies = [
+        { id: this.state.nextId++, kind: 'bomber', x: px + 190, y: py + 65, hp: 90, maxHp: 90, cooldown: 0, dashTime: 0, vx: 0, vy: 0, telegraph: 0.48 },
+        { id: this.state.nextId++, kind: 'healer', x: px + 260, y: py - 45, hp: 110, maxHp: 110, cooldown: 0, dashTime: 0, vx: 0, vy: 0, healCooldown: 2 },
+        { id: this.state.nextId++, kind: 'boar', x: px - 245, y: py + 10, hp: 220, maxHp: 220, cooldown: 0, dashTime: 0, vx: 0, vy: 0, facingX: 1, facingY: 0, telegraph: 0.45, chargeAngle: 0 },
+        { id: this.state.nextId++, kind: 'dasher', x: px + 20, y: py - 155, hp: 320, maxHp: 320, cooldown: 99, dashTime: 0, vx: 0, vy: 0, elite: true, affixes: ['swift', 'shielded'], shield: 120, maxShield: 120 },
+      ]
     }
     if (import.meta.env.DEV && params.has('playtest-result')) {
       this.state.wave = 5
       this.state.kills = 94
       this.state.time = 215
+      this.state.chestsOpened = 3
+      this.state.propsBroken = 12
+      this.state.runStats.damage = {
+        'bamboo-staff': 6420,
+        'spinning-bamboo-blade': 3180,
+        'firecracker-launcher': 2240,
+        'thunder-talisman': 960,
+        'weapon-evolution': 580,
+        'thunder-drum': 420,
+      }
       this.state.player.hp = 0
       this.state.gameOver = true
       this.momentum.maxCombo = 29
@@ -631,7 +1092,7 @@ class BattleController2D {
   private renderOnboarding = (): void => {
     const hint = document.querySelector<HTMLElement>('#onboarding-hint')!
     const hasBoss = this.state.enemies.some((e) => e.kind === 'boss')
-    hint.hidden = onboardingStep >= 4 || this.loading || this.paused || hasBoss || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory
+    hint.hidden = onboardingStep >= 4 || this.loading || this.paused || this.chestOpen || hasBoss || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory || isAnyBlockingOverlayVisible()
     if (hint.hidden) return
     const mobileLayout = matchMedia('(max-width: 960px) and (orientation: landscape)').matches
     const mode = `${locale}-${onboardingStep}-${mobileLayout}`
@@ -651,11 +1112,13 @@ class BattleController2D {
     this.dashQueued = false
     if (this.adTransition) return
     poki.setPlaying(false)
-    if (this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
+    if (this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
     this.paused = true
     pauseOverlay.hidden = false
     document.querySelector<HTMLElement>('#overlay-title')!.textContent = t('竹息凝神')
     document.querySelector<HTMLElement>('#overlay-copy')!.textContent = t('战斗与计时已暂停')
+    this.renderPauseAnalytics()
+    this.renderOnboarding()
   }
 
   private startNextWave = async (): Promise<void> => {
@@ -702,7 +1165,7 @@ class BattleController2D {
     this.setMobileShopTab('market')
 
     mobileJoystick.addEventListener('pointerdown', (e) => {
-      if (this.paused || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
+      if (this.paused || this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
       e.preventDefault()
       this.mobilePointerId = e.pointerId
       mobileJoystick.setPointerCapture(e.pointerId)
@@ -735,7 +1198,7 @@ class BattleController2D {
 
     mobileDash.addEventListener('pointerdown', (e) => {
       e.preventDefault()
-      if (this.paused || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
+      if (this.paused || this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
       this.dashQueued = true
       if (onboardingStep === 1) this.setOnboardingStep(2)
     })
@@ -761,11 +1224,23 @@ class BattleController2D {
       this.buildHudMode = ''
       this.resultShown = false
       this.evolutionShown = false
+      this.evoQueue = []
+      this.seenEvolutionKeys.clear()
+      this.evoBannerTimer = 0
+      this.chestOpen = false
+      this.chestResult = null
+      this.heartbeatTimer = 0.2
       this.sawOnboardingUpgrade = false
       this.sawOnboardingShop = false
       this.seenEffects.clear()
       this.trackedDrops.clear()
       this.seenHazardTriggeredIds.clear()
+      toastQueue.length = 0
+      activeToastTimer = 0
+      if (rewardToastEl) rewardToastEl.hidden = true
+      if (chestOverlay) chestOverlay.hidden = true
+      const evoAnn = document.querySelector<HTMLElement>('#evolution-announcement')
+      if (evoAnn) evoAnn.hidden = true
       this.healthTrailPct = 100
       this.bossTrailPct = 100
       this.waveBannerWave = 0
@@ -800,6 +1275,14 @@ class BattleController2D {
       this.heldKeys.add(event.code)
       if (this.adTransition) { event.preventDefault(); return }
       if (event.repeat) return
+      if (this.chestOpen) {
+        if (event.code === 'Space' || event.code === 'Enter') {
+          event.preventDefault()
+          if (this.chestPhase === 'shaking') this.revealChestRewards()
+          else this.claimChestRewards()
+        }
+        return
+      }
       if (this.state.gameOver || this.state.victory) {
         if (event.code === 'KeyR') { event.preventDefault(); resultRetry.click() }
         return
@@ -826,7 +1309,7 @@ class BattleController2D {
         pauseOverlay.hidden = !this.paused
         document.querySelector<HTMLElement>('#overlay-title')!.textContent = t('竹息凝神')
         document.querySelector<HTMLElement>('#overlay-copy')!.textContent = t('战斗与计时已暂停')
-        if (this.paused) pauseContinue.focus()
+        if (this.paused) { this.renderPauseAnalytics(); pauseContinue.focus() }
         else { pauseContinue.blur(); this.renderOnboarding() }
       }
     })
@@ -854,7 +1337,7 @@ class BattleController2D {
     const mode = this.state.pendingUpgrade
       ? `upgrade-${this.state.player.level}-${this.state.player.coins}-${this.state.freeUpgradeRefreshUsed}-${this.state.upgradeChoices.join('-')}`
       : this.state.shopOpen
-        ? `shop-${this.state.wave}-${this.state.player.coins}-${this.state.shopChoices.join('-')}-${this.state.lockedShopIndices.join('-')}-${this.state.ownedItems.join('-')}-${this.state.signatureWeaponLevel}-${this.state.signatureWeaponEvolved}-${Object.entries(this.state.weaponLevels).join('-')}-${this.state.player.extraProjectiles}`
+        ? `shop-${this.state.wave}-${this.state.player.coins}-${this.state.shopChoices.join('-')}-${this.state.lockedShopIndices.join('-')}-${this.state.ownedItems.join('-')}-${this.state.signatureWeaponLevel}-${this.state.signatureWeaponEvolved}-${Object.entries(this.state.weaponLevels).join('-')}-${Object.entries(this.state.evolvedWeapons ?? {}).join('-')}-${this.state.player.extraProjectiles}`
         : ''
     overlay.hidden = !mode
     if (!mode || `${locale}-${mode}` === this.overlayMode) return
@@ -973,9 +1456,23 @@ class BattleController2D {
         buyButton.addEventListener('click', () => { if (buyItem(this.state, index)) { soundEngine.playShopBuy(); this.overlayMode = '' } })
         lockButton.type = 'button'
         lockButton.className = `shop-lock${locked ? ' locked' : ''}`
-        lockButton.textContent = locked ? t('已锁定') : t('锁定')
+        lockButton.innerHTML = `${locked ? LOCK_ICON_CLOSED : LOCK_ICON_OPEN}<span>${locked ? t('已锁定') : t('锁定')}</span>`
         lockButton.setAttribute('aria-pressed', String(locked))
         lockButton.addEventListener('click', () => { if (toggleShopLock(this.state, index)) { soundEngine.playShopLock(); this.overlayMode = '' } })
+        const synergyHints = getWeaponSynergyHints(this.state, id)
+        if (synergyHints.length > 0) {
+          const hasReady = synergyHints.some((h) => h.readyNow)
+          article.classList.add('is-synergy')
+          if (hasReady) article.classList.add('is-synergy-ready')
+          const badgeWrap = document.createElement('div')
+          badgeWrap.className = 'shop-synergy-badges'
+          badgeWrap.innerHTML = synergyHints.slice(0, 2).map((h) => (
+            h.readyNow
+              ? `<span class="shop-synergy-pill is-ready">${t('✦ 可觉醒：{0}', t(h.evolvedName))}</span>`
+              : `<span class="shop-synergy-pill">${t('✦ 羁绊：{0}', t(h.weaponName))}</span>`
+          )).join('')
+          article.append(badgeWrap)
+        }
         article.append(buyButton, lockButton)
         shopCards.append(article)
       })
@@ -992,10 +1489,12 @@ class BattleController2D {
       ownedWeaponIds.forEach((id) => {
         const weapon = weapons[id]
         const level = this.state.weaponLevels[id] ?? 0
+        const isEvolved = Boolean(this.state.evolvedWeapons?.[id])
+        const evo = weaponEvolutions[id]
         const row = document.createElement('div')
         const sellButton = document.createElement('button')
-        row.className = 'shop-weapon'
-        row.innerHTML = `<img src="${import.meta.env.BASE_URL}${weapon.image}" alt=""><strong>${t(weapon.name)} · Lv.${level}</strong><small>${getWeaponDetails(this.state, id)}</small>`
+        row.className = `shop-weapon${isEvolved ? ' evolved' : ''}`
+        row.innerHTML = `<img src="${import.meta.env.BASE_URL}${isEvolved ? evo.image : weapon.image}" alt=""><strong>${isEvolved ? t(evo.name) : t(weapon.name)} · ${isEvolved ? t('已觉醒') : `Lv.${level}`}</strong><small>${getWeaponDetails(this.state, id)}</small>`
         sellButton.type = 'button'
         sellButton.textContent = t('出售 +{0}', Math.floor(weapon.price * level * 0.6))
         sellButton.addEventListener('click', () => { if (sellWeapon(this.state, id)) { soundEngine.playCoin(); this.overlayMode = '' } })
@@ -1032,12 +1531,23 @@ class BattleController2D {
     const inputX = this.mobilePointerId === null ? kx : this.mobileInputX
     const inputY = this.mobilePointerId === null ? ky : this.mobileInputY
     const portraitBlocked = matchMedia('(max-width: 760px) and (orientation: portrait)').matches
-    const battleActive = !this.paused && !portraitBlocked && !document.hidden && !this.state.pendingUpgrade && !this.state.shopOpen && !this.state.gameOver && !this.state.victory
+    const battleActive = !this.paused && !this.chestOpen && !portraitBlocked && !document.hidden && !this.state.pendingUpgrade && !this.state.shopOpen && !this.state.gameOver && !this.state.victory
     const prevDashTime = this.state.player.dashTime
     poki.setPlaying(battleActive)
 
     const modeSpec = RUN_MODES[selectedRunMode]
     tickRewardToast(dt)
+    const vfx = this.renderer3d as RendererVfxBridge
+
+    if (this.chestOpen && this.chestPhase === 'shaking') {
+      this.chestShakeTimer -= dt
+      this.chestTickAccum += dt
+      if (this.chestTickAccum >= 0.12) {
+        this.chestTickAccum = 0
+        soundEngine.playChestTick(this.chestTickStep++)
+      }
+      if (this.chestShakeTimer <= 0) this.revealChestRewards()
+    }
 
     if (battleActive) {
       // Crunchy Hades-style Hitstop on crits + exhilarating Fever cadence boost!
@@ -1045,6 +1555,11 @@ class BattleController2D {
       const feverCadence = this.momentum.feverActive ? 1.2 : 1
       const simDt = dt * hitstopScale * feverCadence
       stepGame(this.state, { x: inputX, y: inputY, dash: this.dashQueued }, simDt)
+
+      if ((this.state.pendingChests ?? 0) > 0 && !this.chestOpen && !this.state.pendingUpgrade && !this.state.shopOpen && !this.state.gameOver && !this.state.victory) {
+        this.state.pendingChests -= 1
+        this.openChestCeremony(openTreasureChest(this.state))
+      }
 
       // Wave transition detection -> fresh Bounty Quest!
       if (this.state.wave !== this.lastKnownWave) {
@@ -1077,7 +1592,7 @@ class BattleController2D {
             soundEngine.playFeverStart()
             this.renderer3d.triggerShake(0.45, 0.2)
             this.renderer3d.spawnComboBurst(this.state.player.x, this.state.player.y, 4)
-            pushRewardToast({ kicker: '🔥 气势满溢', title: '无双狂热爆发！', sub: '8 秒全速激战 · 连斩势不可挡', tone: 'gold' })
+            pushRewardToast({ kicker: t('🔥 气势满溢'), title: t('无双狂热爆发！'), sub: t('8 秒全速激战 · 连斩势不可挡'), tone: 'gold' })
           }
         }
       }
@@ -1104,16 +1619,16 @@ class BattleController2D {
         soundEngine.playAchievementUnlock()
         this.renderer3d.spawnBountyCelebrate(this.state.player.x, this.state.player.y)
         pushRewardToast({
-          kicker: '🎯 本波悬赏达成',
-          title: b.title,
-          sub: `即刻赏赐 +${b.rewardCoins} 铜钱 · +${b.rewardXp} 灵竹`,
+          kicker: t('🎯 本波悬赏达成'),
+          title: formatBountyTitle(b),
+          sub: t('即刻赏赐 +{0} 铜钱 · +{1} 灵竹', b.rewardCoins, b.rewardXp),
           tone: 'jade',
         })
       }
       if (momEvents.magnetSweepStarted) {
         this.magnetActiveWave = this.state.wave
         soundEngine.playMagnetSweep()
-        pushRewardToast({ kicker: '🧲 灵竹聚气', title: '全场掉落磁吸！', sub: '本波即将收官，尽数收入囊中', tone: 'jade' })
+        pushRewardToast({ kicker: t('🧲 灵竹聚气'), title: t('全场掉落磁吸！'), sub: t('本波即将收官，尽数收入囊中'), tone: 'jade' })
       }
       if (this.magnetActiveWave === this.state.wave && waveRem <= 2.65 && this.state.drops.length > 0) {
         for (const drop of this.state.drops) {
@@ -1137,9 +1652,22 @@ class BattleController2D {
     }
     this.dashQueued = false
 
+    const hpPctNow = Math.max(0, Math.min(100, (this.state.player.hp / this.state.player.maxHp) * 100))
+    const lowHpNow = hpPctNow <= 30 && hpPctNow > 0 && !this.state.gameOver && !this.state.victory
+    soundEngine.setFeverActive(this.momentum.feverActive)
+    if (lowHpNow && battleActive) {
+      this.heartbeatTimer -= dt
+      if (this.heartbeatTimer <= 0) {
+        this.heartbeatTimer = 1.1
+        soundEngine.playHeartbeat()
+      }
+    } else {
+      this.heartbeatTimer = 0.25
+    }
+
     const bossNow = this.state.enemies.find((e) => e.kind === 'boss')
     soundEngine.setMode(
-      this.paused || portraitBlocked || document.hidden || this.state.gameOver || this.state.victory ? 'paused'
+      this.paused || this.chestOpen || portraitBlocked || document.hidden || this.state.gameOver || this.state.victory ? 'paused'
         : this.state.shopOpen ? 'shop' : bossNow ? 'boss' : 'battle',
     )
     soundEngine.updateAmbient(dt, (battleActive || this.state.shopOpen) && !this.paused)
@@ -1202,10 +1730,19 @@ class BattleController2D {
     for (const [id, prevDrop] of [...this.trackedDrops]) {
       if (!liveDropIds.has(id)) {
         this.trackedDrops.delete(id)
-        if (battleActive && Math.hypot(prevDrop.x - this.state.player.x, prevDrop.y - this.state.player.y) < 72) {
+        if (battleActive && Math.hypot(prevDrop.x - this.state.player.x, prevDrop.y - this.state.player.y) < 92) {
           if (prevDrop.kind === 'xp') { soundEngine.playXp(); this.renderer3d.spawnBurst(prevDrop.x, prevDrop.y, 'pickup-xp', 0.7) }
           else if (prevDrop.kind === 'coin') { soundEngine.playCoin(); this.renderer3d.spawnBurst(prevDrop.x, prevDrop.y, 'pickup-coin', 0.9) }
-          else { soundEngine.playHeal(); this.renderer3d.spawnBurst(prevDrop.x, prevDrop.y, 'pickup-heal', 1.0) }
+          else if (prevDrop.kind === 'magnet') {
+            soundEngine.playMagnetSweep()
+            this.renderer3d.spawnBurst(prevDrop.x, prevDrop.y, 'pickup-xp', 1.35)
+            pushRewardToast({ kicker: t('🧲 灵竹聚气'), title: t('全场掉落磁吸！'), sub: t('尽数吸收入囊中'), tone: 'jade' })
+          } else if (prevDrop.kind === 'thunder') {
+            soundEngine.playThunderSmite()
+            vfx.spawnThunderFlash?.()
+            this.renderer3d.triggerShake(0.62, 0.26)
+            pushRewardToast({ kicker: t('⚡ 天雷符显威'), title: t('九天雷霆清场！'), sub: t('重创全场妖物'), tone: 'violet' })
+          } else { soundEngine.playHeal(); this.renderer3d.spawnBurst(prevDrop.x, prevDrop.y, 'pickup-heal', 1.0) }
         }
       }
     }
@@ -1213,12 +1750,17 @@ class BattleController2D {
     for (const effect of this.state.effects) {
       if (this.seenEffects.has(effect.id)) continue
       this.seenEffects.add(effect.id)
-      if (effect.kind === 'hit' || effect.kind === 'crit' || effect.kind === 'projectile-hit' || effect.kind === 'projectile-crit' || effect.kind === 'firecracker-hit' || effect.kind === 'firecracker-crit') {
+      if (effect.kind === 'hit' || effect.kind === 'crit' || effect.kind === 'evolved-crit' || effect.kind === 'projectile-hit' || effect.kind === 'projectile-crit' || effect.kind === 'firecracker-hit' || effect.kind === 'firecracker-crit') {
         for (const enemy of this.state.enemies) {
           if (Math.hypot(effect.x - enemy.x, effect.y + 24 - enemy.y) < 42) this.renderer3d.triggerEnemyHit(enemy.id)
         }
       }
-      if (effect.kind === 'crit' || effect.kind === 'projectile-crit' || effect.kind === 'firecracker-crit') {
+      if (effect.kind === 'evolved-crit') {
+        recordCritHit(this.momentum)
+        this.renderer3d.triggerShake(0.32, 0.12)
+        soundEngine.playHit(true, false)
+        this.renderer3d.spawnBurst(effect.x, effect.y + 24, 'crit', 1.38)
+      } else if (effect.kind === 'crit' || effect.kind === 'projectile-crit' || effect.kind === 'firecracker-crit') {
         recordCritHit(this.momentum)
         this.renderer3d.triggerShake(0.28, 0.1)
         soundEngine.playHit(true, effect.kind !== 'crit')
@@ -1230,6 +1772,25 @@ class BattleController2D {
         this.renderer3d.triggerShake(0.5, 0.16)
         soundEngine.playShieldBreak()
         this.renderer3d.spawnBurst(effect.x, effect.y, 'shield-break', 1.25)
+      } else if (effect.kind === 'thunder-smite') {
+        soundEngine.playThunderSmite()
+        vfx.spawnThunderFlash?.()
+        this.renderer3d.triggerShake(0.58, 0.24)
+      } else if (effect.kind === 'prop-break') {
+        soundEngine.playPropBreak()
+        vfx.spawnPropBreakBurst?.(effect.x, effect.y, effect.value === 2 ? 'spirit-lantern' : 'wine-jar')
+      } else if (effect.kind === 'chest-drop') {
+        soundEngine.playChestPickup()
+        pushRewardToast({ kicker: t('📦 珍宝现世'), title: t('发现秘宝宝箱'), sub: t('即将开启天机礼赞'), tone: 'gold' })
+      } else if (effect.kind === 'weapon-evolve') {
+        vfx.spawnEvolutionAura?.(effect.x, effect.y)
+      } else if (effect.kind === 'magnet-burst') {
+        soundEngine.playMagnetSweep()
+      } else if (effect.kind === 'poison-boom') {
+        this.renderer3d.triggerShake(0.36, 0.16)
+        this.renderer3d.spawnBurst(effect.x, effect.y, 'boss-slam', 0.85)
+      } else if (effect.kind === 'enemy-split') {
+        this.renderer3d.spawnBurst(effect.x, effect.y, 'kill', 0.8)
       } else if (effect.kind === 'hit' || effect.kind === 'projectile-hit' || effect.kind === 'firecracker-hit') {
         soundEngine.playHit(false, effect.kind !== 'hit')
         this.renderer3d.spawnBurst(effect.x, effect.y + 24, 'hit', 0.85)
@@ -1237,10 +1798,10 @@ class BattleController2D {
         soundEngine.playKill()
         this.renderer3d.spawnBurst(effect.x, effect.y, 'kill', 1.1)
       }
-      if (['hit', 'crit', 'projectile-hit', 'projectile-crit', 'firecracker-hit', 'firecracker-crit', 'player-hit', 'last-stand'].includes(effect.kind)) {
+      if (['hit', 'crit', 'evolved-crit', 'projectile-hit', 'projectile-crit', 'firecracker-hit', 'firecracker-crit', 'player-hit', 'last-stand', 'thunder-smite', 'heal-pulse'].includes(effect.kind) && (effect.value > 0 || effect.kind === 'last-stand')) {
         const motion = getDamageTextMotion(effect.kind, effect.value, effect.id)
-        const rawLabel = motion.text === '不倒' ? t('不倒') : motion.isCrit && effect.id % 3 === 0 ? `${t(getCritCallout(effect.id))} ${motion.text}` : motion.text
-        this.renderer3d.spawnDamageText(effect.x, effect.y, rawLabel, motion.color, motion.stroke, motion.fontSize, motion.isCrit)
+        const rawLabel = motion.text === '不倒' ? t('不倒') : motion.isCrit && effect.kind !== 'thunder-smite' && effect.id % 3 === 0 ? `${t(getCritCallout(effect.id))} ${motion.text}` : motion.text
+        vfx.spawnDamageText(effect.x, effect.y, rawLabel, motion.color, motion.stroke, motion.fontSize, motion.isCrit, motion.tier)
       }
     }
     const liveEffIds = new Set(this.state.effects.map((e) => e.id))
@@ -1249,7 +1810,7 @@ class BattleController2D {
     // Sync 3D World & Render Frame!
     const moveDx = this.state.player.x - prevX
     const moveDy = this.state.player.y - prevY
-    this.renderer3d.sync(this.state, dt, {
+    const syncOptions: SyncOptions2D & { lowHp?: boolean } = {
       battleActive,
       reducedMotion: gameSettings.reducedMotion,
       screenShake: gameSettings.screenShake,
@@ -1258,7 +1819,9 @@ class BattleController2D {
       moveDy,
       feverActive: this.momentum.feverActive,
       comboTier: this.momentum.comboTier,
-    })
+      lowHp: lowHpNow,
+    }
+    this.renderer3d.sync(this.state, dt, syncOptions)
 
     // Sync Onboarding, Shop/Upgrade Overlay & HUD
     if (onboardingStep === 2 && this.state.pendingUpgrade) this.sawOnboardingUpgrade = true
@@ -1266,7 +1829,7 @@ class BattleController2D {
     if (onboardingStep === 3 && this.state.shopOpen) this.sawOnboardingShop = true
     if (onboardingStep === 3 && this.sawOnboardingShop && !this.state.shopOpen) this.setOnboardingStep(4)
     if (!this.state.shopOpen && this.mobileShopTab !== 'market') this.setMobileShopTab('market')
-    const mobileBlocked = portraitBlocked || this.paused || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory
+    const mobileBlocked = portraitBlocked || this.paused || this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory
     mobileControls.hidden = mobileBlocked
     if (mobileBlocked && this.mobilePointerId !== null) this.resetMobileJoystick()
     this.renderChoiceOverlay()
@@ -1311,7 +1874,7 @@ class BattleController2D {
     if (waveTimeEl) waveTimeEl.classList.toggle('stats-urgent', this.state.wave < 10 && remainingSeconds > 0 && remainingSeconds <= 10 && battleActive)
 
     const weaponStrip = document.querySelector<HTMLElement>('#weapon-strip')
-    const weaponHudMode = `${locale}-${this.state.characterId}-${this.state.signatureWeaponLevel}-${this.state.signatureWeaponEvolved}-${Object.entries(this.state.weaponLevels).join('-')}-${this.state.player.extraProjectiles}`
+    const weaponHudMode = `${locale}-${this.state.characterId}-${this.state.signatureWeaponLevel}-${this.state.signatureWeaponEvolved}-${Object.entries(this.state.weaponLevels).join('-')}-${Object.entries(this.state.evolvedWeapons ?? {}).join('-')}-${this.state.player.extraProjectiles}`
     if (weaponStrip && weaponHudMode !== this.weaponHudMode) {
       this.weaponHudMode = weaponHudMode
       const character = characters[this.state.characterId]
@@ -1320,10 +1883,14 @@ class BattleController2D {
       const emptySockets = Math.max(0, 3 - ownedWeapons.length)
       const sigName = this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(signature.name)
       const sigLv = this.state.signatureWeaponEvolved ? t('觉醒') : `Lv.${this.state.signatureWeaponLevel}`
-      weaponStrip.innerHTML = `<span class="weapon-slot is-signature${this.state.signatureWeaponEvolved ? ' evolved' : ''}" title="${sigName} · ${sigLv}"><img src="${import.meta.env.BASE_URL}${this.state.signatureWeaponEvolved ? signature.evolution.image : signature.image}" alt="${sigName}"><i class="weapon-lv">${sigLv}</i><span><b>${sigName}</b><small>${sigLv}</small></span></span>${ownedWeapons.map((id) => {
+      weaponStrip.innerHTML = `<span class="weapon-slot is-signature${this.state.signatureWeaponEvolved ? ' evolved' : ''}" title="${sigName} · ${sigLv}"><img src="${import.meta.env.BASE_URL}${this.state.signatureWeaponEvolved ? signature.evolution.image : signature.image}" alt="${sigName}"><i class="weapon-lv${this.state.signatureWeaponEvolved ? ' is-evo' : ''}">${sigLv}</i><span><b>${sigName}</b><small>${sigLv}</small></span></span>${ownedWeapons.map((id) => {
         const w = weapons[id]
         const level = this.state.weaponLevels[id] ?? 0
-        return `<span class="weapon-slot" title="${t(w.name)} Lv.${level}"><img src="${import.meta.env.BASE_URL}${w.image}" alt="${t(w.name)}"><i class="weapon-lv">Lv.${level}</i><span><b>${t(w.name)}</b><small>Lv.${level}</small></span></span>`
+        const isEvo = Boolean(this.state.evolvedWeapons?.[id])
+        const evo = weaponEvolutions[id]
+        const wName = isEvo ? t(evo.name) : t(w.name)
+        const wLv = isEvo ? t('觉醒') : `Lv.${level}`
+        return `<span class="weapon-slot${isEvo ? ' evolved' : ''}" title="${wName} · ${wLv}"><img src="${import.meta.env.BASE_URL}${isEvo ? evo.image : w.image}" alt="${wName}"><i class="weapon-lv${isEvo ? ' is-evo' : ''}">${wLv}</i><span><b>${wName}</b><small>${wLv}</small></span></span>`
       }).join('')}${Array.from({ length: emptySockets }, () => `<span class="weapon-slot is-empty" aria-hidden="true"><i></i></span>`).join('')}`
     }
 
@@ -1347,17 +1914,46 @@ class BattleController2D {
       bossAnnouncement.innerHTML = `<small>${t(BOSS_COPY.kicker)}</small><strong>${t(BOSS_COPY.title)}</strong><span>${t(BOSS_COPY.subtitle)}</span>`
     }
 
+    // Drain evolutionQueue cleanly (supports signature + all 5 general weapons!)
+    if (this.state.evolutionQueue && this.state.evolutionQueue.length > 0) {
+      while (this.state.evolutionQueue.length > 0) {
+        const ev = this.state.evolutionQueue.shift()!
+        const key = `${ev.id}-${ev.weaponId}`
+        if (!this.seenEvolutionKeys.has(key)) {
+          this.seenEvolutionKeys.add(key)
+          this.evoQueue.push({ key, name: ev.name, description: ev.description, image: ev.image })
+        }
+      }
+    }
     if (this.state.signatureWeaponEvolved && !this.evolutionShown) {
       this.evolutionShown = true
-      soundEngine.playEvolution()
       const sig = signatureWeapons[characters[this.state.characterId].weaponId]
-      const ann = document.querySelector<HTMLElement>('#evolution-announcement')!
+      const sigKey = `sig-${characters[this.state.characterId].weaponId}`
+      if (!this.seenEvolutionKeys.has(sigKey)) {
+        this.seenEvolutionKeys.add(sigKey)
+        this.evoQueue.push({ key: sigKey, name: sig.evolution.name, description: sig.evolution.description, image: sig.evolution.image })
+      }
+    }
+    const ann = document.querySelector<HTMLElement>('#evolution-announcement')
+    if (this.evoBannerTimer > 0) {
+      if (battleActive) this.evoBannerTimer = Math.max(0, this.evoBannerTimer - dt)
+      if (this.evoBannerTimer === 0 && ann) ann.hidden = true
+    } else if (this.evoQueue.length > 0 && battleActive && ann) {
+      const nextEvo = this.evoQueue.shift()!
+      soundEngine.playEvolution()
+      ;(this.renderer3d as RendererVfxBridge).spawnEvolutionAura?.(this.state.player.x, this.state.player.y)
       const img = document.querySelector<HTMLImageElement>('#evolution-image')!
-      img.src = `${import.meta.env.BASE_URL}${sig.evolution.image}`
-      document.querySelector<HTMLElement>('#evolution-name')!.textContent = t(sig.evolution.name)
-      document.querySelector<HTMLElement>('#evolution-copy')!.textContent = t(sig.evolution.description)
+      img.src = `${import.meta.env.BASE_URL}${nextEvo.image}`
+      document.querySelector<HTMLElement>('#evolution-name')!.textContent = t(nextEvo.name)
+      document.querySelector<HTMLElement>('#evolution-copy')!.textContent = t(nextEvo.description)
+      ann.hidden = true
+      void ann.offsetWidth
       ann.hidden = false
-      ann.onanimationend = () => { ann.hidden = true }
+      this.evoBannerTimer = 2.6
+      ann.onanimationend = () => {
+        ann.hidden = true
+        this.evoBannerTimer = 0
+      }
     }
 
     const dash = document.querySelector<HTMLElement>('#dash')
@@ -1405,10 +2001,10 @@ class BattleController2D {
         const fillEl = document.querySelector<HTMLElement>('#bounty-fill')
         const progText = document.querySelector<HTMLElement>('#bounty-progress-text')
         const rewardEl = document.querySelector<HTMLElement>('#bounty-reward')
-        if (titleEl) titleEl.textContent = b.title
+        if (titleEl) titleEl.textContent = formatBountyTitle(b)
         if (fillEl) fillEl.style.width = `${Math.min(100, (b.progress / Math.max(1, b.target)) * 100)}%`
-        if (progText) progText.textContent = b.completed ? '已达成' : `${b.progress} / ${b.target}`
-        if (rewardEl) rewardEl.textContent = b.completed ? '赏金已入囊！' : `赏金：+${b.rewardCoins} 铜钱 · +${b.rewardXp} 灵竹`
+        if (progText) progText.textContent = b.completed ? t('已达成') : `${b.progress} / ${b.target}`
+        if (rewardEl) rewardEl.textContent = b.completed ? t('赏金已入囊！') : t('赏金：+{0} 铜钱 · +{1} 灵竹', b.rewardCoins, b.rewardXp)
       }
     }
     if (comboHudEl) {
@@ -1425,9 +2021,9 @@ class BattleController2D {
         const feverPct = document.querySelector<HTMLElement>('#fever-pct')
         const feverFill = document.querySelector<HTMLElement>('#fever-fill')
         if (countEl) countEl.textContent = String(this.momentum.combo)
-        if (rankEl) rankEl.textContent = this.momentum.feverActive ? '🔥 无双狂热' : (tierSpec.title || '连击起势')
+        if (rankEl) rankEl.textContent = this.momentum.feverActive ? t('🔥 无双狂热') : (tierSpec.title ? t(tierSpec.title) : t('连击起势'))
         if (decayEl) decayEl.style.width = `${Math.max(0, Math.min(100, (this.momentum.comboTimer / this.momentum.comboMaxTimer) * 100))}%`
-        if (feverLabel) feverLabel.textContent = this.momentum.feverActive ? `狂热余威 ${this.momentum.feverTimer.toFixed(1)}s` : '无双气势'
+        if (feverLabel) feverLabel.textContent = this.momentum.feverActive ? t('狂热余威 {0}s', this.momentum.feverTimer.toFixed(1)) : t('无双气势')
         if (feverPct) feverPct.textContent = `${Math.round(this.momentum.feverGauge)}%`
         if (feverFill) feverFill.style.width = `${Math.max(0, Math.min(100, this.momentum.feverGauge))}%`
       }
@@ -1457,9 +2053,9 @@ class BattleController2D {
       soundEngine.playAchievementUnlock()
       for (const ach of unlocked) {
         pushRewardToast({
-          kicker: `${ach.badge} 江湖功勋达成`,
-          title: ach.name,
-          sub: `${ach.desc} · 奖励 +${ach.rewardEssence} 灵竹魄`,
+          kicker: t('{0} 江湖功勋达成', ach.badge),
+          title: t(ach.name),
+          sub: t('{0} · 奖励 +{1} 灵竹魄', t(ach.desc), ach.rewardEssence),
           tone: 'gold',
         })
       }
@@ -1474,15 +2070,11 @@ class BattleController2D {
     const character = characters[this.state.characterId]
     const signature = signatureWeapons[character.weaponId]
     const stats = this.state.runStats
-    const damageEntries = [
-      { name: this.state.characterId === 'shanlan' && this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(characters.shanlan.weaponName), image: this.state.characterId === 'shanlan' && this.state.signatureWeaponEvolved ? signature.evolution.image : characters.shanlan.weaponImage, value: stats.damage['bamboo-staff'] ?? 0 },
-      { name: this.state.characterId === 'qingtuan' && this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(characters.qingtuan.weaponName), image: this.state.characterId === 'qingtuan' && this.state.signatureWeaponEvolved ? signature.evolution.image : characters.qingtuan.weaponImage, value: stats.damage['leaf-dart'] ?? 0 },
-      { name: t('{0}（含破盾反击）', this.state.characterId === 'shimo' && this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(characters.shimo.weaponName)), image: this.state.characterId === 'shimo' && this.state.signatureWeaponEvolved ? signature.evolution.image : characters.shimo.weaponImage, value: stats.damage['iron-bamboo-shield'] ?? 0 },
-      ...weaponIds.map((id) => ({ name: t(weapons[id].name), image: weapons[id].image, value: stats.damage[id] ?? 0 })),
-    ].filter((e) => e.value > 0).sort((a, b) => b.value - a.value)
+    const damageEntries = this.buildDamageEntries()
     const totalDamage = damageEntries.reduce((s, e) => s + e.value, 0)
     const totalInjury = Object.values(stats.injuries).reduce((s, v) => s + v, 0)
     const elapsed = Math.ceil(this.state.time)
+    const totalDps = Math.round(totalDamage / Math.max(1, this.state.time))
     const portrait = document.querySelector<HTMLImageElement>('#result-portrait')!
     portrait.src = `${import.meta.env.BASE_URL}${character.portrait}`
     document.querySelector<HTMLElement>('#result-title')!.textContent = this.state.victory ? t('竹林得守') : t('此战暂歇')
@@ -1494,17 +2086,34 @@ class BattleController2D {
       [t('战斗时长'), t('{0}分{1}秒', Math.floor(elapsed / 60), elapsed % 60)],
       [t('击破敌人'), this.state.kills.toLocaleString(locale)],
       [t('累计输出'), Math.round(totalDamage).toLocaleString(locale)],
+      [t('总 DPS'), totalDps.toLocaleString(locale)],
       [t('生命损失'), Math.round(totalInjury).toLocaleString(locale)],
     ].map(([l, v]) => `<div><dt>${l}</dt><dd>${v}</dd></div>`).join('')
+    const runMetaEl = document.querySelector<HTMLElement>('#result-run-meta')
+    if (runMetaEl) {
+      runMetaEl.hidden = false
+      runMetaEl.innerHTML = `<span class="result-meta-pill">📦 ${t('开启宝箱')} <b>${this.state.chestsOpened ?? 0}</b></span><span class="result-meta-pill">🏺 ${t('击碎机关')} <b>${this.state.propsBroken ?? 0}</b></span>`
+    }
     document.querySelector<HTMLElement>('#result-cause')!.textContent = this.state.victory
       ? t('腐竹巨灵已败，竹林重归安宁。换一位侠客，试试另一种招式。')
       : t('最后一击：{0}。{1}', stats.lastInjury ? t(injurySources[stats.lastInjury]) : t('暂无记录'), t('被围住时及时闪避，下一局可兼顾生命与输出成长。'))
     document.querySelector<HTMLElement>('#result-damage')!.innerHTML = damageEntries.length
-      ? damageEntries.map((e) => `<div class="result-damage-row"><img src="${import.meta.env.BASE_URL}${e.image}" alt=""><div><div class="result-row-label"><span>${e.name}</span><b>${Math.round(e.value).toLocaleString(locale)} · ${Math.round(e.value / Math.max(1, totalDamage) * 100)}%</b></div><div class="result-meter"><i style="width:${e.value / Math.max(1, totalDamage) * 100}%"></i></div></div></div>`).join('')
+      ? damageEntries.map((e) => {
+        const iconHtml = e.image
+          ? `<img src="${import.meta.env.BASE_URL}${e.image}" alt="">`
+          : damageSourceCrestSvg(e.source)
+        return `<div class="result-damage-row">${iconHtml}<div><div class="result-row-label"><span>${e.name}</span><b>${Math.round(e.value).toLocaleString(locale)} · ${t('每秒 {0}', Math.round(e.value / Math.max(1, this.state.time)))} · ${Math.round(e.value / Math.max(1, totalDamage) * 100)}%</b></div><div class="result-meter"><i style="width:${e.value / Math.max(1, totalDamage) * 100}%"></i></div></div></div>`
+      }).join('')
       : `<p class="result-empty">${t('尚未命中敌人，下一局试着靠近攻击范围。')}</p>`
     document.querySelector<HTMLElement>('#result-injury-note')!.textContent = t('只计生命扣除 · 护盾另吸收 {0} 点', Math.round(stats.shieldAbsorbed))
     document.querySelector<HTMLElement>('#result-injuries')!.innerHTML = Object.entries(stats.injuries).filter(([, v]) => v > 0).map(([id, v]) => `<div class="result-injury-row"><span>${t(injurySources[id as keyof typeof injurySources] ?? '其他')}</span><b>${t('{0} 点', Math.round(v))}</b></div>`).join('') || `<p class="result-empty">${t('未损失生命，护盾吸收不计入此处。')}</p>`
-    document.querySelector<HTMLElement>('#result-loadout')!.innerHTML = `<span class="${this.state.signatureWeaponEvolved ? 'evolved' : ''}"><img src="${import.meta.env.BASE_URL}${this.state.signatureWeaponEvolved ? signature.evolution.image : signature.image}" alt="">${this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(signature.name)}</span>`
+    const evolvedMap = this.state.evolvedWeapons ?? {}
+    const ownedGeneralLoadout = weaponIds.filter((id) => (this.state.weaponLevels[id] ?? 0) > 0).map((id) => {
+      const isEvo = Boolean(evolvedMap[id])
+      const evo = weaponEvolutions[id]
+      return `<span class="${isEvo ? 'evolved' : ''}"><img src="${import.meta.env.BASE_URL}${isEvo ? evo.image : weapons[id].image}" alt="">${isEvo ? t(evo.name) : t(weapons[id].name)}</span>`
+    }).join('')
+    document.querySelector<HTMLElement>('#result-loadout')!.innerHTML = `<span class="${this.state.signatureWeaponEvolved ? 'evolved' : ''}"><img src="${import.meta.env.BASE_URL}${this.state.signatureWeaponEvolved ? signature.evolution.image : signature.image}" alt="">${this.state.signatureWeaponEvolved ? t(signature.evolution.name) : t(signature.name)}</span>${ownedGeneralLoadout}`
     document.querySelector<HTMLElement>('#result-item-count')!.textContent = t('{0} 件宝物', this.state.ownedItems.length)
     document.querySelector<HTMLElement>('#result-items')!.innerHTML = [...new Set(this.state.ownedItems)].map((id) => `<div><img src="${import.meta.env.BASE_URL}${items[id].image}" alt=""><span><b>${t(items[id].name)} ×${this.state.ownedItems.filter((o) => o === id).length}</b></span></div>`).join('') || `<p class="result-empty">${t('本局没有携带宝物。')}</p>`
     document.querySelector<HTMLElement>('#result-upgrade-count')!.textContent = t('{0} 次选择 · {1} 次刷新', this.state.chosenUpgrades.length, stats.upgradeRefreshes)
@@ -1534,22 +2143,22 @@ class BattleController2D {
       const nextHint = getNextAffordableDojoHint(metaSave)
       const hintLine = nextHint
         ? nextHint.canAffordNow
-          ? `<span class="essence-hook is-ready">✨ 灵竹魄已充足！可立即升级武馆【${nextHint.upgrade.name}】变强！</span>`
-          : `<span class="essence-hook">再赚 <b>${nextHint.missing}</b> 灵竹魄即可升级武馆【${nextHint.upgrade.name}】，再来一局！</span>`
-        : `<span class="essence-hook is-ready">🏆 竹林武馆全部秘技已满级，挑战宗师修罗吧！</span>`
+          ? `<span class="essence-hook is-ready">${t('✨ 灵竹魄已充足！可立即升级武馆【{0}】变强！', t(nextHint.upgrade.name))}</span>`
+          : `<span class="essence-hook">${t('再赚 {0} 灵竹魄即可升级武馆【{1}】，再来一局！', nextHint.missing, t(nextHint.upgrade.name))}</span>`
+        : `<span class="essence-hook is-ready">${t('🏆 竹林武馆全部秘技已满级，挑战宗师修罗吧！')}</span>`
       essenceBox.hidden = false
       essenceBox.innerHTML = `
         <div class="essence-reward-head">
-          <div><small>${RUN_MODES[selectedRunMode].name} · 战利品结算</small><strong>🎋 本局收获 +${reward.total} 灵竹魄</strong></div>
-          <span class="essence-total-now">当前持有 <b>${metaSave.essence}</b></span>
+          <div><small>${t('{0} · 战利品结算', t(RUN_MODES[selectedRunMode].name))}</small><strong>${t('🎋 本局收获 +{0} 灵竹魄', reward.total)}</strong></div>
+          <span class="essence-total-now">${t('当前持有')} <b>${metaSave.essence}</b></span>
         </div>
         <div class="essence-breakdown">
-          <span>波次 +${reward.waveEssence}</span>
-          <span>斩妖 +${reward.killEssence}</span>
-          <span>最高 ${this.momentum.maxCombo} 连斩 +${reward.comboEssence}</span>
-          <span>悬赏 ${this.momentum.bountiesCompleted} 次 +${reward.bountyEssence}</span>
-          ${reward.victoryBonus > 0 ? `<span>通关 +${reward.victoryBonus}</span>` : ''}
-          ${reward.modeMultiplier > 1 ? `<span>模式 ×${reward.modeMultiplier}</span>` : ''}
+          <span>${t('波次 +{0}', reward.waveEssence)}</span>
+          <span>${t('斩妖 +{0}', reward.killEssence)}</span>
+          <span>${t('最高 {0} 连斩 +{1}', this.momentum.maxCombo, reward.comboEssence)}</span>
+          <span>${t('悬赏 {0} 次 +{1}', this.momentum.bountiesCompleted, reward.bountyEssence)}</span>
+          ${reward.victoryBonus > 0 ? `<span>${t('通关 +{0}', reward.victoryBonus)}</span>` : ''}
+          ${reward.modeMultiplier > 1 ? `<span>${t('模式 ×{0}', reward.modeMultiplier)}</span>` : ''}
         </div>
         ${hintLine}`
     }

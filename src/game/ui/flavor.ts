@@ -15,6 +15,8 @@ export type HeroVisualStats = {
   def: number
 }
 
+export type DamageTextTier = 'normal' | 'crit' | 'evolved' | 'thunder' | 'heal'
+
 export type DamageTextMotion = {
   vx: number
   vy: number
@@ -24,6 +26,7 @@ export type DamageTextMotion = {
   color: string
   stroke: string
   isCrit: boolean
+  tier: DamageTextTier
   text: string
 }
 
@@ -132,7 +135,53 @@ export const getDamageTextMotion = (kind: string, value: number, id: number): Da
       color: '#c8ff75',
       stroke: '#172914',
       isCrit: false,
+      tier: 'heal',
       text: '不倒',
+    }
+  }
+
+  if (kind === 'heal-pulse') {
+    return {
+      vx: spread * 34,
+      vy: -92 - lift * 18,
+      gravity: 165,
+      peakScale: 1.24,
+      fontSize: 21,
+      color: '#7ef5a8',
+      stroke: '#0d2b1b',
+      isCrit: false,
+      tier: 'heal',
+      text: `+${displayValue}`,
+    }
+  }
+
+  if (kind === 'thunder-smite') {
+    return {
+      vx: spread * 72,
+      vy: -144 - lift * 24,
+      gravity: 250,
+      peakScale: 1.56,
+      fontSize: 27,
+      color: '#9bf2ff',
+      stroke: '#0b2238',
+      isCrit: true,
+      tier: 'thunder',
+      text: String(displayValue),
+    }
+  }
+
+  if (kind === 'evolved-crit') {
+    return {
+      vx: spread * 92,
+      vy: -152 - lift * 30,
+      gravity: 268,
+      peakScale: 1.62,
+      fontSize: 30,
+      color: '#ffe86b',
+      stroke: '#3c2008',
+      isCrit: true,
+      tier: 'evolved',
+      text: String(displayValue),
     }
   }
 
@@ -146,6 +195,7 @@ export const getDamageTextMotion = (kind: string, value: number, id: number): Da
       color: '#ff3b45',
       stroke: '#26080b',
       isCrit: false,
+      tier: 'normal',
       text: `-${displayValue}`,
     }
   }
@@ -160,6 +210,7 @@ export const getDamageTextMotion = (kind: string, value: number, id: number): Da
       color: '#cbd5dc',
       stroke: '#1e252a',
       isCrit: false,
+      tier: 'normal',
       text: String(displayValue),
     }
   }
@@ -175,6 +226,7 @@ export const getDamageTextMotion = (kind: string, value: number, id: number): Da
       color: '#ffe14d',
       stroke: '#3a1c0c',
       isCrit: true,
+      tier: 'crit',
       text: String(displayValue),
     }
   }
@@ -189,6 +241,7 @@ export const getDamageTextMotion = (kind: string, value: number, id: number): Da
       color: '#ffd7a8',
       stroke: '#2c1914',
       isCrit: false,
+      tier: 'normal',
       text: String(displayValue),
     }
   }
@@ -203,6 +256,7 @@ export const getDamageTextMotion = (kind: string, value: number, id: number): Da
       color: '#e9f9d4',
       stroke: '#1a281f',
       isCrit: false,
+      tier: 'normal',
       text: String(displayValue),
     }
   }
@@ -216,6 +270,7 @@ export const getDamageTextMotion = (kind: string, value: number, id: number): Da
     color: '#fff4d6',
     stroke: '#1d2420',
     isCrit: false,
+    tier: 'normal',
     text: String(displayValue),
   }
 }

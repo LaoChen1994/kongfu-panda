@@ -1,9 +1,30 @@
 import { characters, type CharacterId } from './game/content/characters.js'
-import { enemyDefinitions, regularEnemyIds, injurySources, type EnemyKind } from './game/content/enemies.js'
+import { enemyDefinitions, regularEnemyIds, specialEnemyDefinitions, specialEnemyIds, injurySources, type EliteAffix, type EnemyKind, type SpecialEnemyKind } from './game/content/enemies.js'
 import { items, type ItemId } from './game/content/items.js'
 import { upgrades, type UpgradeId } from './game/content/upgrades.js'
-import { weapons, signatureWeapons, weaponIds, isWeaponId, isSignatureWeaponId, type ShopProductId, type WeaponId, type SignatureWeaponId } from './game/content/weapons.js'
-import type { DamageSource, EnemyState, GameState, PlayerInput, PlayerProjectileState } from './game/simulation/state.js'
+import { weapons, weaponEvolutions, signatureWeapons, weaponIds, isWeaponId, isSignatureWeaponId, type ShopProductId, type WeaponId, type SignatureWeaponId } from './game/content/weapons.js'
+import type { ArenaPropState, ChestOpenResult, ChestReward, DamageSource, EnemyState, EvolutionEvent, GameState, PlayerInput, PlayerProjectileState } from './game/simulation/state.js'
+
+const getEnemyDef = (kind: Exclude<EnemyKind, 'boss'>) => (
+  kind === 'bomber' || kind === 'healer' ? specialEnemyDefinitions[kind] : enemyDefinitions[kind]
+)
+
+const createCourtyardProps = (state: GameState | null, wave: number): ArenaPropState[] => {
+  const maxHp = 28 + (wave - 1) * 4
+  const positions: Array<{ kind: 'wine-jar' | 'spirit-lantern'; x: number; y: number }> = wave === 10
+    ? [{ kind: 'wine-jar', x: 420, y: 320 }, { kind: 'spirit-lantern', x: 1180, y: 860 }]
+    : [{ kind: 'wine-jar', x: 520, y: 360 }, { kind: 'spirit-lantern', x: 1080, y: 620 }]
+  return positions.map((pos, index) => ({
+    // 初始场景摆件使用负 ID，避免与开局 nextId=1 冲突。
+    id: state ? state.nextId++ : -(index + 1),
+    kind: pos.kind,
+    x: pos.x,
+    y: pos.y,
+    hp: maxHp,
+    maxHp,
+    hitFlash: 0,
+  }))
+}
 
 const random = (state: GameState): number => {
   state.seed = (state.seed * 1664525 + 1013904223) >>> 0
@@ -17,6 +38,7 @@ export const getBambooWeaponCount = (state: GameState): number => 1
 // 战斗与只读预览共用；level 可指定下一等级或场上旧弩台的部署等级。
 export const getWeaponGrowth = (state: GameState, id: WeaponId | SignatureWeaponId, level: number) => {
   const rate = state.player.attackSpeed / state.player.cooldownMultiplier
+  const evolved = isWeaponId(id) && Boolean(state.evolvedWeapons?.[id])
   switch (id) {
     case 'bamboo-staff':
     case 'iron-bamboo-shield':
@@ -24,15 +46,25 @@ export const getWeaponGrowth = (state: GameState, id: WeaponId | SignatureWeapon
     case 'leaf-dart':
       return { baseDamage: 24 + (level - 1) * 4, radius: 0, count: state.player.projectileCount + state.player.extraProjectiles, duration: 0, interval: 0.88 / rate }
     case 'iron-pot-gauntlets':
-      return { baseDamage: 15 + level * 4, radius: 62 + level * 4, count: level >= 3 ? 2 : 1, duration: 0, interval: 0.44 / rate }
+      return evolved
+        ? { baseDamage: (15 + level * 4) * 1.55, radius: 62 + level * 4 + 38, count: 3, duration: 0, interval: 0.32 / rate }
+        : { baseDamage: 15 + level * 4, radius: 62 + level * 4, count: level >= 3 ? 2 : 1, duration: 0, interval: 0.44 / rate }
     case 'firecracker-launcher':
-      return { baseDamage: 24 + level * 8, radius: 48 + level * 8, count: (level >= 3 ? 2 : 1) + state.player.extraProjectiles, duration: 0, interval: 1.65 / rate }
+      return evolved
+        ? { baseDamage: (24 + level * 8) * 1.6, radius: 48 + level * 8 + 46, count: 3 + state.player.extraProjectiles, duration: 0, interval: 1.65 / rate }
+        : { baseDamage: 24 + level * 8, radius: 48 + level * 8, count: (level >= 3 ? 2 : 1) + state.player.extraProjectiles, duration: 0, interval: 1.65 / rate }
     case 'spinning-bamboo-blade':
-      return { baseDamage: 8 + level * 3, radius: 58 + level * 5, count: level >= 5 ? 3 : level >= 3 ? 2 : 1, duration: 0, interval: 0.42 / rate }
+      return evolved
+        ? { baseDamage: (8 + level * 3) * 1.45, radius: 58 + level * 5 + 22, count: 5, duration: 0, interval: 0.28 / rate }
+        : { baseDamage: 8 + level * 3, radius: 58 + level * 5, count: level >= 5 ? 3 : level >= 3 ? 2 : 1, duration: 0, interval: 0.42 / rate }
     case 'panda-wine-gourd':
-      return { baseDamage: 5 + level * 2, radius: 48 + level * 6, count: level >= 3 ? 2 : 1, duration: 2.4 + level * 0.15, interval: 2.4 / rate }
+      return evolved
+        ? { baseDamage: (5 + level * 2) * 1.85, radius: 48 + level * 6 + 34, count: 2, duration: 2.4 + level * 0.15 + 1.2, interval: 2.4 / rate }
+        : { baseDamage: 5 + level * 2, radius: 48 + level * 6, count: level >= 3 ? 2 : 1, duration: 2.4 + level * 0.15, interval: 2.4 / rate }
     case 'bamboo-crossbow-turret':
-      return { baseDamage: 10 + level * 3, radius: 0, count: level >= 5 ? 3 : level >= 3 ? 2 : 1, duration: 12, interval: Math.max(0.42, 0.95 - level * 0.08) / rate }
+      return evolved
+        ? { baseDamage: 10 + level * 3, radius: 0, count: 3, duration: 18, interval: 0.36 / rate }
+        : { baseDamage: 10 + level * 3, radius: 0, count: level >= 5 ? 3 : level >= 3 ? 2 : 1, duration: 12, interval: Math.max(0.42, 0.95 - level * 0.08) / rate }
   }
 }
 
@@ -77,8 +109,14 @@ const dealEnemyDamage = (state: GameState, enemy: EnemyState, rawDamage: number,
       state.effects.push({ id: state.nextId++, kind: 'armor-block', x: enemy.x, y: enemy.y - 24, value: damage, life: 0.28, angle: Math.atan2(sourceY - enemy.y, sourceX - enemy.x) })
     }
   }
-  state.runStats.damage[source] = (state.runStats.damage[source] ?? 0) + Math.min(Math.max(0, enemy.hp), damage)
-  enemy.hp -= damage
+  let remaining = damage
+  if (enemy.shield && enemy.shield > 0) {
+    const absorbed = Math.min(enemy.shield, remaining)
+    enemy.shield -= absorbed
+    remaining -= absorbed
+  }
+  state.runStats.damage[source] = (state.runStats.damage[source] ?? 0) + Math.min(Math.max(0, enemy.hp), remaining)
+  enemy.hp -= remaining
   if (enemy.hp <= 0 && critical && weaponHit && state.ownedItems.includes('army-breaker-token')) {
     state.effects.push({ id: state.nextId++, kind: 'army-blast', x: enemy.x, y: enemy.y, value: 90, life: 0.45, angle: 0 })
     for (const target of state.enemies) {
@@ -185,6 +223,71 @@ const applyHealing = (state: GameState, amount: number): number => {
   return healing
 }
 
+export const triggerMagnetSweep = (state: GameState): void => {
+  state.magnetBurstTimer = 3.0
+  state.effects.push({ id: state.nextId++, kind: 'magnet-burst', x: state.player.x, y: state.player.y, value: 260, life: 0.6, angle: 0 })
+}
+
+export const triggerScreenThunder = (state: GameState): void => {
+  const raw = (48 + state.wave * 10) * state.player.damage
+  for (const enemy of state.enemies) {
+    if (enemy.hp <= 0) continue
+    const dmg = enemy.kind === 'boss' ? Math.max(1, Math.min(Math.round(raw), Math.round(enemy.maxHp * 0.12))) : Math.max(1, Math.round(raw))
+    dealEnemyDamage(state, enemy, dmg, enemy.x, enemy.y - 120, 'thunder-talisman')
+    state.effects.push({ id: state.nextId++, kind: 'thunder-smite', x: enemy.x, y: enemy.y, value: dmg, life: 0.5, angle: 0 })
+  }
+}
+
+const damageProp = (state: GameState, prop: ArenaPropState, rawDamage: number): void => {
+  if (prop.hp <= 0) return
+  prop.hp -= Math.max(1, Math.round(rawDamage))
+  prop.hitFlash = 0.16
+  if (prop.hp <= 0) {
+    state.propsBroken += 1
+    state.effects.push({ id: state.nextId++, kind: 'prop-break', x: prop.x, y: prop.y, value: prop.kind === 'wine-jar' ? 1 : 2, life: 0.5, angle: 0 })
+    const roll = random(state)
+    if (roll < 0.28) {
+      state.drops.push({ id: state.nextId++, kind: 'heal', x: prop.x, y: prop.y, value: 10 })
+    } else if (roll < 0.5) {
+      state.drops.push({ id: state.nextId++, kind: 'magnet', x: prop.x, y: prop.y, value: 1 })
+    } else if (roll < 0.7) {
+      state.drops.push({ id: state.nextId++, kind: 'thunder', x: prop.x, y: prop.y, value: 1 })
+    } else {
+      state.drops.push(
+        { id: state.nextId++, kind: 'coin', x: prop.x - 14, y: prop.y + 6, value: 4 },
+        { id: state.nextId++, kind: 'coin', x: prop.x, y: prop.y - 12, value: 4 },
+        { id: state.nextId++, kind: 'coin', x: prop.x + 14, y: prop.y + 6, value: 4 },
+      )
+    }
+  }
+}
+
+const emitEvolutionEvent = (state: GameState, weaponId: WeaponId | SignatureWeaponId, name: string, description: string, image: string): EvolutionEvent => {
+  const event: EvolutionEvent = { id: state.nextId++, weaponId, name, description, image }
+  state.evolutionQueue.push(event)
+  state.effects.push({ id: state.nextId++, kind: 'weapon-evolve', x: state.player.x, y: state.player.y, value: 180, life: 0.9, angle: 0 })
+  return event
+}
+
+export const checkAllWeaponEvolutions = (state: GameState): EvolutionEvent[] => {
+  const evolved: EvolutionEvent[] = []
+  const signatureId = characters[state.characterId].weaponId
+  const signature = signatureWeapons[signatureId]
+  if (!state.signatureWeaponEvolved && state.signatureWeaponLevel === 5 && state.ownedItems.includes(signature.evolution.requiredItem)) {
+    state.signatureWeaponEvolved = true
+    evolved.push(emitEvolutionEvent(state, signatureId, signature.evolution.name, signature.evolution.description, signature.evolution.image))
+  }
+  for (const weaponId of weaponIds) {
+    const level = state.weaponLevels[weaponId] ?? 0
+    const evo = weaponEvolutions[weaponId]
+    if (!state.evolvedWeapons[weaponId] && level === 5 && state.ownedItems.includes(evo.requiredItem)) {
+      state.evolvedWeapons[weaponId] = true
+      evolved.push(emitEvolutionEvent(state, weaponId, evo.name, evo.description, evo.image))
+    }
+  }
+  return evolved
+}
+
 export const createGameState = (seed = 20260831, characterId: CharacterId = 'shanlan'): GameState => ({
   characterId,
   seed,
@@ -220,6 +323,8 @@ export const createGameState = (seed = 20260831, characterId: CharacterId = 'sha
   signatureWeaponLevel: 1,
   signatureWeaponEvolved: false,
   weaponLevels: {},
+  evolvedWeapons: {},
+  evolutionQueue: [],
   chosenUpgrades: [],
   waveKills: 0,
   bossAttackCount: 0,
@@ -240,7 +345,15 @@ export const createGameState = (seed = 20260831, characterId: CharacterId = 'sha
     dashCooldown: 0, dashTime: 0, dashX: 1, dashY: 0, facingX: 1, facingY: 0, hitCooldown: 0, dashBurstPending: false,
     shield: 0, shieldMax: 0, shieldTimer: characterId === 'shimo' ? 8 : 0, ironArmorTime: 0, overflowDamageTime: 0,
   },
-  enemies: [], playerProjectiles: [], enemyProjectiles: [], bossHazards: [], attacks: [], groundZones: [], enemyZones: [], turrets: [], drops: [], effects: [],
+  enemies: [], playerProjectiles: [], enemyProjectiles: [], bossHazards: [], attacks: [], groundZones: [], enemyZones: [], turrets: [], drops: [],
+  props: createCourtyardProps(null, 1),
+  propSpawnTimer: 12,
+  chests: [],
+  pendingChests: 0,
+  chestsOpened: 0,
+  propsBroken: 0,
+  magnetBurstTimer: 0,
+  effects: [],
 })
 
 const recalculateBuildStats = (state: GameState): void => {
@@ -348,28 +461,7 @@ export const refreshUpgrades = (state: GameState): boolean => {
   return true
 }
 
-export const buyItem = (state: GameState, index: number): boolean => {
-  const id = state.shopChoices[index]
-  if (!id) return false
-  const product = isWeaponId(id) ? weapons[id] : isSignatureWeaponId(id) ? signatureWeapons[id] : items[id]
-  const maxStacks = !isWeaponId(id) && !isSignatureWeaponId(id) ? items[id].unique ? 1 : items[id].maxStacks : undefined
-  const atStackLimit = maxStacks !== undefined && state.ownedItems.filter((itemId) => itemId === id).length >= maxStacks
-  const price = getShopPrice(state, product.price)
-  if (!state.shopOpen || state.player.coins < price || atStackLimit) return false
-  if (isSignatureWeaponId(id)) {
-    if (id !== characters[state.characterId].weaponId || state.signatureWeaponLevel >= 5 || state.signatureWeaponEvolved) return false
-    state.signatureWeaponLevel += 1
-  } else if (isWeaponId(id)) {
-    const level = state.weaponLevels[id] ?? 0
-    if (level >= 5 || level === 0 && Object.keys(state.weaponLevels).length >= 3) return false
-    state.weaponLevels[id] = level + 1
-  } else {
-    state.ownedItems.push(id)
-  }
-  state.player.coins -= price
-  const reachesStackLimit = maxStacks !== undefined && state.ownedItems.filter((itemId) => itemId === id).length >= maxStacks
-  state.shopChoices = state.shopChoices.map((choice, choiceIndex) => reachesStackLimit && choice === id || choiceIndex === index ? null : choice)
-  state.lockedShopIndices = state.lockedShopIndices.filter((lockedIndex) => state.shopChoices[lockedIndex] !== null)
+const applyItemPurchaseEffect = (state: GameState, id: ItemId): void => {
   if (id === 'martial-belt') state.player.meleeDamage += 0.1
   if (id === 'wind-feather') {
     state.player.projectileSpeed *= 1.2
@@ -394,11 +486,117 @@ export const buyItem = (state: GameState, index: number): boolean => {
   if (id === 'guild-token') state.shopRefreshCost += 3
   recalculateBuildStats(state)
   if (id === 'bamboo-dew-pill') applyHealing(state, 10)
-  const signature = signatureWeapons[characters[state.characterId].weaponId]
-  if (!state.signatureWeaponEvolved && state.signatureWeaponLevel === 5 && state.ownedItems.includes(signature.evolution.requiredItem)) {
-    state.signatureWeaponEvolved = true
+}
+
+export const buyItem = (state: GameState, index: number): boolean => {
+  const id = state.shopChoices[index]
+  if (!id) return false
+  const product = isWeaponId(id) ? weapons[id] : isSignatureWeaponId(id) ? signatureWeapons[id] : items[id]
+  const maxStacks = !isWeaponId(id) && !isSignatureWeaponId(id) ? items[id].unique ? 1 : items[id].maxStacks : undefined
+  const atStackLimit = maxStacks !== undefined && state.ownedItems.filter((itemId) => itemId === id).length >= maxStacks
+  const price = getShopPrice(state, product.price)
+  if (!state.shopOpen || state.player.coins < price || atStackLimit) return false
+  if (isSignatureWeaponId(id)) {
+    if (id !== characters[state.characterId].weaponId || state.signatureWeaponLevel >= 5 || state.signatureWeaponEvolved) return false
+    state.signatureWeaponLevel += 1
+  } else if (isWeaponId(id)) {
+    const level = state.weaponLevels[id] ?? 0
+    if (level >= 5 || level === 0 && Object.keys(state.weaponLevels).length >= 3) return false
+    state.weaponLevels[id] = level + 1
+  } else {
+    state.ownedItems.push(id)
   }
+  state.player.coins -= price
+  const reachesStackLimit = maxStacks !== undefined && state.ownedItems.filter((itemId) => itemId === id).length >= maxStacks
+  state.shopChoices = state.shopChoices.map((choice, choiceIndex) => reachesStackLimit && choice === id || choiceIndex === index ? null : choice)
+  state.lockedShopIndices = state.lockedShopIndices.filter((lockedIndex) => state.shopChoices[lockedIndex] !== null)
+  if (!isWeaponId(id) && !isSignatureWeaponId(id)) applyItemPurchaseEffect(state, id)
+  else recalculateBuildStats(state)
+  checkAllWeaponEvolutions(state)
   return true
+}
+
+export const openTreasureChest = (state: GameState): ChestOpenResult => {
+  if (state.pendingChests > 0) state.pendingChests -= 1
+  const roll = random(state)
+  const luck = state.player.luck
+  const tier: 1 | 3 | 5 = roll < 0.07 + Math.min(0.08, luck * 0.1) ? 5 : roll < 0.38 + Math.min(0.18, luck * 0.25) ? 3 : 1
+  const tierLabel = tier === 5 ? '至尊五连天赐' : tier === 3 ? '幸运三连暴击' : '天机开箱'
+  const rewards: ChestReward[] = []
+  const signatureId = characters[state.characterId].weaponId
+  const signature = signatureWeapons[signatureId]
+
+  for (let draw = 0; draw < tier; draw += 1) {
+    // 优先级 1：可立即觉醒的神兵
+    if (!state.signatureWeaponEvolved && state.signatureWeaponLevel === 5 && state.ownedItems.includes(signature.evolution.requiredItem)) {
+      state.signatureWeaponEvolved = true
+      emitEvolutionEvent(state, signatureId, signature.evolution.name, signature.evolution.description, signature.evolution.image)
+      rewards.push({ kind: 'weapon-evolve', title: signature.evolution.name, subtitle: signature.evolution.description, rarity: '传说', image: signature.evolution.image, id: signatureId })
+      continue
+    }
+    const readyGeneralId = weaponIds.find((weaponId) => (state.weaponLevels[weaponId] ?? 0) === 5 && !state.evolvedWeapons[weaponId] && state.ownedItems.includes(weaponEvolutions[weaponId].requiredItem))
+    if (readyGeneralId) {
+      const evo = weaponEvolutions[readyGeneralId]
+      state.evolvedWeapons[readyGeneralId] = true
+      emitEvolutionEvent(state, readyGeneralId, evo.name, evo.description, evo.image)
+      rewards.push({ kind: 'weapon-evolve', title: evo.name, subtitle: evo.description, rarity: '传说', image: evo.image, id: readyGeneralId })
+      continue
+    }
+
+    // 优先级 2：升级未满级武器
+    const upgradable: Array<WeaponId | SignatureWeaponId> = []
+    if (!state.signatureWeaponEvolved && state.signatureWeaponLevel < 5) upgradable.push(signatureId)
+    for (const weaponId of weaponIds) {
+      const level = state.weaponLevels[weaponId] ?? 0
+      if (level > 0 && level < 5) upgradable.push(weaponId)
+    }
+    if (upgradable.length > 0) {
+      const chosen = upgradable[Math.floor(random(state) * upgradable.length)]
+      if (isSignatureWeaponId(chosen)) {
+        const before = state.signatureWeaponLevel
+        state.signatureWeaponLevel += 1
+        rewards.push({ kind: 'weapon-level', title: signature.name, subtitle: `Lv.${before} → Lv.${state.signatureWeaponLevel}`, rarity: signature.rarity === '稀有' ? '稀有' : '普通', image: signature.image, id: chosen })
+      } else {
+        const before = state.weaponLevels[chosen] ?? 0
+        state.weaponLevels[chosen] = before + 1
+        const spec = weapons[chosen]
+        rewards.push({ kind: 'weapon-level', title: spec.name, subtitle: `Lv.${before} → Lv.${before + 1}`, rarity: spec.rarity === '稀有' ? '稀有' : '普通', image: spec.image, id: chosen })
+      }
+      recalculateBuildStats(state)
+      continue
+    }
+
+    // 优先级 3：随机未达上限的稀有/史诗/传说宝物
+    const eligibleItems = (Object.keys(items) as ItemId[]).filter((itemId) => (
+      items[itemId].rarity !== '普通'
+      && state.ownedItems.filter((held) => held === itemId).length < (items[itemId].unique ? 1 : items[itemId].maxStacks ?? Infinity)
+    ))
+    if (eligibleItems.length > 0) {
+      const chosenItem = eligibleItems[Math.floor(random(state) * eligibleItems.length)]
+      const spec = items[chosenItem]
+      state.ownedItems.push(chosenItem)
+      applyItemPurchaseEffect(state, chosenItem)
+      const rarity: ChestReward['rarity'] = spec.rarity === '传说' ? '传说' : spec.rarity === '史诗' ? '史诗' : '稀有'
+      rewards.push({ kind: 'item', title: spec.name, subtitle: spec.description, rarity, image: spec.image, id: chosenItem })
+      continue
+    }
+
+    // 兜底奖励：丰厚铜钱或灵竹经验
+    if (random(state) < 0.5) {
+      const amount = 25 + state.wave * 6
+      state.player.coins += amount
+      rewards.push({ kind: 'coins', title: `${amount} 铜钱`, subtitle: '天机宝袋铜钱奖励', rarity: '普通', image: 'assets/items/fortune-paw.png' })
+    } else {
+      const amount = 24 + state.wave * 8
+      state.player.xp += amount
+      rewards.push({ kind: 'xp', title: `${amount} 灵竹经验`, subtitle: '灵气灌顶经验奖励', rarity: '普通', image: 'assets/items/spirit-bamboo-tube.png' })
+    }
+  }
+
+  // 若最后一抽恰好达成 Lv.5 或补齐催化宝物，立即完成觉醒。
+  checkAllWeaponEvolutions(state)
+  state.chestsOpened += 1
+  return { tier, tierLabel, rewards }
 }
 
 export const refreshShop = (state: GameState): boolean => {
@@ -483,12 +681,13 @@ export const sellWeapon = (state: GameState, id: WeaponId): boolean => {
   if (!state.shopOpen || level === 0) return false
   state.player.coins += Math.floor(weapons[id].price * level * 0.6)
   delete state.weaponLevels[id]
+  delete state.evolvedWeapons[id]
   if (id === 'panda-wine-gourd') state.groundZones = state.groundZones.filter((zone) => zone.kind !== 'wine')
   if (id === 'bamboo-crossbow-turret') {
     state.turrets = []
-    state.playerProjectiles = state.playerProjectiles.filter((projectile) => projectile.kind !== 'bolt')
+    state.playerProjectiles = state.playerProjectiles.filter((projectile) => projectile.kind !== 'bolt' && projectile.kind !== 'pierce-bolt')
   }
-  if (id === 'firecracker-launcher') state.playerProjectiles = state.playerProjectiles.filter((projectile) => projectile.kind !== 'firecracker')
+  if (id === 'firecracker-launcher') state.playerProjectiles = state.playerProjectiles.filter((projectile) => projectile.kind !== 'firecracker' && projectile.kind !== 'thunder-firecracker')
   recalculateBuildStats(state)
   return true
 }
@@ -514,6 +713,11 @@ export const continueWave = (state: GameState): boolean => {
   state.enemyZones = []
   state.turrets = []
   state.drops = []
+  state.pendingChests += state.chests.length
+  state.chests = []
+  state.props = createCourtyardProps(state, state.wave)
+  state.propSpawnTimer = 12
+  state.magnetBurstTimer = 0
   state.effects = []
   state.bossHazards = []
   state.spawnTimer = 0.8
@@ -571,9 +775,33 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
   state.gourdCooldown -= dt
   state.turretDeployCooldown -= dt
   state.spawnTimer -= dt
+  state.propSpawnTimer -= dt
+  state.magnetBurstTimer = Math.max(0, state.magnetBurstTimer - dt)
   state.threatBudget += (0.7 + state.wave * 0.15) * state.player.enemyPressure * dt
   for (const effect of state.effects) effect.life -= dt
   for (const zone of state.enemyZones) zone.life -= dt
+  for (const prop of state.props) prop.hitFlash = Math.max(0, prop.hitFlash - dt)
+
+  if (state.propSpawnTimer <= 0 && state.props.length < 4) {
+    const minX = 120 + state.corruptionInset
+    const maxX = 1480 - state.corruptionInset
+    const minY = 140 + state.corruptionInset
+    const maxY = 880 - state.corruptionInset
+    let px = minX + (maxX - minX) * random(state)
+    let py = minY + (maxY - minY) * random(state)
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      if (Math.hypot(px - state.player.x, py - state.player.y) >= 140) break
+      px = minX + (maxX - minX) * random(state)
+      py = minY + (maxY - minY) * random(state)
+    }
+    const maxHp = 28 + (state.wave - 1) * 4
+    state.props.push({
+      id: state.nextId++,
+      kind: random(state) < 0.5 ? 'wine-jar' : 'spirit-lantern',
+      x: px, y: py, hp: maxHp, maxHp, hitFlash: 0,
+    })
+    state.propSpawnTimer = 12
+  }
 
   if (previousDashTime > 0 && state.player.dashTime === 0 && state.player.dashBurstPending) {
     state.player.dashBurstPending = false
@@ -594,6 +822,11 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
           enemy.x += (dx / distance) * 42
           enemy.y += (dy / distance) * 42
         }
+      }
+    }
+    for (const prop of state.props) {
+      if (Math.hypot(prop.x - state.player.x, prop.y - state.player.y) < 118) {
+        damageProp(state, prop, Math.max(12, itemDamage + talentDamage))
       }
     }
   }
@@ -621,28 +854,57 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
   const speed = (state.player.dashTime > 0 ? 580 : 220) * state.player.moveSpeed * (slowed && state.player.dashTime === 0 ? 0.55 : 1)
   state.player.x = Math.min(1550 - state.corruptionInset, Math.max(50 + state.corruptionInset, state.player.x + (state.player.dashTime > 0 ? state.player.dashX : moveX) * speed * dt))
   state.player.y = Math.min(950 - state.corruptionInset, Math.max(75 + state.corruptionInset, state.player.y + (state.player.dashTime > 0 ? state.player.dashY : moveY) * speed * dt))
+  if (state.player.dashTime > 0) {
+    for (const prop of state.props) {
+      if (prop.hitFlash === 0 && Math.hypot(prop.x - state.player.x, prop.y - state.player.y) < 48) {
+        damageProp(state, prop, 30)
+      }
+    }
+  }
 
   if (state.wave < 10 && state.spawnTimer <= 0 && state.enemies.length < 80) {
-    const elite = state.wave >= 6 && state.waveTime >= 15 && state.eliteSpawns === 0 && state.threatBudget >= 6
-    const availableKinds = regularEnemyIds.filter((kind) => (
-      enemyDefinitions[kind].unlockWave <= state.wave
-      && enemyDefinitions[kind].threat <= state.threatBudget
-      && (kind !== 'dasher' || state.enemies.filter((enemy) => enemy.kind === 'dasher').length < 4)
-      && (kind !== 'boar' || state.enemies.filter((enemy) => enemy.kind === 'boar').length < 4)
-      && (kind !== 'assassin' || state.enemies.filter((enemy) => enemy.kind === 'assassin').length < 3)
-      && (kind !== 'sorcerer' || state.enemies.filter((enemy) => enemy.kind === 'sorcerer').length < 2)
-    ))
-    const kind = elite ? 'chaser' : availableKinds[Math.floor(random(state) * availableKinds.length)]
+    const elite = (
+      (state.wave >= 3 && state.waveTime >= 12 && state.eliteSpawns === 0 && state.threatBudget >= 6)
+      || (state.wave >= 6 && state.waveTime >= 30 && state.eliteSpawns === 1 && state.threatBudget >= 6)
+    )
+    const spawnPool: Array<Exclude<EnemyKind, 'boss'>> = [...regularEnemyIds, ...specialEnemyIds]
+    const availableKinds = spawnPool.filter((kind) => {
+      const def = getEnemyDef(kind)
+      return (
+        def.unlockWave <= state.wave
+        && def.threat <= state.threatBudget
+        && (kind !== 'dasher' || state.enemies.filter((enemy) => enemy.kind === 'dasher').length < 4)
+        && (kind !== 'boar' || state.enemies.filter((enemy) => enemy.kind === 'boar').length < 4)
+        && (kind !== 'assassin' || state.enemies.filter((enemy) => enemy.kind === 'assassin').length < 3)
+        && (kind !== 'sorcerer' || state.enemies.filter((enemy) => enemy.kind === 'sorcerer').length < 2)
+        && (kind !== 'bomber' || state.enemies.filter((enemy) => enemy.kind === 'bomber').length < 3)
+        && (kind !== 'healer' || state.enemies.filter((enemy) => enemy.kind === 'healer').length < 2)
+      )
+    })
+    const kind: Exclude<EnemyKind, 'boss'> | undefined = elite ? 'chaser' : availableKinds[Math.floor(random(state) * availableKinds.length)]
     if (kind) {
       const angle = random(state) * Math.PI * 2
-      const definition = enemyDefinitions[kind]
+      const definition = getEnemyDef(kind)
       const hp = Math.round(definition.baseHp * (1 + (state.wave - 1) * 0.25) * (elite ? 3 : 1))
+      const affixes: EliteAffix[] = []
+      if (elite) {
+        const allAffixes: EliteAffix[] = ['swift', 'splitter', 'shielded']
+        const affixCount = state.wave >= 6 ? 2 : 1
+        while (affixes.length < affixCount) {
+          const pool = allAffixes.filter((affix) => !affixes.includes(affix))
+          affixes.push(pool[Math.floor(random(state) * pool.length)])
+        }
+      }
+      const maxShield = affixes.includes('shielded') ? Math.round(hp * 0.45) : undefined
       state.enemies.push({
         id: state.nextId++, kind,
         x: Math.min(1550, Math.max(50, state.player.x + Math.cos(angle) * 540)),
         y: Math.min(950, Math.max(75, state.player.y + Math.sin(angle) * 540)),
-        hp, maxHp: hp, cooldown: elite ? 2.4 : kind === 'shooter' ? 1.2 : kind === 'sorcerer' ? 1.6 : 1.8,
+        hp, maxHp: hp, cooldown: elite ? 2.4 : kind === 'shooter' ? 1.2 : kind === 'sorcerer' ? 1.6 : kind === 'boar' ? 2.6 : 1.8,
         dashTime: 0, vx: 0, vy: 0, telegraph: 0, facingX: -Math.cos(angle), facingY: -Math.sin(angle), elite,
+        ...(affixes.length ? { affixes } : {}),
+        ...(maxShield !== undefined ? { shield: maxShield, maxShield } : {}),
+        ...(kind === 'healer' ? { healCooldown: 4.2 } : {}),
       })
       state.threatBudget -= elite ? 6 : definition.threat
       if (elite) state.eliteSpawns += 1
@@ -658,6 +920,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     enemy.cooldown -= dt
     const previousTelegraph = enemy.telegraph ?? 0
     enemy.telegraph = Math.max(0, previousTelegraph - dt)
+    const swiftMult = enemy.affixes?.includes('swift') ? 1.38 : 1
     if (enemy.kind === 'boss') {
       enemy.phase = enemy.hp <= enemy.maxHp * 0.5 ? 2 : 1
       state.corruptionInset = enemy.phase === 2 ? 90 : 0
@@ -678,7 +941,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         } else if (attack === 1) {
           state.bossHazards.push({ id: state.nextId++, kind: 'shockwave', x: enemy.x, y: enemy.y, radius: 230, life: 1.1, duration: 1.1, triggered: false })
         } else {
-          const summonKinds: Array<Exclude<EnemyKind, 'boss'>> = ['chaser', 'dasher', 'shooter']
+          const summonKinds: Array<Exclude<EnemyKind, 'boss' | SpecialEnemyKind>> = ['chaser', 'dasher', 'shooter']
           for (let index = 0; index < 3 && state.enemies.filter((candidate) => candidate.kind !== 'boss').length < 9; index += 1) {
             const angle = index * Math.PI * 2 / 3
             const kind = summonKinds[index]
@@ -696,7 +959,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         enemy.facingX = enemy.vx
         enemy.facingY = enemy.vy
       } else if (enemy.dashTime > 0) {
-        const dashSpeed = enemy.elite ? 340 : 410
+        const dashSpeed = (enemy.elite ? 340 : 410) * swiftMult
         enemy.x += enemy.vx * dashSpeed * dt
         enemy.y += enemy.vy * dashSpeed * dt
       } else if (enemy.cooldown <= 0) {
@@ -705,17 +968,17 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         enemy.telegraph = enemy.elite ? 0.9 : 0.7
         enemy.cooldown = enemy.elite ? 4.2 : 3.4
       } else {
-        enemy.x += (dx / distance) * (enemy.elite ? 54 : 72) * dt
-        enemy.y += (dy / distance) * (enemy.elite ? 54 : 72) * dt
+        enemy.x += (dx / distance) * (enemy.elite ? 54 : 72) * swiftMult * dt
+        enemy.y += (dy / distance) * (enemy.elite ? 54 : 72) * swiftMult * dt
       }
     } else if (enemy.kind === 'chaser') {
-      enemy.x += (dx / distance) * (66 + state.wave * 2) * dt
-      enemy.y += (dy / distance) * (66 + state.wave * 2) * dt
+      enemy.x += (dx / distance) * (66 + state.wave * 2) * swiftMult * dt
+      enemy.y += (dy / distance) * (66 + state.wave * 2) * swiftMult * dt
     } else if (enemy.kind === 'dasher') {
       enemy.dashTime = Math.max(0, enemy.dashTime - dt)
       if (enemy.cooldown <= 0) {
-        enemy.vx = (dx / distance) * 330
-        enemy.vy = (dy / distance) * 330
+        enemy.vx = (dx / distance) * 330 * swiftMult
+        enemy.vy = (dy / distance) * 330 * swiftMult
         enemy.dashTime = 0.42
         enemy.cooldown = 2.35
       }
@@ -724,8 +987,8 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
       enemy.y += enemy.vy * dashSpeed * dt
     } else if (enemy.kind === 'shooter') {
       const direction = distance > 270 ? 1 : distance < 205 ? -1 : 0
-      enemy.x += (dx / distance) * 58 * direction * dt
-      enemy.y += (dy / distance) * 58 * direction * dt
+      enemy.x += (dx / distance) * 58 * swiftMult * direction * dt
+      enemy.y += (dy / distance) * 58 * swiftMult * direction * dt
       if (enemy.cooldown <= 0) {
         const projectileId = state.nextId++
         state.enemyProjectiles.push({ id: projectileId, x: enemy.x, y: enemy.y, vx: (dx / distance) * 190, vy: (dy / distance) * 190 })
@@ -733,24 +996,87 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         enemy.cooldown = 1.85
       }
     } else if (enemy.kind === 'boar') {
-      enemy.facingX = dx / distance
-      enemy.facingY = dy / distance
-      enemy.x += enemy.facingX * (42 + state.wave) * dt
-      enemy.y += enemy.facingY * (42 + state.wave) * dt
+      enemy.dashTime = Math.max(0, enemy.dashTime - dt)
+      if (previousTelegraph > 0 && enemy.telegraph === 0) {
+        enemy.dashTime = 0.45
+      }
+      if (enemy.dashTime > 0) {
+        const chargeAngle = enemy.chargeAngle ?? Math.atan2(dy, dx)
+        enemy.facingX = Math.cos(chargeAngle)
+        enemy.facingY = Math.sin(chargeAngle)
+        enemy.x += enemy.facingX * 360 * swiftMult * dt
+        enemy.y += enemy.facingY * 360 * swiftMult * dt
+      } else if (enemy.telegraph > 0) {
+        const chargeAngle = enemy.chargeAngle ?? Math.atan2(dy, dx)
+        enemy.facingX = Math.cos(chargeAngle)
+        enemy.facingY = Math.sin(chargeAngle)
+      } else if (enemy.cooldown <= 0 && distance >= 80 && distance <= 360) {
+        enemy.chargeAngle = Math.atan2(dy, dx)
+        enemy.facingX = dx / distance
+        enemy.facingY = dy / distance
+        enemy.telegraph = 0.85
+        enemy.cooldown = 4.6
+      } else {
+        enemy.facingX = dx / distance
+        enemy.facingY = dy / distance
+        enemy.x += enemy.facingX * (42 + state.wave) * swiftMult * dt
+        enemy.y += enemy.facingY * (42 + state.wave) * swiftMult * dt
+      }
     } else if (enemy.kind === 'sorcerer') {
       const direction = distance > 390 ? 1 : distance < 280 ? -1 : 0
-      enemy.x += (dx / distance) * 50 * direction * dt
-      enemy.y += (dy / distance) * 50 * direction * dt
+      enemy.x += (dx / distance) * 50 * swiftMult * direction * dt
+      enemy.y += (dy / distance) * 50 * swiftMult * direction * dt
       if (enemy.cooldown <= 0) {
         state.enemyZones.push({ id: state.nextId++, x: state.player.x + state.player.facingX * 34, y: state.player.y + state.player.facingY * 34, radius: 76, life: 3.2, duration: 3.2 })
         enemy.cooldown = 4.1
+      }
+    } else if (enemy.kind === 'bomber') {
+      if (previousTelegraph > 0 && enemy.telegraph === 0) {
+        state.effects.push({ id: state.nextId++, kind: 'poison-boom', x: enemy.x, y: enemy.y, value: 110, life: 0.55, angle: 0 })
+        if (distance <= 110 && state.player.hitCooldown === 0 && state.player.dashTime === 0) {
+          applyPlayerHit(state, 5 + Math.floor(state.wave / 2), 'bomber-blast', 1.15, Math.atan2(dy, dx))
+        }
+        enemy.hp = 0
+        continue
+      } else if (enemy.telegraph > 0) {
+        // 蓄力引爆时原地静止，玩家可走位或闪避脱离。
+      } else if (distance <= 95 && enemy.cooldown < 50) {
+        enemy.telegraph = 0.9
+        enemy.cooldown = 99
+      } else {
+        enemy.x += (dx / distance) * (78 + state.wave * 2) * swiftMult * dt
+        enemy.y += (dy / distance) * (78 + state.wave * 2) * swiftMult * dt
+      }
+    } else if (enemy.kind === 'healer') {
+      const direction = distance > 340 ? 1 : distance < 220 ? -1 : 0
+      enemy.x += (dx / distance) * 54 * swiftMult * direction * dt
+      enemy.y += (dy / distance) * 54 * swiftMult * direction * dt
+      enemy.healCooldown = (enemy.healCooldown ?? 4.2) - dt
+      if (enemy.healCooldown <= 0) {
+        state.effects.push({ id: state.nextId++, kind: 'heal-pulse', x: enemy.x, y: enemy.y, value: 150, life: 0.65, angle: 0 })
+        for (const target of state.enemies) {
+          if (target.hp > 0 && target.hp < target.maxHp && Math.hypot(target.x - enemy.x, target.y - enemy.y) <= 150) {
+            target.hp = Math.min(target.maxHp, target.hp + Math.round(target.maxHp * 0.16))
+          }
+        }
+        enemy.healCooldown = 4.2
       }
     }
     enemy.x = Math.min(1550, Math.max(50, enemy.x))
     enemy.y = Math.min(950, Math.max(75, enemy.y))
     if (distance < (enemy.kind === 'boss' ? 82 : 32) && state.player.hitCooldown === 0 && state.player.dashTime === 0) {
-      const rawDamage = enemy.kind === 'boss' ? 10 : (enemy.kind === 'dasher' || enemy.kind === 'assassin' || enemy.elite) && enemy.dashTime > 0 ? 4 + Math.floor((state.wave - 1) / 2) : enemy.kind === 'boar' ? 3 + Math.floor((state.wave - 1) / 3) : 2 + Math.floor((state.wave - 1) / 3)
-      const playerWasHit = applyPlayerHit(state, rawDamage, enemy.elite && enemy.kind === 'chaser' ? 'elite-chaser' : enemy.kind, 1.15, Math.atan2(dy, dx))
+      const isBoarCharge = enemy.kind === 'boar' && enemy.dashTime > 0
+      const rawDamage = enemy.kind === 'boss'
+        ? 10
+        : isBoarCharge
+          ? 4 + Math.floor(state.wave / 2)
+          : (enemy.kind === 'dasher' || enemy.kind === 'assassin' || enemy.elite) && enemy.dashTime > 0
+            ? 4 + Math.floor((state.wave - 1) / 2)
+            : enemy.kind === 'boar'
+              ? 3 + Math.floor((state.wave - 1) / 3)
+              : 2 + Math.floor((state.wave - 1) / 3)
+      const source: keyof typeof injurySources = isBoarCharge ? 'boar-charge' : enemy.elite && enemy.kind === 'chaser' ? 'elite-chaser' : enemy.kind
+      const playerWasHit = applyPlayerHit(state, rawDamage, source, 1.15, Math.atan2(dy, dx))
       if (playerWasHit && state.chosenUpgrades.includes('thorn-fur')) {
         const reflected = dealEnemyDamage(state, enemy, 18, state.player.x, state.player.y, 'thorn-fur')
         state.runStats.talentTriggers['thorn-fur'] = (state.runStats.talentTriggers['thorn-fur'] ?? 0) + 1
@@ -813,6 +1139,15 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
             state.effects.push({ id: state.nextId++, kind: critical ? 'crit' : 'hit', x: enemy.x, y: enemy.y - 28, value: appliedDamage, life: 0.42, angle })
           }
         }
+        for (const prop of state.props) {
+          const dx = prop.x - state.player.x
+          const dy = prop.y - state.player.y
+          const distance = Math.max(0.001, Math.hypot(dx, dy))
+          const angleDelta = Math.atan2(Math.sin(Math.atan2(dy, dx) - angle), Math.cos(Math.atan2(dy, dx) - angle))
+          if (distance <= attackRadius && Math.abs(angleDelta) <= arc) {
+            damageProp(state, prop, Math.round(damage * (strike === 0 ? 1 : 0.6)))
+          }
+        }
         state.attacks.push({
           id: state.nextId++, x: state.player.x, y: state.player.y, life: 0.28 + strike * 0.08, radius: attackRadius - strike * 12, angle: angle + strike * 0.35, arc, critical,
           kind: dragonStaff ? 'dragon-staff' : whirlwind ? 'whirlwind' : state.characterId === 'shimo' && state.signatureWeaponEvolved ? 'mountain-shield' : state.characterId === 'shimo' ? 'shield' : 'staff',
@@ -856,7 +1191,11 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
   if (gauntletLevel > 0 && state.gauntletCooldown <= 0) {
     let target: EnemyState | undefined
     const growth = getWeaponGrowth(state, 'iron-pot-gauntlets', gauntletLevel)
+    const evolved = Boolean(state.evolvedWeapons['iron-pot-gauntlets'])
     const radius = growth.radius
+    const arc = evolved ? Math.PI / 5 : Math.PI / 7
+    const hitCap = evolved ? 8 : 3
+    const knockback = evolved ? 44 : 8
     let targetDistance = radius
     for (const enemy of state.enemies) {
       const distance = Math.hypot(enemy.x - state.player.x, enemy.y - state.player.y)
@@ -876,17 +1215,24 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
           const dy = enemy.y - state.player.y
           const distance = Math.max(0.001, Math.hypot(dx, dy))
           const angleDelta = Math.atan2(Math.sin(Math.atan2(dy, dx) - angle), Math.cos(Math.atan2(dy, dx) - angle))
-          if (distance <= radius && Math.abs(angleDelta) <= Math.PI / 7 && hitCount < 3) {
+          if (distance <= radius && Math.abs(angleDelta) <= arc && hitCount < hitCap) {
             hitCount += 1
             const appliedDamage = dealEnemyDamage(state, enemy, damage, state.player.x, state.player.y, 'iron-pot-gauntlets', critical)
             if (enemy.kind !== 'boss') {
-              enemy.x = Math.min(1550, Math.max(50, enemy.x + dx / distance * 8))
-              enemy.y = Math.min(950, Math.max(75, enemy.y + dy / distance * 8))
+              enemy.x = Math.min(1550, Math.max(50, enemy.x + dx / distance * knockback))
+              enemy.y = Math.min(950, Math.max(75, enemy.y + dy / distance * knockback))
             }
-            state.effects.push({ id: state.nextId++, kind: critical ? 'crit' : 'hit', x: enemy.x, y: enemy.y - 28, value: appliedDamage, life: 0.36, angle })
+            state.effects.push({ id: state.nextId++, kind: evolved ? 'evolved-crit' : critical ? 'crit' : 'hit', x: enemy.x, y: enemy.y - 28, value: appliedDamage, life: evolved ? 0.44 : 0.36, angle })
           }
         }
-        state.attacks.push({ id: state.nextId++, x: state.player.x, y: state.player.y, life: 0.18, radius, angle, arc: Math.PI / 7, critical, kind: 'fists' })
+        for (const prop of state.props) {
+          const dx = prop.x - state.player.x
+          const dy = prop.y - state.player.y
+          const distance = Math.max(0.001, Math.hypot(dx, dy))
+          const angleDelta = Math.atan2(Math.sin(Math.atan2(dy, dx) - angle), Math.cos(Math.atan2(dy, dx) - angle))
+          if (distance <= radius && Math.abs(angleDelta) <= arc) damageProp(state, prop, damage)
+        }
+        state.attacks.push({ id: state.nextId++, x: state.player.x, y: state.player.y, life: evolved ? 0.24 : 0.18, radius, angle, arc, critical, kind: evolved ? 'tiger-fists' : 'fists' })
       }
     }
     state.gauntletCooldown = growth.interval
@@ -902,13 +1248,14 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
       if (enemy.hp > 0 && distance < targetDistance) { target = enemy; targetDistance = distance }
     }
     const growth = getWeaponGrowth(state, 'firecracker-launcher', firecrackerLevel)
+    const evolved = Boolean(state.evolvedWeapons['firecracker-launcher'])
     const projectileCount = growth.count
     const targetAngle = Math.atan2(target.y - state.player.y, target.x - state.player.x)
     for (let index = 0; index < projectileCount; index += 1) {
       const angle = targetAngle + (index - (projectileCount - 1) / 2) * 0.18
       const critical = random(state) < state.player.criticalChance
       state.playerProjectiles.push({
-        id: state.nextId++, kind: 'firecracker', x: state.player.x, y: state.player.y,
+        id: state.nextId++, kind: evolved ? 'thunder-firecracker' : 'firecracker', x: state.player.x, y: state.player.y,
         vx: Math.cos(angle) * (250 + firecrackerLevel * 12), vy: Math.sin(angle) * (250 + firecrackerLevel * 12),
         damage: Math.round(growth.baseDamage * state.player.damage * state.player.rangedDamage * state.player.basicAttackDamage * state.player.projectileDamage * (critical ? state.player.criticalDamage : 1)),
         critical, blastRadius: growth.radius,
@@ -920,6 +1267,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
   const bladeLevel = state.weaponLevels['spinning-bamboo-blade'] ?? 0
   if (bladeLevel > 0 && state.orbitCooldown <= 0) {
     const growth = getWeaponGrowth(state, 'spinning-bamboo-blade', bladeLevel)
+    const evolved = Boolean(state.evolvedWeapons['spinning-bamboo-blade'])
     const radius = growth.radius
     const damage = Math.round(growth.baseDamage * state.player.damage * state.player.meleeDamage * state.player.basicAttackDamage)
     const bladeCount = growth.count
@@ -936,7 +1284,37 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
       if (enemy.hp > 0 && Math.abs(distance - radius) <= 24 && bladeIsPassing) {
         bladeHit = true
         const appliedDamage = dealEnemyDamage(state, enemy, damage, state.player.x, state.player.y, 'spinning-bamboo-blade')
-        state.effects.push({ id: state.nextId++, kind: 'hit', x: enemy.x, y: enemy.y - 28, value: appliedDamage, life: 0.36, angle: enemyAngle })
+        state.effects.push({ id: state.nextId++, kind: evolved ? 'evolved-crit' : 'hit', x: enemy.x, y: enemy.y - 28, value: appliedDamage, life: 0.36, angle: enemyAngle })
+      }
+    }
+    for (const prop of state.props) {
+      const distance = Math.hypot(prop.x - state.player.x, prop.y - state.player.y)
+      const propAngle = Math.atan2(prop.y - state.player.y, prop.x - state.player.x)
+      for (let index = 0; index < bladeCount; index += 1) {
+        const bladeAngle = state.time * 5.4 + index * Math.PI * 2 / bladeCount
+        const angleDelta = Math.atan2(Math.sin(propAngle - bladeAngle), Math.cos(propAngle - bladeAngle))
+        if (Math.abs(distance - radius) <= 24 && Math.abs(angleDelta) <= 0.72) {
+          damageProp(state, prop, damage)
+          break
+        }
+      }
+    }
+    if (evolved) {
+      let zapTarget: EnemyState | undefined
+      let zapDistance = radius + 45
+      for (const enemy of state.enemies) {
+        const dist = Math.hypot(enemy.x - state.player.x, enemy.y - state.player.y)
+        if (enemy.hp > 0 && dist <= zapDistance) {
+          zapTarget = enemy
+          zapDistance = dist
+        }
+      }
+      if (zapTarget) {
+        bladeHit = true
+        const angle = Math.atan2(zapTarget.y - state.player.y, zapTarget.x - state.player.x)
+        state.effects.push({ id: state.nextId++, kind: 'chain-lightning', x: state.player.x, y: state.player.y, value: zapDistance, life: 0.3, angle })
+        const applied = dealEnemyDamage(state, zapTarget, Math.max(1, Math.round(damage * 0.75)), state.player.x, state.player.y, 'weapon-evolution')
+        state.effects.push({ id: state.nextId++, kind: 'evolved-crit', x: zapTarget.x, y: zapTarget.y - 28, value: applied, life: 0.38, angle })
       }
     }
     if (bladeHit) recordAttack(state)
@@ -972,11 +1350,20 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     zone.life -= dt
     zone.tickCooldown -= dt
     if (zone.tickCooldown <= 0) {
+      const evolvedGourd = zone.kind === 'wine' && Boolean(state.evolvedWeapons['panda-wine-gourd'])
+      let burnedAny = false
       for (const enemy of state.enemies) {
-        if (Math.hypot(enemy.x - zone.x, enemy.y - zone.y) <= zone.radius) {
+        if (enemy.hp > 0 && Math.hypot(enemy.x - zone.x, enemy.y - zone.y) <= zone.radius) {
+          burnedAny = true
           const appliedDamage = dealEnemyDamage(state, enemy, zone.damage, zone.x, zone.y, zone.kind === 'mountain' ? 'iron-bamboo-shield' : 'panda-wine-gourd')
-          state.effects.push({ id: state.nextId++, kind: 'firecracker-hit', x: enemy.x, y: enemy.y - 28, value: appliedDamage, life: 0.42, angle: Math.atan2(enemy.y - zone.y, enemy.x - zone.x) })
+          state.effects.push({ id: state.nextId++, kind: evolvedGourd ? 'evolved-crit' : 'firecracker-hit', x: enemy.x, y: enemy.y - 28, value: appliedDamage, life: 0.42, angle: Math.atan2(enemy.y - zone.y, enemy.x - zone.x) })
         }
+      }
+      for (const prop of state.props) {
+        if (Math.hypot(prop.x - zone.x, prop.y - zone.y) <= zone.radius) damageProp(state, prop, zone.damage)
+      }
+      if (evolvedGourd && burnedAny && Math.floor((zone.duration - zone.life + 0.01) / 0.45) % 2 === 0) {
+        applyHealing(state, 1)
       }
       zone.tickCooldown = 0.45
     }
@@ -1004,16 +1391,60 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         if (enemy.hp > 0 && distance < targetDistance) { target = enemy; targetDistance = distance }
       }
       const growth = getWeaponGrowth(state, 'bamboo-crossbow-turret', turret.level)
+      const evolvedTurret = Boolean(state.evolvedWeapons['bamboo-crossbow-turret'])
+      const volleyCount = (evolvedTurret ? 3 : 1) + state.player.extraProjectiles
+      const spread = evolvedTurret ? 0.14 : 0.12
+      const boltSpeed = evolvedTurret ? 620 : 520
       turret.angle = Math.atan2(target.y - turret.y, target.x - turret.x)
-      for (let index = 0; index <= state.player.extraProjectiles; index += 1) {
-        const angle = turret.angle + (index - state.player.extraProjectiles / 2) * 0.12
+      for (let index = 0; index < volleyCount; index += 1) {
+        const angle = turret.angle + (index - (volleyCount - 1) / 2) * spread
         state.playerProjectiles.push({
-          id: state.nextId++, kind: 'bolt', x: turret.x, y: turret.y,
-          vx: Math.cos(angle) * 520, vy: Math.sin(angle) * 520,
+          id: state.nextId++, kind: evolvedTurret ? 'pierce-bolt' : 'bolt', x: turret.x, y: turret.y,
+          vx: Math.cos(angle) * boltSpeed, vy: Math.sin(angle) * boltSpeed,
           damage: Math.round(growth.baseDamage * state.player.damage * state.player.rangedDamage * state.player.basicAttackDamage * state.player.projectileDamage), critical: false, blastRadius: 0,
+          ...(evolvedTurret ? { pierces: 3, hitIds: [] } : {}),
         })
       }
       turret.cooldown = growth.interval
+    }
+  }
+
+  const detonateFirecracker = (projectile: PlayerProjectileState): void => {
+    const isThunder = projectile.kind === 'thunder-firecracker'
+    state.effects.push({ id: state.nextId++, kind: 'firecracker-blast', x: projectile.x, y: projectile.y, value: projectile.blastRadius, life: 0.38, angle: 0 })
+    for (const blastTarget of state.enemies) {
+      if (Math.hypot(blastTarget.x - projectile.x, blastTarget.y - projectile.y) <= projectile.blastRadius) {
+        const appliedDamage = dealEnemyDamage(state, blastTarget, projectile.damage, projectile.x, projectile.y, 'firecracker-launcher', projectile.critical)
+        state.effects.push({ id: state.nextId++, kind: isThunder ? 'evolved-crit' : projectile.critical ? 'firecracker-crit' : 'firecracker-hit', x: blastTarget.x, y: blastTarget.y - 28, value: appliedDamage, life: 0.42, angle: Math.atan2(blastTarget.y - projectile.y, blastTarget.x - projectile.x) })
+      }
+    }
+    for (const prop of state.props) {
+      if (Math.hypot(prop.x - projectile.x, prop.y - projectile.y) <= projectile.blastRadius) {
+        damageProp(state, prop, projectile.damage)
+      }
+    }
+    if (isThunder) {
+      const chained: number[] = []
+      let cx = projectile.x
+      let cy = projectile.y
+      for (let jump = 0; jump < 2; jump += 1) {
+        let nextTarget: EnemyState | undefined
+        let nextDist = 200
+        for (const candidate of state.enemies) {
+          const dist = Math.hypot(candidate.x - cx, candidate.y - cy)
+          if (candidate.hp > 0 && !chained.includes(candidate.id) && dist <= nextDist) {
+            nextTarget = candidate
+            nextDist = dist
+          }
+        }
+        if (!nextTarget) break
+        chained.push(nextTarget.id)
+        const angle = Math.atan2(nextTarget.y - cy, nextTarget.x - cx)
+        state.effects.push({ id: state.nextId++, kind: 'chain-lightning', x: cx, y: cy, value: nextDist, life: 0.32, angle })
+        dealEnemyDamage(state, nextTarget, Math.max(1, Math.round(projectile.damage * 0.5)), cx, cy, 'weapon-evolution')
+        cx = nextTarget.x
+        cy = nextTarget.y
+      }
     }
   }
 
@@ -1041,22 +1472,31 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     }
     for (const enemy of state.enemies) {
       if (projectile.damage > 0 && !projectile.hitIds?.includes(enemy.id) && Math.hypot(enemy.x - projectile.x, enemy.y - projectile.y) < 24) {
-        if (projectile.kind === 'firecracker') {
-          state.effects.push({ id: state.nextId++, kind: 'firecracker-blast', x: projectile.x, y: projectile.y, value: projectile.blastRadius, life: 0.38, angle: 0 })
-          for (const blastTarget of state.enemies) {
-            if (Math.hypot(blastTarget.x - projectile.x, blastTarget.y - projectile.y) <= projectile.blastRadius) {
-              const appliedDamage = dealEnemyDamage(state, blastTarget, projectile.damage, projectile.x, projectile.y, 'firecracker-launcher', projectile.critical)
-              state.effects.push({ id: state.nextId++, kind: projectile.critical ? 'firecracker-crit' : 'firecracker-hit', x: blastTarget.x, y: blastTarget.y - 28, value: appliedDamage, life: 0.42, angle: Math.atan2(blastTarget.y - projectile.y, blastTarget.x - projectile.x) })
-            }
-          }
+        if (projectile.kind === 'firecracker' || projectile.kind === 'thunder-firecracker') {
+          detonateFirecracker(projectile)
         } else {
           const appliedDamage = dealEnemyDamage(state, enemy, projectile.damage, projectile.x - projectile.vx * dt, projectile.y - projectile.vy * dt, projectile.kind === 'leaf' ? 'leaf-dart' : 'bamboo-crossbow-turret', projectile.critical)
-          state.effects.push({ id: state.nextId++, kind: projectile.critical ? 'projectile-crit' : 'projectile-hit', x: enemy.x, y: enemy.y - 28, value: appliedDamage, life: 0.42, angle: Math.atan2(projectile.vy, projectile.vx) })
+          state.effects.push({ id: state.nextId++, kind: projectile.kind === 'pierce-bolt' ? 'evolved-crit' : projectile.critical ? 'projectile-crit' : 'projectile-hit', x: enemy.x, y: enemy.y - 28, value: appliedDamage, life: 0.42, angle: Math.atan2(projectile.vy, projectile.vx) })
         }
         projectile.hitIds?.push(enemy.id)
         projectile.pierces = (projectile.pierces ?? 1) - 1
-        if (projectile.kind !== 'leaf' || projectile.pierces <= 0) projectile.damage = 0
+        if ((projectile.kind !== 'leaf' && projectile.kind !== 'pierce-bolt') || projectile.pierces <= 0) projectile.damage = 0
         break
+      }
+    }
+    if (projectile.damage > 0) {
+      for (const prop of state.props) {
+        if (prop.hp > 0 && Math.hypot(prop.x - projectile.x, prop.y - projectile.y) < 28) {
+          if (projectile.kind === 'firecracker' || projectile.kind === 'thunder-firecracker') {
+            detonateFirecracker(projectile)
+            projectile.damage = 0
+          } else {
+            damageProp(state, prop, projectile.damage)
+            projectile.pierces = (projectile.pierces ?? 1) - 1
+            if ((projectile.kind !== 'leaf' && projectile.kind !== 'pierce-bolt') || projectile.pierces <= 0) projectile.damage = 0
+          }
+          break
+        }
       }
     }
   }
@@ -1075,9 +1515,11 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     const dx = state.player.x - drop.x
     const dy = state.player.y - drop.y
     const distance = Math.max(0.001, Math.hypot(dx, dy))
-    if (distance < state.player.pickupRange) {
-      drop.x += (dx / distance) * 420 * dt
-      drop.y += (dy / distance) * 420 * dt
+    const magnetPull = state.magnetBurstTimer > 0 && (drop.kind === 'xp' || drop.kind === 'coin')
+    if (magnetPull || distance < state.player.pickupRange) {
+      const pullSpeed = magnetPull ? 660 : 420
+      drop.x += (dx / distance) * pullSpeed * dt
+      drop.y += (dy / distance) * pullSpeed * dt
     }
     if (distance < 24) {
       if (drop.kind === 'xp') state.player.xp += drop.value
@@ -1085,8 +1527,11 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         const coinValue = drop.value * state.player.coinGain + state.player.coinRemainder
         state.player.coins += Math.floor(coinValue)
         state.player.coinRemainder = coinValue - Math.floor(coinValue)
-      }
-      else {
+      } else if (drop.kind === 'magnet') {
+        triggerMagnetSweep(state)
+      } else if (drop.kind === 'thunder') {
+        triggerScreenThunder(state)
+      } else {
         const healing = state.chosenUpgrades.includes('iron-constitution') ? Math.ceil(drop.value * 0.9) : drop.value
         applyHealing(state, healing)
         if (state.chosenUpgrades.includes('iron-constitution')) {
@@ -1098,7 +1543,17 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     }
   }
 
+  for (const chest of state.chests) {
+    chest.age += dt
+    chest.life -= dt
+    if (Math.hypot(state.player.x - chest.x, state.player.y - chest.y) <= 42) {
+      state.pendingChests += 1
+      chest.life = 0
+    }
+  }
+
   for (const attack of state.attacks) attack.life -= dt
+  const splitEnemies: EnemyState[] = []
   for (const enemy of state.enemies) {
     if (enemy.hp <= 0) {
       if (enemy.kind === 'boss') {
@@ -1115,16 +1570,32 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
       state.waveKills += 1
       if (state.chosenUpgrades.includes('battle-fury')) state.runStats.maxBattleFuryStacks = Math.max(state.runStats.maxBattleFuryStacks, Math.floor(state.waveKills / 50))
       state.drops.push({ id: state.nextId++, kind: 'xp', x: enemy.x, y: enemy.y, value: enemy.elite ? 10 : 4 })
-      if (enemy.elite) {
+      if (enemy.affixes?.includes('splitter') && !enemy.isMini) {
+        const miniHp = Math.max(1, Math.round(enemy.maxHp * 0.35))
+        for (const offset of [-18, 18]) {
+          splitEnemies.push({
+            id: state.nextId++, kind: 'chaser',
+            x: Math.min(1550, Math.max(50, enemy.x + offset)),
+            y: Math.min(950, Math.max(75, enemy.y)),
+            hp: miniHp, maxHp: miniHp, cooldown: 1.5, dashTime: 0, vx: 0, vy: 0, isMini: true,
+          })
+        }
+        state.effects.push({ id: state.nextId++, kind: 'enemy-split', x: enemy.x, y: enemy.y, value: 0, life: 0.45, angle: 0 })
+      }
+      if (enemy.elite && !enemy.isMini) {
         state.drops.push({ id: state.nextId++, kind: 'coin', x: enemy.x + 10, y: enemy.y, value: 12 })
         if (random(state) < 0.35) state.drops.push({ id: state.nextId++, kind: 'heal', x: enemy.x - 10, y: enemy.y, value: 10 })
+        const chestX = Math.min(1530, Math.max(70, enemy.x))
+        const chestY = Math.min(930, Math.max(95, enemy.y))
+        state.chests.push({ id: state.nextId++, x: chestX, y: chestY, life: 28, age: 0 })
+        state.effects.push({ id: state.nextId++, kind: 'chest-drop', x: chestX, y: chestY, value: 0, life: 0.65, angle: 0 })
       }
       if (state.kills % 2 === 0) state.drops.push({ id: state.nextId++, kind: 'coin', x: enemy.x + 8, y: enemy.y, value: 2 })
       if (state.kills % 8 === 0) state.drops.push({ id: state.nextId++, kind: 'heal', x: enemy.x - 8, y: enemy.y, value: 10 })
       state.effects.push({ id: state.nextId++, kind: 'kill', x: enemy.x, y: enemy.y, value: 0, life: 0.36, angle: 0 })
     }
   }
-  state.enemies = state.enemies.filter((enemy) => enemy.hp > 0)
+  state.enemies = [...state.enemies.filter((enemy) => enemy.hp > 0), ...splitEnemies].slice(0, 80)
   if (state.comboTargetId !== null && !state.enemies.some((enemy) => enemy.id === state.comboTargetId)) {
     state.comboTargetId = null
     state.comboHits = 0
@@ -1137,7 +1608,9 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
   state.bossHazards = state.bossHazards.filter((hazard) => hazard.life > -0.28)
   state.attacks = state.attacks.filter((attack) => attack.life > 0)
   state.drops = state.drops.filter((drop) => drop.value > 0).slice(-140)
-  state.effects = state.effects.filter((effect) => effect.life > 0).slice(-80)
+  state.props = state.props.filter((prop) => prop.hp > 0)
+  state.chests = state.chests.filter((chest) => chest.life > 0)
+  state.effects = state.effects.filter((effect) => effect.life > 0).slice(-100)
 
   if (!state.victory && state.player.xp >= state.player.nextXp) {
     state.player.xp -= state.player.nextXp
