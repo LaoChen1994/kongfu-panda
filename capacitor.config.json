@@ -1,0 +1,13 @@
+{
+  "appId": "com.pidanzz.kongfupanda",
+  "appName": "竹林无双",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#07140e",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}
