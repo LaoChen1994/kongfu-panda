@@ -146,6 +146,10 @@ export type AchievementId =
   | 'reach-wave-5'
   | 'meet-boss'
   | 'slay-boss'
+  | 'chest-hunter'
+  | 'prop-smasher'
+  | 'dual-evolution'
+  | 'triple-evolution'
 
 export interface AchievementSpec {
   id: AchievementId
@@ -240,6 +244,34 @@ export const ACHIEVEMENTS: readonly AchievementSpec[] = [
     rewardEssence: 60,
     badge: '🏆',
   },
+  {
+    id: 'chest-hunter',
+    name: '天机寻宝',
+    desc: '单局开启 3 个天机宝箱。',
+    rewardEssence: 25,
+    badge: '🎁',
+  },
+  {
+    id: 'prop-smasher',
+    name: '扫荡灵物',
+    desc: '单局击碎 10 个竹林机关。',
+    rewardEssence: 20,
+    badge: '🏺',
+  },
+  {
+    id: 'dual-evolution',
+    name: '双神觉醒',
+    desc: '单局觉醒 2 件神兵（专属或通用）。',
+    rewardEssence: 45,
+    badge: '⚔️',
+  },
+  {
+    id: 'triple-evolution',
+    name: '万法归宗',
+    desc: '单局同时觉醒 3 件及以上神兵。',
+    rewardEssence: 70,
+    badge: '👑',
+  },
 ] as const
 
 const VALID_ACHIEVEMENT_IDS = new Set<string>(ACHIEVEMENTS.map((item) => item.id))
@@ -254,6 +286,9 @@ export interface MetaSaveData {
   totalRuns: number
   totalKills: number
   bestCombo: number
+  totalChestsOpened: number
+  totalPropsBroken: number
+  discoveredEvolutions: string[]
 }
 
 export const META_STORAGE_KEY = 'panda-meta-progression-v1'
@@ -276,6 +311,9 @@ export function createDefaultMetaSave(): MetaSaveData {
     totalRuns: 0,
     totalKills: 0,
     bestCombo: 0,
+    totalChestsOpened: 0,
+    totalPropsBroken: 0,
+    discoveredEvolutions: [],
   }
 }
 
@@ -303,6 +341,8 @@ export function parseMetaSave(raw: string | null): MetaSaveData {
     fallback.totalRuns = toNonNegativeInt(Reflect.get(parsed, 'totalRuns'))
     fallback.totalKills = toNonNegativeInt(Reflect.get(parsed, 'totalKills'))
     fallback.bestCombo = toNonNegativeInt(Reflect.get(parsed, 'bestCombo'))
+    fallback.totalChestsOpened = toNonNegativeInt(Reflect.get(parsed, 'totalChestsOpened'))
+    fallback.totalPropsBroken = toNonNegativeInt(Reflect.get(parsed, 'totalPropsBroken'))
 
     const rawMode: unknown = Reflect.get(parsed, 'selectedMode')
     if (isRunMode(rawMode)) fallback.selectedMode = rawMode
@@ -326,6 +366,20 @@ export function parseMetaSave(raw: string | null): MetaSaveData {
           if (!seen.has(id)) {
             seen.add(id)
             fallback.unlockedAchievements.push(id)
+          }
+        }
+      }
+    }
+
+    const rawEvolutions: unknown = Reflect.get(parsed, 'discoveredEvolutions')
+    if (Array.isArray(rawEvolutions)) {
+      const seen = new Set<string>()
+      for (const entry of rawEvolutions) {
+        if (typeof entry === 'string') {
+          const id = entry.trim()
+          if (id.length > 0 && !seen.has(id)) {
+            seen.add(id)
+            fallback.discoveredEvolutions.push(id)
           }
         }
       }
@@ -425,6 +479,13 @@ export function applyDojoAndModeToState(state: GameState, save: MetaSaveData, mo
   }
 }
 
+export function recordDiscoveredEvolution(save: MetaSaveData, weaponId: string): boolean {
+  const id = weaponId.trim()
+  if (!id || save.discoveredEvolutions.includes(id)) return false
+  save.discoveredEvolutions.push(id)
+  return true
+}
+
 export interface LiveAchievementContext {
   kills: number
   maxCombo: number
@@ -436,6 +497,9 @@ export interface LiveAchievementContext {
   wave: number
   bossMet: boolean
   victory: boolean
+  chestsOpened?: number
+  propsBroken?: number
+  evolvedWeaponCount?: number
 }
 
 const ACHIEVEMENT_CHECKS: Record<AchievementId, (ctx: LiveAchievementContext) => boolean> = {
@@ -451,6 +515,10 @@ const ACHIEVEMENT_CHECKS: Record<AchievementId, (ctx: LiveAchievementContext) =>
   'reach-wave-5': (ctx) => ctx.wave >= 5,
   'meet-boss': (ctx) => ctx.bossMet,
   'slay-boss': (ctx) => ctx.victory,
+  'chest-hunter': (ctx) => (ctx.chestsOpened ?? 0) >= 3,
+  'prop-smasher': (ctx) => (ctx.propsBroken ?? 0) >= 10,
+  'dual-evolution': (ctx) => (ctx.evolvedWeaponCount ?? 0) >= 2,
+  'triple-evolution': (ctx) => (ctx.evolvedWeaponCount ?? 0) >= 3,
 }
 
 export function evaluateLiveAchievements(save: MetaSaveData, ctx: LiveAchievementContext): AchievementSpec[] {

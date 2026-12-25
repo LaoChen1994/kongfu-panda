@@ -15,6 +15,7 @@ import {
   getNextAffordableDojoHint,
   loadMetaSave,
   parseMetaSave,
+  recordDiscoveredEvolution,
   refundAllDojoUpgrades,
   saveMetaSave,
   type AchievementId,
@@ -48,11 +49,11 @@ test('RUN_MODES, DOJO_UPGRADES, and ACHIEVEMENTS specs are complete and valid', 
     assert.ok(upgrade.costStep > 0)
   }
 
-  assert.equal(ACHIEVEMENTS.length, 12)
+  assert.equal(ACHIEVEMENTS.length, 16)
   const uniqueIds = new Set(ACHIEVEMENTS.map((a) => a.id))
-  assert.equal(uniqueIds.size, 12)
+  assert.equal(uniqueIds.size, 16)
   for (const achievement of ACHIEVEMENTS) {
-    assert.ok(achievement.rewardEssence >= 10 && achievement.rewardEssence <= 60)
+    assert.ok(achievement.rewardEssence >= 10 && achievement.rewardEssence <= 70)
     assert.ok(achievement.name.length > 0 && achievement.desc.length > 0)
   }
 })
@@ -100,6 +101,33 @@ test('parseMetaSave handles missing, corrupted, wrong-version, and out-of-range 
   assert.equal(parsed.totalRuns, 0)
   assert.equal(parsed.totalKills, 120)
   assert.equal(parsed.bestCombo, 33)
+  assert.equal(parsed.totalChestsOpened, 0)
+  assert.equal(parsed.totalPropsBroken, 0)
+  assert.deepEqual(parsed.discoveredEvolutions, [])
+
+  const legacyV1 = parseMetaSave(JSON.stringify({
+    version: 1,
+    essence: 30,
+    totalEssenceEarned: 50,
+    unlockedAchievements: ['first-blood'],
+    totalRuns: 3,
+    totalKills: 88,
+    bestCombo: 19,
+  }))
+  assert.equal(legacyV1.essence, 30)
+  assert.equal(legacyV1.totalChestsOpened, 0)
+  assert.equal(legacyV1.totalPropsBroken, 0)
+  assert.deepEqual(legacyV1.discoveredEvolutions, [])
+
+  const withRound2Fields = parseMetaSave(JSON.stringify({
+    version: 1,
+    totalChestsOpened: 7.9,
+    totalPropsBroken: -2,
+    discoveredEvolutions: ['bamboo-staff', ' bamboo-staff ', '', '   ', 42, null, 'firecracker-launcher', 'bamboo-staff'],
+  }))
+  assert.equal(withRound2Fields.totalChestsOpened, 7)
+  assert.equal(withRound2Fields.totalPropsBroken, 0)
+  assert.deepEqual(withRound2Fields.discoveredEvolutions, ['bamboo-staff', 'firecracker-launcher'])
 
   const validMode = parseMetaSave(JSON.stringify({ version: 1, selectedMode: 'master', essence: 15, totalEssenceEarned: 80 }))
   assert.equal(validMode.selectedMode, 'master')
@@ -251,27 +279,31 @@ test('applyDojoAndModeToState does not mutate state at level 0 standard mode and
   assert.equal(shimo.player.enemyPressure, 1.22)
 })
 
-test('evaluateLiveAchievements unlocks all 12 achievements exactly once and awards essence without duplication', () => {
+test('evaluateLiveAchievements unlocks all 16 achievements exactly once and awards essence without duplication', () => {
   const save = createDefaultMetaSave()
 
-  // Baseline empty context unlocks nothing
+  // Baseline empty context (omitting optional Round 2 fields) unlocks nothing
   assert.deepEqual(evaluateLiveAchievements(save, emptyAchievementContext()), [])
   assert.equal(save.essence, 0)
   assert.equal(save.unlockedAchievements.length, 0)
 
-  const steps: Array<{ id: AchievementId; patch: Partial<LiveAchievementContext> }> = [
-    { id: 'first-blood', patch: { kills: 1 } },
-    { id: 'combo-12', patch: { maxCombo: 12 } },
-    { id: 'combo-25', patch: { maxCombo: 25 } },
-    { id: 'combo-50', patch: { maxCombo: 50 } },
-    { id: 'fever-unleashed', patch: { feverTriggers: 1 } },
-    { id: 'bounty-hunter', patch: { bountiesCompleted: 1 } },
-    { id: 'rich-panda', patch: { coins: 100 } },
-    { id: 'full-arsenal', patch: { weaponCount: 4 } },
-    { id: 'weapon-evolved', patch: { signatureEvolved: true } },
-    { id: 'reach-wave-5', patch: { wave: 5 } },
-    { id: 'meet-boss', patch: { bossMet: true } },
-    { id: 'slay-boss', patch: { victory: true } },
+  const steps: Array<{ id: AchievementId; patch: Partial<LiveAchievementContext>; expectedReward: number }> = [
+    { id: 'first-blood', patch: { kills: 1 }, expectedReward: 10 },
+    { id: 'combo-12', patch: { maxCombo: 12 }, expectedReward: 15 },
+    { id: 'combo-25', patch: { maxCombo: 25 }, expectedReward: 25 },
+    { id: 'combo-50', patch: { maxCombo: 50 }, expectedReward: 45 },
+    { id: 'fever-unleashed', patch: { feverTriggers: 1 }, expectedReward: 15 },
+    { id: 'bounty-hunter', patch: { bountiesCompleted: 1 }, expectedReward: 20 },
+    { id: 'rich-panda', patch: { coins: 100 }, expectedReward: 20 },
+    { id: 'full-arsenal', patch: { weaponCount: 4 }, expectedReward: 30 },
+    { id: 'weapon-evolved', patch: { signatureEvolved: true }, expectedReward: 40 },
+    { id: 'reach-wave-5', patch: { wave: 5 }, expectedReward: 20 },
+    { id: 'meet-boss', patch: { bossMet: true }, expectedReward: 30 },
+    { id: 'slay-boss', patch: { victory: true }, expectedReward: 60 },
+    { id: 'chest-hunter', patch: { chestsOpened: 3 }, expectedReward: 25 },
+    { id: 'prop-smasher', patch: { propsBroken: 10 }, expectedReward: 20 },
+    { id: 'dual-evolution', patch: { evolvedWeaponCount: 2 }, expectedReward: 45 },
+    { id: 'triple-evolution', patch: { evolvedWeaponCount: 3 }, expectedReward: 70 },
   ]
 
   let expectedEssence = 0
@@ -282,6 +314,7 @@ test('evaluateLiveAchievements unlocks all 12 achievements exactly once and awar
     const newlyUnlocked = evaluateLiveAchievements(save, cumulativeContext)
     assert.equal(newlyUnlocked.length, 1, `expected only ${step.id} to unlock`)
     assert.equal(newlyUnlocked[0].id, step.id)
+    assert.equal(newlyUnlocked[0].rewardEssence, step.expectedReward)
     expectedEssence += newlyUnlocked[0].rewardEssence
     assert.equal(save.essence, expectedEssence)
     assert.equal(save.totalEssenceEarned, expectedEssence)
@@ -289,11 +322,22 @@ test('evaluateLiveAchievements unlocks all 12 achievements exactly once and awar
 
   // Re-evaluating with everything fulfilled must not re-unlock or re-award
   assert.deepEqual(evaluateLiveAchievements(save, cumulativeContext), [])
-  assert.equal(save.unlockedAchievements.length, 12)
-  assert.equal(new Set(save.unlockedAchievements).size, 12)
+  assert.equal(save.unlockedAchievements.length, 16)
+  assert.equal(new Set(save.unlockedAchievements).size, 16)
   const totalRewardSum = ACHIEVEMENTS.reduce((sum, item) => sum + item.rewardEssence, 0)
   assert.equal(save.essence, totalRewardSum)
   assert.equal(save.totalEssenceEarned, totalRewardSum)
+})
+
+test('recordDiscoveredEvolution deduplicates weapon IDs and ignores blanks', () => {
+  const save = createDefaultMetaSave()
+  assert.equal(recordDiscoveredEvolution(save, ''), false)
+  assert.equal(recordDiscoveredEvolution(save, '   '), false)
+  assert.equal(recordDiscoveredEvolution(save, 'bamboo-staff'), true)
+  assert.equal(recordDiscoveredEvolution(save, 'bamboo-staff'), false)
+  assert.equal(recordDiscoveredEvolution(save, ' bamboo-staff '), false)
+  assert.equal(recordDiscoveredEvolution(save, 'iron-pot-gauntlets'), true)
+  assert.deepEqual(save.discoveredEvolutions, ['bamboo-staff', 'iron-pot-gauntlets'])
 })
 
 test('calculateRunEssenceReward computes breakdown accurately across standard, frenzy, and master modes', () => {

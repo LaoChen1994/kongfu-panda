@@ -62,8 +62,11 @@
                     <span>竹林武馆</span>
                     <i id="dojo-affordable-dot" class="meta-dot" hidden aria-hidden="true"></i>
                   </button>
+                  <button id="open-codex-btn" class="meta-nav-btn" type="button">
+                    <span>神兵图鉴 <b id="meta-codex-count">0/8</b></span>
+                  </button>
                   <button id="open-achievements-btn" class="meta-nav-btn" type="button">
-                    <span>江湖功勋 <b id="meta-ach-count">0/12</b></span>
+                    <span>江湖功勋 <b id="meta-ach-count">0/16</b></span>
                   </button>
                 </div>
                 <div class="language-controls" role="group" aria-label="Language / 语言">
@@ -275,6 +278,9 @@
             <div class="choice-header">
               <p id="choice-kicker" class="choice-kicker">境界突破</p>
               <h2 id="choice-title">选择一门强化</h2>
+              <button id="shop-codex-btn" class="meta-nav-btn shop-codex-btn" type="button" hidden>
+                <span>觉醒配方</span>
+              </button>
               <p id="choice-copy" class="choice-copy">战斗已暂停，选择会立即改变本局构筑</p>
             </div>
             <div id="choice-cards" class="choice-cards"></div>
@@ -330,12 +336,26 @@
             <header class="meta-modal-head">
               <div>
                 <p class="choice-kicker">灵竹谷 · 侠名录</p>
-                <h2 id="ach-modal-title">江湖功勋簿 <small id="ach-modal-progress">0 / 12</small></h2>
+                <h2 id="ach-modal-title">江湖功勋簿 <small id="ach-modal-progress">0 / 16</small></h2>
               </div>
               <button id="ach-close-btn" class="meta-close-btn" type="button" aria-label="关闭功勋簿">✕</button>
             </header>
             <p class="meta-modal-lead">局内达成功勋即刻弹出贺榜并赠送灵竹魄，助你更快修成无双宗师！</p>
             <div id="achievements-grid" class="achievements-grid"></div>
+          </section>
+        </div>
+
+        <div id="codex-overlay" class="overlay meta-overlay" hidden>
+          <section class="overlay-card meta-modal codex-modal" role="dialog" aria-modal="true" aria-labelledby="codex-modal-title">
+            <header class="meta-modal-head">
+              <div>
+                <p class="choice-kicker">灵竹谷 · 觉醒秘录</p>
+                <h2 id="codex-modal-title">神兵觉醒配方 <small id="codex-modal-progress">0 / 8</small></h2>
+              </div>
+              <button id="codex-close-btn" class="meta-close-btn" type="button" aria-label="关闭图鉴">✕</button>
+            </header>
+            <p class="meta-modal-lead">查看全部 8 组神兵与宝物羁绊，集齐 Lv.5 武器与对应催化宝物即可触发质变觉醒！</p>
+            <div id="codex-grid" class="codex-grid"></div>
           </section>
         </div>
 
@@ -471,6 +491,7 @@
           </div>
 
           <div class="hud-right-cluster">
+            <span id="pending-chest-pill" class="pending-chest-pill" role="status" hidden>📦 <span id="pending-chest-label">待开宝箱</span> ×<b id="pending-chest-count">0</b></span>
             <div id="dash" class="dash ready" style="--dash-pct: 100%">闪避就绪</div>
             <button id="sound-toggle" class="hud-tool-btn sound-toggle" type="button" hidden aria-label="切换音效" aria-pressed="false">
               <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>

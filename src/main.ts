@@ -1,6 +1,6 @@
 import { t, locale, setLocale, resolveLocale, applyStaticTranslations } from './i18n.js'
 import './style.css'
-import { buyItem, chooseUpgrade, continueWave, createGameState, getBambooWeaponCount, getWeaponGrowth, getShopPrice, openTreasureChest, refreshShop, refreshUpgrades, sellItem, sellWeapon, stepGame, toggleShopLock } from './simulation.js'
+import { buyItem, chooseUpgrade, continueWave, createGameState, getBambooWeaponCount, getWeaponGrowth, getShopPrice, openTreasureChest, refreshShop, refreshUpgrades, sellItem, sellWeapon, stepGame, toggleShopLock, triggerFeverShockwave } from './simulation.js'
 import { characters, type CharacterId } from './game/content/characters.js'
 import type { ChestOpenResult, ChestReward, DamageSource, GameState } from './game/simulation/state.js'
 import { injurySources } from './game/content/enemies.js'
@@ -24,6 +24,7 @@ import {
   getDojoUpgradeCost,
   getNextAffordableDojoHint,
   loadMetaSave,
+  recordDiscoveredEvolution,
   refundAllDojoUpgrades,
   saveMetaSave,
   type RunMode,
@@ -87,6 +88,7 @@ type RendererVfxBridge = BattleRenderer2D & {
   spawnThunderFlash?: () => void
   spawnPropBreakBurst?: (simX: number, simY: number, kind?: 'wine-jar' | 'spirit-lantern') => void
   spawnEvolutionAura?: (simX: number, simY: number) => void
+  spawnFeverShockwave?: (simX: number, simY: number) => void
   spawnDamageText: (
     x: number,
     y: number,
@@ -194,10 +196,22 @@ const bossTrailEl = document.querySelector<HTMLElement>('#boss-trail')
 const healthCardEl = document.querySelector<HTMLElement>('.health-card')
 const dojoOverlay = document.querySelector<HTMLElement>('#dojo-overlay')
 const achievementsOverlay = document.querySelector<HTMLElement>('#achievements-overlay')
+const codexOverlay = document.querySelector<HTMLElement>('#codex-overlay')
+const shopCodexBtn = document.querySelector<HTMLButtonElement>('#shop-codex-btn')
+const pendingChestPill = document.querySelector<HTMLElement>('#pending-chest-pill')
+const pendingChestCount = document.querySelector<HTMLElement>('#pending-chest-count')
 const chestOverlay = document.querySelector<HTMLElement>('#chest-overlay')
 const rewardToastEl = document.querySelector<HTMLElement>('#reward-toast')
 const bountyCardEl = document.querySelector<HTMLElement>('#bounty-card')
 const comboHudEl = document.querySelector<HTMLElement>('#combo-hud')
+const SIGNATURE_WEAPON_IDS = ['bamboo-staff', 'leaf-dart', 'iron-bamboo-shield'] as const
+const TOTAL_EVOLUTION_RECIPES = SIGNATURE_WEAPON_IDS.length + weaponIds.length
+let codexReturnFocusEl: HTMLElement | null = null
+let playtestCodexDiscovered: Set<string> | null = null
+
+const playCodexOpenSound = (): void => {
+  soundEngine.playCodexOpen()
+}
 
 interface ToastItem { kicker: string; title: string; sub: string; tone: 'gold' | 'jade' | 'violet' }
 const toastQueue: ToastItem[] = []
@@ -211,6 +225,7 @@ const isAnyBlockingOverlayVisible = (): boolean => {
     || (chestOverlay && !chestOverlay.hidden)
     || (dojoOverlay && !dojoOverlay.hidden)
     || (achievementsOverlay && !achievementsOverlay.hidden)
+    || (codexOverlay && !codexOverlay.hidden)
     || (!document.querySelector<HTMLElement>('#choice-overlay')?.hidden),
   )
 }
@@ -271,6 +286,11 @@ const syncMetaHeaderUI = (): void => {
   if (achCount) achCount.textContent = `${metaSave.unlockedAchievements.length}/${ACHIEVEMENTS.length}`
   const achProg = document.querySelector<HTMLElement>('#ach-modal-progress')
   if (achProg) achProg.textContent = `${metaSave.unlockedAchievements.length} / ${ACHIEVEMENTS.length}`
+  const codexDiscoveredCount = playtestCodexDiscovered ? playtestCodexDiscovered.size : (metaSave.discoveredEvolutions?.length ?? 0)
+  const codexCount = document.querySelector<HTMLElement>('#meta-codex-count')
+  if (codexCount) codexCount.textContent = `${codexDiscoveredCount}/${TOTAL_EVOLUTION_RECIPES}`
+  const codexProg = document.querySelector<HTMLElement>('#codex-modal-progress')
+  if (codexProg) codexProg.textContent = `${codexDiscoveredCount} / ${TOTAL_EVOLUTION_RECIPES}`
   const dot = document.querySelector<HTMLElement>('#dojo-affordable-dot')
   const hint = getNextAffordableDojoHint(metaSave)
   if (dot) dot.hidden = !(hint && hint.canAffordNow)
@@ -329,6 +349,119 @@ const renderAchievementsModal = (): void => {
   }).join('')
 }
 
+const renderCodexModal = (liveState?: GameState): void => {
+  syncMetaHeaderUI()
+  const grid = document.querySelector<HTMLElement>('#codex-grid')
+  if (!grid) return
+  const discoveredSet = playtestCodexDiscovered ?? new Set(metaSave.discoveredEvolutions ?? [])
+  const base = import.meta.env.BASE_URL
+  const recipes = [
+    ...SIGNATURE_WEAPON_IDS.map((weaponId) => {
+      const spec = signatureWeapons[weaponId]
+      const catalyst = items[spec.evolution.requiredItem]
+      const isHeroWeapon = liveState ? characters[liveState.characterId].weaponId === weaponId : false
+      const weaponLv = isHeroWeapon && liveState ? liveState.signatureWeaponLevel : 0
+      const hasCatalyst = Boolean(liveState?.ownedItems.includes(spec.evolution.requiredItem))
+      const evolvedThisRun = Boolean(isHeroWeapon && liveState?.signatureWeaponEvolved)
+      return {
+        weaponId,
+        isSignature: true,
+        weaponName: spec.name,
+        weaponImage: spec.image,
+        itemName: catalyst.name,
+        itemImage: catalyst.image,
+        evolvedName: spec.evolution.name,
+        evolvedImage: spec.evolution.image,
+        description: spec.evolution.description,
+        weaponLv,
+        hasCatalyst,
+        evolvedThisRun,
+        readyNow: !evolvedThisRun && isHeroWeapon && weaponLv >= 5 && hasCatalyst,
+        bothOwned: !evolvedThisRun && isHeroWeapon && weaponLv >= 1 && hasCatalyst,
+        discovered: discoveredSet.has(weaponId),
+      }
+    }),
+    ...weaponIds.map((weaponId) => {
+      const weapon = weapons[weaponId]
+      const evo = weaponEvolutions[weaponId]
+      const catalyst = items[evo.requiredItem]
+      const weaponLv = liveState ? (liveState.weaponLevels[weaponId] ?? 0) : 0
+      const hasCatalyst = Boolean(liveState?.ownedItems.includes(evo.requiredItem))
+      const evolvedThisRun = Boolean(liveState?.evolvedWeapons?.[weaponId])
+      return {
+        weaponId,
+        isSignature: false,
+        weaponName: weapon.name,
+        weaponImage: weapon.image,
+        itemName: catalyst.name,
+        itemImage: catalyst.image,
+        evolvedName: evo.name,
+        evolvedImage: evo.image,
+        description: evo.description,
+        weaponLv,
+        hasCatalyst,
+        evolvedThisRun,
+        readyNow: !evolvedThisRun && weaponLv >= 5 && hasCatalyst,
+        bothOwned: !evolvedThisRun && weaponLv >= 1 && hasCatalyst,
+        discovered: discoveredSet.has(weaponId),
+      }
+    }),
+  ]
+
+  grid.innerHTML = recipes.map((r) => {
+    const status = r.evolvedThisRun
+      ? { cls: 'is-evolved', label: t('本局已觉醒') }
+      : r.readyNow
+        ? { cls: 'is-ready', label: t('可立即觉醒') }
+        : r.bothOwned
+          ? { cls: 'is-pair', label: t('凑齐羁绊') }
+          : r.discovered
+            ? { cls: 'is-discovered', label: t('已收录') }
+            : { cls: 'is-locked', label: t('未收录') }
+    const progressMeta = liveState && r.weaponLv > 0 && !r.evolvedThisRun ? `<small class="codex-lv">Lv.${r.weaponLv}/5</small>` : ''
+    return `<article class="codex-card ${status.cls}" data-weapon="${r.weaponId}">
+      <div class="codex-card-head">
+        <span class="codex-kind${r.isSignature ? ' is-sig' : ''}">${r.isSignature ? t('专属') : t('通用')}</span>
+        ${progressMeta}
+        <span class="codex-status-pill ${status.cls}">${status.label}</span>
+      </div>
+      <div class="codex-formula">
+        <span class="codex-node${r.weaponLv > 0 ? ' is-held' : ''}">
+          <img src="${base}${r.weaponImage}" alt="" />
+          <b>${t(r.weaponName)}</b>
+        </span>
+        <span class="codex-op" aria-hidden="true">+</span>
+        <span class="codex-node${r.hasCatalyst ? ' is-held' : ''}">
+          <img src="${base}${r.itemImage}" alt="" />
+          <b>${t(r.itemName)}</b>
+        </span>
+        <span class="codex-op is-arrow" aria-hidden="true">→</span>
+        <span class="codex-node is-result">
+          <img src="${base}${r.evolvedImage}" alt="" />
+          <b>${t(r.evolvedName)}</b>
+        </span>
+      </div>
+      <p class="codex-desc">${t(r.description)}</p>
+    </article>`
+  }).join('')
+}
+
+const openCodexModal = (triggerEl?: HTMLElement | null, liveState?: GameState): void => {
+  if (!codexOverlay) return
+  codexReturnFocusEl = triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  renderCodexModal(liveState)
+  codexOverlay.hidden = false
+  document.querySelector<HTMLButtonElement>('#codex-close-btn')?.focus({ preventScroll: true })
+}
+
+const closeCodexModal = (): void => {
+  if (!codexOverlay || codexOverlay.hidden) return
+  codexOverlay.hidden = true
+  const focusTarget = codexReturnFocusEl
+  codexReturnFocusEl = null
+  if (focusTarget && focusTarget.isConnected && !focusTarget.hidden) focusTarget.focus({ preventScroll: true })
+}
+
 const syncRunModeUI = (mode: RunMode): void => {
   selectedRunMode = mode
   metaSave.selectedMode = mode
@@ -368,6 +501,20 @@ document.querySelector<HTMLButtonElement>('#open-achievements-btn')?.addEventLis
 })
 document.querySelector<HTMLButtonElement>('#ach-close-btn')?.addEventListener('click', () => {
   if (achievementsOverlay) achievementsOverlay.hidden = true
+})
+document.querySelector<HTMLButtonElement>('#open-codex-btn')?.addEventListener('click', (e) => {
+  soundEngine.unlock()
+  playCodexOpenSound()
+  openCodexModal(e.currentTarget as HTMLElement, activeBattle?.getState())
+})
+shopCodexBtn?.addEventListener('click', (e) => {
+  soundEngine.unlock()
+  playCodexOpenSound()
+  openCodexModal(e.currentTarget as HTMLElement, activeBattle?.getState())
+})
+document.querySelector<HTMLButtonElement>('#codex-close-btn')?.addEventListener('click', () => closeCodexModal())
+codexOverlay?.addEventListener('click', (e) => {
+  if (e.target === codexOverlay) closeCodexModal()
 })
 document.querySelectorAll<HTMLButtonElement>('[data-run-mode]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -469,6 +616,13 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('[data-languag
     syncRunModeUI(selectedRunMode)
     if (dojoOverlay && !dojoOverlay.hidden) renderDojoModal()
     if (achievementsOverlay && !achievementsOverlay.hidden) renderAchievementsModal()
+    if (codexOverlay && !codexOverlay.hidden) renderCodexModal(activeBattle?.getState())
+    if (shopCodexBtn) {
+      const lbl = shopCodexBtn.querySelector('span')
+      if (lbl) lbl.textContent = t('觉醒配方')
+    }
+    const pendingLabel = document.querySelector<HTMLElement>('#pending-chest-label')
+    if (pendingLabel) pendingLabel.textContent = t('待开宝箱')
     document.querySelector<HTMLElement>('#overlay-title')!.textContent = t('竹息凝神')
     document.querySelector<HTMLElement>('#overlay-copy')!.textContent = t('战斗与计时已暂停')
     activeBattle?.onLocaleChanged()
@@ -574,6 +728,7 @@ class BattleController2D {
   private evolutionShown = false
   private evoQueue: Array<{ key: string; name: string; description: string; image: string }> = []
   private seenEvolutionKeys = new Set<string>()
+  private seenDiscoveryKeys = new Set<string>()
   private evoBannerTimer = 0
   private sawOnboardingUpgrade = false
   private sawOnboardingShop = false
@@ -630,6 +785,19 @@ class BattleController2D {
 
     this.lastTs = performance.now()
     this.tick(this.lastTs)
+  }
+
+  public getState(): GameState {
+    return this.state
+  }
+
+  private recordEvolutionDiscovery(weaponId: string): void {
+    if (!weaponId || this.seenDiscoveryKeys.has(weaponId)) return
+    this.seenDiscoveryKeys.add(weaponId)
+    if (recordDiscoveredEvolution(metaSave, weaponId)) {
+      saveMetaSave(metaSave)
+      syncMetaHeaderUI()
+    }
   }
 
   public onLocaleChanged(): void {
@@ -1036,11 +1204,11 @@ class BattleController2D {
         { id: this.state.nextId++, x: px - 95, y: py - 95, life: 30, age: 1.5 },
       ]
       this.state.drops = [
-        { id: this.state.nextId++, kind: 'magnet', x: px + 88, y: py + 76, value: 1 },
-        { id: this.state.nextId++, kind: 'thunder', x: px - 25, y: py + 115, value: 1 },
+        { id: this.state.nextId++, kind: 'magnet', x: 610, y: 410, value: 1 },
+        { id: this.state.nextId++, kind: 'thunder', x: 990, y: 610, value: 1 },
       ]
       this.state.enemies = [
-        { id: this.state.nextId++, kind: 'bomber', x: px + 190, y: py + 65, hp: 90, maxHp: 90, cooldown: 0, dashTime: 0, vx: 0, vy: 0, telegraph: 0.48 },
+        { id: this.state.nextId++, kind: 'bomber', x: 980, y: 420, hp: 90, maxHp: 90, cooldown: 0, dashTime: 0, vx: 0, vy: 0, telegraph: 1.8 },
         { id: this.state.nextId++, kind: 'healer', x: px + 260, y: py - 45, hp: 110, maxHp: 110, cooldown: 0, dashTime: 0, vx: 0, vy: 0, healCooldown: 2 },
         { id: this.state.nextId++, kind: 'boar', x: px - 245, y: py + 10, hp: 220, maxHp: 220, cooldown: 0, dashTime: 0, vx: 0, vy: 0, facingX: 1, facingY: 0, telegraph: 0.45, chargeAngle: 0 },
         { id: this.state.nextId++, kind: 'dasher', x: px + 20, y: py - 155, hp: 320, maxHp: 320, cooldown: 99, dashTime: 0, vx: 0, vy: 0, elite: true, affixes: ['swift', 'shielded'], shield: 120, maxShield: 120 },
@@ -1226,6 +1394,7 @@ class BattleController2D {
       this.evolutionShown = false
       this.evoQueue = []
       this.seenEvolutionKeys.clear()
+      this.seenDiscoveryKeys.clear()
       this.evoBannerTimer = 0
       this.chestOpen = false
       this.chestResult = null
@@ -1275,6 +1444,27 @@ class BattleController2D {
       this.heldKeys.add(event.code)
       if (this.adTransition) { event.preventDefault(); return }
       if (event.repeat) return
+      if (codexOverlay && !codexOverlay.hidden) {
+        if (event.code === 'Escape') {
+          event.preventDefault()
+          closeCodexModal()
+        }
+        return
+      }
+      if (dojoOverlay && !dojoOverlay.hidden) {
+        if (event.code === 'Escape') {
+          event.preventDefault()
+          dojoOverlay.hidden = true
+        }
+        return
+      }
+      if (achievementsOverlay && !achievementsOverlay.hidden) {
+        if (event.code === 'Escape') {
+          event.preventDefault()
+          achievementsOverlay.hidden = true
+        }
+        return
+      }
       if (this.chestOpen) {
         if (event.code === 'Space' || event.code === 'Enter') {
           event.preventDefault()
@@ -1340,6 +1530,11 @@ class BattleController2D {
         ? `shop-${this.state.wave}-${this.state.player.coins}-${this.state.shopChoices.join('-')}-${this.state.lockedShopIndices.join('-')}-${this.state.ownedItems.join('-')}-${this.state.signatureWeaponLevel}-${this.state.signatureWeaponEvolved}-${Object.entries(this.state.weaponLevels).join('-')}-${Object.entries(this.state.evolvedWeapons ?? {}).join('-')}-${this.state.player.extraProjectiles}`
         : ''
     overlay.hidden = !mode
+    if (shopCodexBtn) {
+      shopCodexBtn.hidden = !this.state.shopOpen
+      const lbl = shopCodexBtn.querySelector('span')
+      if (lbl) lbl.textContent = t('觉醒配方')
+    }
     if (!mode || `${locale}-${mode}` === this.overlayMode) return
     this.overlayMode = `${locale}-${mode}`
     overlay.scrollTop = 0
@@ -1593,6 +1788,10 @@ class BattleController2D {
             this.renderer3d.triggerShake(0.45, 0.2)
             this.renderer3d.spawnComboBurst(this.state.player.x, this.state.player.y, 4)
             pushRewardToast({ kicker: t('🔥 气势满溢'), title: t('无双狂热爆发！'), sub: t('8 秒全速激战 · 连斩势不可挡'), tone: 'gold' })
+          }
+          if (feverStarted || (newTier && newTier.tier >= 3)) {
+            triggerFeverShockwave(this.state, 210, Math.round(42 * this.state.player.damage))
+            this.renderer3d.spawnFeverShockwave(this.state.player.x, this.state.player.y)
           }
         }
       }
@@ -1918,6 +2117,7 @@ class BattleController2D {
     if (this.state.evolutionQueue && this.state.evolutionQueue.length > 0) {
       while (this.state.evolutionQueue.length > 0) {
         const ev = this.state.evolutionQueue.shift()!
+        this.recordEvolutionDiscovery(ev.weaponId)
         const key = `${ev.id}-${ev.weaponId}`
         if (!this.seenEvolutionKeys.has(key)) {
           this.seenEvolutionKeys.add(key)
@@ -1927,11 +2127,18 @@ class BattleController2D {
     }
     if (this.state.signatureWeaponEvolved && !this.evolutionShown) {
       this.evolutionShown = true
-      const sig = signatureWeapons[characters[this.state.characterId].weaponId]
-      const sigKey = `sig-${characters[this.state.characterId].weaponId}`
+      const sigWeaponId = characters[this.state.characterId].weaponId
+      this.recordEvolutionDiscovery(sigWeaponId)
+      const sig = signatureWeapons[sigWeaponId]
+      const sigKey = `sig-${sigWeaponId}`
       if (!this.seenEvolutionKeys.has(sigKey)) {
         this.seenEvolutionKeys.add(sigKey)
         this.evoQueue.push({ key: sigKey, name: sig.evolution.name, description: sig.evolution.description, image: sig.evolution.image })
+      }
+    }
+    if (this.state.evolvedWeapons) {
+      for (const [weaponId, evolved] of Object.entries(this.state.evolvedWeapons)) {
+        if (evolved) this.recordEvolutionDiscovery(weaponId)
       }
     }
     const ann = document.querySelector<HTMLElement>('#evolution-announcement')
@@ -2029,6 +2236,18 @@ class BattleController2D {
       }
     }
 
+    if (pendingChestPill && pendingChestCount) {
+      const pending = this.state.pendingChests ?? 0
+      const showPending = pending > 0 && !this.state.gameOver && !this.state.victory
+      pendingChestPill.hidden = !showPending
+      if (showPending) {
+        const pendingLabel = document.querySelector<HTMLElement>('#pending-chest-label')
+        if (pendingLabel && pendingLabel.textContent !== t('待开宝箱')) pendingLabel.textContent = t('待开宝箱')
+        const val = String(pending)
+        if (pendingChestCount.textContent !== val) pendingChestCount.textContent = val
+      }
+    }
+
     if ((this.state.gameOver || this.state.victory) && !this.resultShown) {
       this.showResultOverlay()
     }
@@ -2046,6 +2265,9 @@ class BattleController2D {
       wave: this.state.wave,
       bossMet: this.state.enemies.some((e) => e.kind === 'boss') || this.state.wave >= 10,
       victory: this.state.victory,
+      chestsOpened: this.state.chestsOpened ?? 0,
+      propsBroken: this.state.propsBroken ?? 0,
+      evolvedWeaponCount: (this.state.signatureWeaponEvolved ? 1 : 0) + Object.values(this.state.evolvedWeapons ?? {}).filter(Boolean).length,
     })
     if (unlocked.length > 0) {
       saveMetaSave(metaSave)
@@ -2135,6 +2357,8 @@ class BattleController2D {
       metaSave.totalRuns += 1
       metaSave.totalKills += this.state.kills
       metaSave.bestCombo = Math.max(metaSave.bestCombo, this.momentum.maxCombo)
+      metaSave.totalChestsOpened = (metaSave.totalChestsOpened ?? 0) + (this.state.chestsOpened ?? 0)
+      metaSave.totalPropsBroken = (metaSave.totalPropsBroken ?? 0) + (this.state.propsBroken ?? 0)
       saveMetaSave(metaSave)
       syncMetaHeaderUI()
     }
@@ -2268,6 +2492,10 @@ const launchBattleWithHero = (characterId: CharacterId): void => {
 }
 
 syncHeroSpotlight(selectedCharacter)
+if (import.meta.env.DEV && new URLSearchParams(location.search).has('playtest-codex')) {
+  playtestCodexDiscovered = new Set(['bamboo-staff', 'firecracker-launcher'])
+  openCodexModal(document.querySelector<HTMLElement>('#open-codex-btn'))
+}
 ;(window as unknown as { __pandaReady?: boolean }).__pandaReady = true
 for (const langBtn of document.querySelectorAll<HTMLButtonElement>('[data-language]')) {
   langBtn.addEventListener('click', () => syncHeroSpotlight(selectedCharacter))
@@ -2276,6 +2504,18 @@ document.querySelector<HTMLButtonElement>('#start-battle-btn')?.addEventListener
 window.addEventListener('keydown', (event) => {
   const selectVisible = !document.querySelector<HTMLElement>('#character-select')?.hidden
   if (!selectVisible || gameStarting) return
+  if (codexOverlay && !codexOverlay.hidden) {
+    if (event.code === 'Escape') { event.preventDefault(); closeCodexModal() }
+    return
+  }
+  if (dojoOverlay && !dojoOverlay.hidden) {
+    if (event.code === 'Escape') { event.preventDefault(); dojoOverlay.hidden = true }
+    return
+  }
+  if (achievementsOverlay && !achievementsOverlay.hidden) {
+    if (event.code === 'Escape') { event.preventDefault(); achievementsOverlay.hidden = true }
+    return
+  }
   if (event.code === 'Enter') { event.preventDefault(); launchBattleWithHero(selectedCharacter) }
   else if (event.code === 'Digit1') syncHeroSpotlight('shanlan')
   else if (event.code === 'Digit2') syncHeroSpotlight('qingtuan')

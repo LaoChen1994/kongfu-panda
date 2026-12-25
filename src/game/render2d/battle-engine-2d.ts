@@ -273,6 +273,9 @@ const AFFIX_BADGE_META: Record<'swift' | 'splitter' | 'shielded', { label: strin
 }
 
 const MAX_GROUND_MARKS = 18
+const INK_OUTLINE = '#2e1f14'
+// Earlier Heaven (先天八卦) pure geometric trigrams (bit 0 = inner, bit 1 = mid, bit 2 = outer; 1 = solid yang, 0 = broken yin)
+const BAGUA_TRIGRAMS: readonly number[] = [0b111, 0b110, 0b010, 0b100, 0b000, 0b001, 0b101, 0b011]
 
 const PRELOAD_SPRITE_KEYS: readonly string[] = [
   'environments/bamboo-ground.png',
@@ -442,6 +445,8 @@ export class BattleRenderer2D {
   private readonly renderQueue: RenderableItem[] = []
   private readonly seenEffectIds = new Set<number>()
   private readonly groundMarks: GroundMark2D[] = []
+  private readonly fissureX = new Float32Array(6)
+  private readonly fissureY = new Float32Array(6)
   private groundMarkCursor = 0
 
   private viewW = 960
@@ -486,6 +491,7 @@ export class BattleRenderer2D {
   private evolutionAuraX = ARENA_W * 0.5
   private evolutionAuraY = ARENA_H * 0.5
   private thunderFlashLife = 0
+  private feverFlashLife = 0
   private impactFlashLife = 0
   private impactFlashX = ARENA_W * 0.5
   private impactFlashY = ARENA_H * 0.5
@@ -944,6 +950,36 @@ export class BattleRenderer2D {
     this.thunderFlashLife = 0.28
   }
 
+  spawnFeverShockwave(simX: number, simY: number): void {
+    if (this.disposed) return
+    this.feverFlashLife = 0.24
+    // Dual expanding golden + crimson-amber shockwaves (20 -> 230)
+    this.spawnShockwave(simX, simY, '#ffd84d', '#fffdf0', 20, 230, 0.58, 9.5)
+    this.spawnShockwave(simX, simY, '#ff682e', '#ffe488', 20, 230, 0.44, 7.2)
+    this.flashImpactGlow(simX, simY, '#ffcf48', 270)
+
+    const goldPalette = ['#ffe46b', '#ffae38', '#fff8d4']
+    for (let i = 0; i < 18; i += 1) {
+      const ang = (i / 18) * Math.PI * 2 + (Math.random() - 0.5) * 0.22
+      const spd = 165 + Math.random() * 165
+      this.emitParticle(
+        simX + Math.cos(ang) * 16,
+        simY + Math.sin(ang) * 10,
+        18 + Math.random() * 14,
+        Math.cos(ang) * spd,
+        Math.sin(ang) * spd * 0.7,
+        115 + Math.random() * 135,
+        240,
+        0.48 + Math.random() * 0.34,
+        7.5 + Math.random() * 5,
+        goldPalette[i % goldPalette.length],
+        'diamond',
+        true,
+      )
+    }
+    this.emitLeafAndInkFlecks(simX, simY, 10, 10, 1.38)
+  }
+
   spawnPropBreakBurst(simX: number, simY: number, kind: 'wine-jar' | 'spirit-lantern'): void {
     if (this.disposed) return
     this.spawnGroundMark(simX, simY, kind === 'wine-jar' ? 42 : 46, 'crack', 2.6)
@@ -1267,6 +1303,7 @@ export class BattleRenderer2D {
     this.levelUpPillarLife = 0
     this.evolutionAuraLife = 0
     this.thunderFlashLife = 0
+    this.feverFlashLife = 0
     this.impactFlashLife = 0
     this.shakeTime = 0
     this.shakeIntensity = 0
@@ -1663,6 +1700,9 @@ export class BattleRenderer2D {
     if (this.thunderFlashLife > 0) {
       this.thunderFlashLife = Math.max(0, this.thunderFlashLife - Math.min(0.05, dt))
     }
+    if (this.feverFlashLife > 0) {
+      this.feverFlashLife = Math.max(0, this.feverFlashLife - Math.min(0.05, dt))
+    }
     if (this.evolutionAuraLife > 0) {
       this.evolutionAuraLife = Math.max(0, this.evolutionAuraLife - Math.min(0.05, dt))
       this.evolutionAuraX = state.player.x
@@ -1827,6 +1867,111 @@ export class BattleRenderer2D {
     }
   }
 
+  private fissureHash(seed: number): number {
+    const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453
+    return v - Math.floor(v)
+  }
+
+  private drawTaperedFissure(
+    ctx: CanvasRenderingContext2D,
+    x0: number,
+    y0: number,
+    angle: number,
+    len: number,
+    baseHalfW: number,
+    seed: number,
+    alpha: number,
+    coreColor: string,
+    edgeColor: string,
+    withFork: boolean,
+    electricGlow: number,
+  ): void {
+    const segs = 4
+    const fx = this.fissureX
+    const fy = this.fissureY
+    let cx = x0
+    let cy = y0
+    fx[0] = cx
+    fy[0] = cy
+    const cosA = Math.cos(angle)
+    const sinA = Math.sin(angle)
+    const px = -sinA
+    const py = cosA
+    const stepLen = len / segs
+
+    for (let s = 1; s <= segs; s += 1) {
+      const t = s / segs
+      const jitter = (this.fissureHash(seed + s * 4.37) - 0.5) * len * 0.24 * Math.sin(t * Math.PI * 0.92 + 0.18)
+      const reach = s === segs ? len : stepLen * s * (0.9 + this.fissureHash(seed + s * 7.13) * 0.2)
+      cx = x0 + cosA * reach + px * jitter
+      cy = y0 + sinA * reach + py * jitter
+      fx[s] = cx
+      fy[s] = cy
+    }
+
+    // Soft outer ink bleed wash (#2d3328) fading gently from center to tip
+    const fillTaper = (widthMult: number, color: string, fillAlpha: number) => {
+      ctx.fillStyle = color
+      ctx.globalAlpha = fillAlpha
+      ctx.beginPath()
+      for (let s = 0; s < segs; s += 1) {
+        const dx = fx[s + 1] - fx[s]
+        const dy = fy[s + 1] - fy[s]
+        const d = Math.hypot(dx, dy) || 1
+        const nx = -dy / d
+        const ny = dx / d
+        const t = s / segs
+        const hw = baseHalfW * widthMult * Math.pow(1 - t, 1.32)
+        if (s === 0) ctx.moveTo(fx[s] + nx * hw, fy[s] + ny * hw)
+        else ctx.lineTo(fx[s] + nx * hw, fy[s] + ny * hw)
+      }
+      ctx.lineTo(fx[segs], fy[segs])
+      for (let s = segs - 1; s >= 0; s -= 1) {
+        const dx = fx[s + 1] - fx[s]
+        const dy = fy[s + 1] - fy[s]
+        const d = Math.hypot(dx, dy) || 1
+        const nx = -dy / d
+        const ny = dx / d
+        const t = s / segs
+        const hw = baseHalfW * widthMult * Math.pow(1 - t, 1.32)
+        ctx.lineTo(fx[s] - nx * hw, fy[s] - ny * hw)
+      }
+      ctx.closePath()
+      ctx.fill()
+    }
+
+    fillTaper(1.65, edgeColor, alpha * 0.42)
+    fillTaper(0.95, coreColor, alpha * 0.88)
+
+    if (electricGlow > 0.02) {
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.globalAlpha = electricGlow * 0.72
+      ctx.strokeStyle = '#74ecff'
+      ctx.lineWidth = Math.max(1, baseHalfW * 0.7)
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.beginPath()
+      ctx.moveTo(fx[0], fy[0])
+      for (let s = 1; s <= segs; s += 1) {
+        ctx.lineTo(fx[s], fy[s])
+      }
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    if (withFork) {
+      const forkIdx = this.fissureHash(seed + 19.3) > 0.48 ? 2 : 1
+      const branchX = fx[forkIdx]
+      const branchY = fy[forkIdx]
+      const forkSide = this.fissureHash(seed + 29.7) > 0.5 ? 1 : -1
+      const forkAngle = angle + forkSide * (0.42 + this.fissureHash(seed + 37.1) * 0.45)
+      const forkLen = len * (0.36 + this.fissureHash(seed + 41.9) * 0.24)
+      const forkW = baseHalfW * (0.48 - forkIdx * 0.08)
+      this.drawTaperedFissure(ctx, branchX, branchY, forkAngle, forkLen, forkW, seed + 53.1, alpha * 0.9, coreColor, edgeColor, false, electricGlow * 0.65)
+    }
+  }
+
   private drawGroundMarks(ctx: CanvasRenderingContext2D): void {
     for (const m of this.groundMarks) {
       if (!m.active) continue
@@ -1836,50 +1981,94 @@ export class BattleRenderer2D {
       ctx.translate(m.x, m.y)
       ctx.scale(1, 0.68)
 
-      if (m.kind === 'scorch' || m.kind === 'thunder') {
-        const g = ctx.createRadialGradient(0, 0, m.radius * 0.08, 0, 0, m.radius)
-        if (m.kind === 'thunder') {
-          g.addColorStop(0, `rgba(18, 22, 34, ${(alpha * 0.68).toFixed(3)})`)
-          g.addColorStop(0.55, `rgba(42, 62, 88, ${(alpha * 0.42).toFixed(3)})`)
-          g.addColorStop(1, 'rgba(16, 28, 38, 0)')
-        } else {
-          g.addColorStop(0, `rgba(22, 14, 12, ${(alpha * 0.64).toFixed(3)})`)
-          g.addColorStop(0.58, `rgba(52, 28, 16, ${(alpha * 0.34).toFixed(3)})`)
-          g.addColorStop(1, 'rgba(30, 18, 10, 0)')
-        }
-        ctx.fillStyle = g
-        ctx.beginPath()
-        ctx.arc(0, 0, m.radius, 0, Math.PI * 2)
-        ctx.fill()
+      // Soft faint radial dust / crater wash — NO hard circular border!
+      const washR = m.radius * (m.kind === 'crack' ? 0.96 : 1.08)
+      const g = ctx.createRadialGradient(0, 0, m.radius * 0.05, 0, 0, washR)
+      if (m.kind === 'thunder') {
+        g.addColorStop(0, `rgba(18, 22, 34, ${(alpha * 0.62).toFixed(3)})`)
+        g.addColorStop(0.5, `rgba(42, 62, 88, ${(alpha * 0.34).toFixed(3)})`)
+        g.addColorStop(1, 'rgba(16, 28, 38, 0)')
+      } else if (m.kind === 'scorch') {
+        g.addColorStop(0, `rgba(22, 16, 12, ${(alpha * 0.58).toFixed(3)})`)
+        g.addColorStop(0.52, `rgba(48, 34, 22, ${(alpha * 0.3).toFixed(3)})`)
+        g.addColorStop(1, 'rgba(30, 18, 10, 0)')
+      } else {
+        g.addColorStop(0, `rgba(34, 38, 30, ${(alpha * 0.3).toFixed(3)})`)
+        g.addColorStop(0.56, `rgba(45, 51, 40, ${(alpha * 0.14).toFixed(3)})`)
+        g.addColorStop(1, 'rgba(45, 51, 40, 0)')
       }
+      ctx.fillStyle = g
+      ctx.beginPath()
+      ctx.arc(0, 0, washR, 0, Math.PI * 2)
+      ctx.fill()
 
-      // Radial inked fracture lines
-      const rays = m.kind === 'crack' ? 5 : 6
-      ctx.strokeStyle = m.kind === 'thunder'
-        ? `rgba(14, 24, 38, ${(alpha * 0.8).toFixed(3)})`
-        : `rgba(16, 24, 18, ${(alpha * 0.78).toFixed(3)})`
-      ctx.lineWidth = m.kind === 'crack' ? 2.4 : 2.8
-      ctx.lineCap = 'round'
-      for (let i = 0; i < rays; i += 1) {
-        const baseA = m.seed + (i / rays) * Math.PI * 2
-        const len = m.radius * (0.58 + ((i * 37) % 10) * 0.042)
-        const midA = baseA + Math.sin(m.seed + i * 2.1) * 0.18
-        ctx.beginPath()
-        ctx.moveTo(0, 0)
-        ctx.lineTo(Math.cos(midA) * len * 0.52, Math.sin(midA) * len * 0.52)
-        ctx.lineTo(Math.cos(baseA) * len, Math.sin(baseA) * len)
-        ctx.stroke()
-      }
-
-      if (m.kind === 'thunder' && fade > 0.45) {
-        const glow = (fade - 0.45) / 0.55
+      // Soft thunder central flash instead of any hard circular rim
+      const electricGlow = m.kind === 'thunder' && fade > 0.45 ? (fade - 0.45) / 0.55 : 0
+      if (electricGlow > 0.01) {
+        ctx.save()
         ctx.globalCompositeOperation = 'lighter'
-        ctx.strokeStyle = `rgba(116, 236, 255, ${(glow * 0.65).toFixed(3)})`
-        ctx.lineWidth = 2
+        const eg = ctx.createRadialGradient(0, 0, 2, 0, 0, m.radius * 0.62)
+        eg.addColorStop(0, `rgba(148, 244, 255, ${(electricGlow * 0.52).toFixed(3)})`)
+        eg.addColorStop(0.55, `rgba(92, 212, 255, ${(electricGlow * 0.22).toFixed(3)})`)
+        eg.addColorStop(1, 'rgba(64, 180, 255, 0)')
+        ctx.fillStyle = eg
         ctx.beginPath()
-        ctx.arc(0, 0, m.radius * 0.64, 0, Math.PI * 2)
-        ctx.stroke()
+        ctx.arc(0, 0, m.radius * 0.62, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
       }
+
+      // 5–7 jagged asymmetrical tapered calligraphic ink fissures with secondary forks
+      const rays = m.kind === 'crack'
+        ? 5 + Math.floor(this.fissureHash(m.seed + 3.1) * 2)
+        : 6 + (this.fissureHash(m.seed + 6.7) > 0.5 ? 1 : 0)
+      const coreCol = m.kind === 'thunder' ? '#17202b' : '#1b211c'
+      const edgeCol = m.kind === 'thunder' ? '#2c3d4f' : '#2d3328'
+
+      for (let i = 0; i < rays; i += 1) {
+        const rs = m.seed + i * 11.73
+        const sectorJitter = (this.fissureHash(rs) - 0.5) * 0.66
+        const angle = m.seed + (i / rays) * Math.PI * 2 + sectorJitter
+        const len = m.radius * (0.48 + this.fissureHash(rs + 2.9) * 0.66)
+        const baseHalfW = (m.kind === 'crack' ? 2.8 : 3.4) * (0.72 + this.fissureHash(rs + 5.1) * 0.55)
+        const offsetR = this.fissureHash(rs + 8.3) * 4.5
+        const withFork = len > m.radius * 0.68 && this.fissureHash(rs + 13.7) > 0.25
+        this.drawTaperedFissure(
+          ctx,
+          Math.cos(angle) * offsetR,
+          Math.sin(angle) * offsetR,
+          angle,
+          len,
+          baseHalfW,
+          rs,
+          alpha,
+          coreCol,
+          edgeCol,
+          withFork,
+          electricGlow,
+        )
+      }
+
+      // Tiny crushed stone ink chips near center (no circle outline!)
+      ctx.globalAlpha = alpha * 0.7
+      ctx.fillStyle = coreCol
+      for (let c = 0; c < 3; c += 1) {
+        const cs = m.seed + c * 23.1
+        const ca = this.fissureHash(cs) * Math.PI * 2
+        const cr = 3 + this.fissureHash(cs + 1.9) * m.radius * 0.24
+        const sz = 1.6 + this.fissureHash(cs + 4.3) * 2.2
+        ctx.save()
+        ctx.translate(Math.cos(ca) * cr, Math.sin(ca) * cr)
+        ctx.rotate(ca + c)
+        ctx.beginPath()
+        ctx.moveTo(sz, 0)
+        ctx.lineTo(-sz * 0.6, sz * 0.55)
+        ctx.lineTo(-sz * 0.85, -sz * 0.45)
+        ctx.closePath()
+        ctx.fill()
+        ctx.restore()
+      }
+
       ctx.restore()
     }
   }
@@ -1968,7 +2157,9 @@ export class BattleRenderer2D {
       ctx.arc(0, 0, z.radius * pulse, 0, Math.PI * 2)
       ctx.fill()
 
-      if (isPhoenix) {
+      if (isMountain) {
+        this.drawBaguaSeal(ctx, z.radius, state.time, z.id, fade, opts.reducedMotion)
+      } else if (isPhoenix) {
         // Swirling golden-jade phoenix flame vortex petals
         ctx.save()
         ctx.globalCompositeOperation = 'lighter'
@@ -2246,6 +2437,149 @@ export class BattleRenderer2D {
       ctx.fill()
       ctx.restore()
     }
+  }
+
+  private drawBaguaSeal(
+    ctx: CanvasRenderingContext2D,
+    radius: number,
+    time: number,
+    id: number,
+    fade: number,
+    reducedMotion: boolean,
+  ): void {
+    const rOuter = radius * 0.86
+    const rMid = radius * 0.52
+    const rCore = radius * 0.25
+    const rot = reducedMotion ? id * 0.3 : time * 0.68 + id * 0.5
+
+    ctx.save()
+    ctx.rotate(rot)
+
+    const traceOctagon = (r: number) => {
+      ctx.beginPath()
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i / 8) * Math.PI * 2 + Math.PI / 8
+        const ox = Math.cos(a) * r
+        const oy = Math.sin(a) * r
+        if (i === 0) ctx.moveTo(ox, oy)
+        else ctx.lineTo(ox, oy)
+      }
+      ctx.closePath()
+    }
+
+    // Carved warm sepia-stone grooves beneath gilded borders for etched relief
+    ctx.strokeStyle = `rgba(46, 31, 20, ${(0.52 * fade).toFixed(3)})`
+    ctx.lineWidth = 6.5
+    ctx.lineJoin = 'round'
+    traceOctagon(rOuter)
+    ctx.stroke()
+    ctx.lineWidth = 4.6
+    traceOctagon(rMid)
+    ctx.stroke()
+
+    ctx.strokeStyle = `rgba(255, 212, 82, ${(0.92 * fade).toFixed(3)})`
+    ctx.lineWidth = 3.2
+    traceOctagon(rOuter)
+    ctx.stroke()
+    ctx.strokeStyle = `rgba(255, 234, 132, ${(0.84 * fade).toFixed(3)})`
+    ctx.lineWidth = 2.2
+    traceOctagon(rMid)
+    ctx.stroke()
+
+    // 8 radial carved sector dividers
+    ctx.strokeStyle = `rgba(255, 208, 76, ${(0.54 * fade).toFixed(3)})`
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8
+      const ca = Math.cos(a)
+      const sa = Math.sin(a)
+      ctx.moveTo(ca * rMid, sa * rMid)
+      ctx.lineTo(ca * rOuter, sa * rOuter)
+    }
+    ctx.stroke()
+
+    // 8 pure geometric Bagua trigram bars (3 solid/broken lines per face — NO text!)
+    const barHalfW = radius * 0.145
+    const barH = Math.max(2.6, radius * 0.036)
+    const gapHalf = barHalfW * 0.22
+    const bandStart = rMid + (rOuter - rMid) * 0.24
+    const bandStep = (rOuter - rMid) * 0.24
+
+    for (let i = 0; i < 8; i += 1) {
+      const bits = BAGUA_TRIGRAMS[i]
+      ctx.save()
+      ctx.rotate((i / 8) * Math.PI * 2)
+
+      for (let row = 0; row < 3; row += 1) {
+        const y = -(bandStart + row * bandStep)
+        const solid = ((bits >> row) & 1) === 1
+        // Carved groove shadow
+        ctx.fillStyle = `rgba(46, 31, 20, ${(0.6 * fade).toFixed(3)})`
+        if (solid) {
+          ctx.fillRect(-barHalfW - 1, y - barH * 0.5 - 0.8, barHalfW * 2 + 2, barH + 1.8)
+        } else {
+          const segW = barHalfW - gapHalf
+          ctx.fillRect(-barHalfW - 1, y - barH * 0.5 - 0.8, segW + 2, barH + 1.8)
+          ctx.fillRect(gapHalf - 1, y - barH * 0.5 - 0.8, segW + 2, barH + 1.8)
+        }
+
+        // Gilded trigram bar
+        ctx.fillStyle = `rgba(255, 224, 102, ${(0.95 * fade).toFixed(3)})`
+        if (solid) {
+          ctx.fillRect(-barHalfW, y - barH * 0.5, barHalfW * 2, barH)
+        } else {
+          const segW = barHalfW - gapHalf
+          ctx.fillRect(-barHalfW, y - barH * 0.5, segW, barH)
+          ctx.fillRect(gapHalf, y - barH * 0.5, segW, barH)
+        }
+      }
+      ctx.restore()
+    }
+
+    // Center geometric Yin-Yang medallion (clean S-curve winding, no text)
+    ctx.save()
+    ctx.globalAlpha = fade * 0.88
+    ctx.fillStyle = 'rgba(46, 31, 20, 0.56)'
+    ctx.beginPath()
+    ctx.arc(0, 0, rCore + 2.5, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Right gold half (top bulges left, bottom cuts right)
+    ctx.fillStyle = 'rgba(255, 228, 124, 0.94)'
+    ctx.beginPath()
+    ctx.arc(0, 0, rCore, -Math.PI * 0.5, Math.PI * 0.5)
+    ctx.arc(0, rCore * 0.5, rCore * 0.5, Math.PI * 0.5, Math.PI * 1.5, true)
+    ctx.arc(0, -rCore * 0.5, rCore * 0.5, Math.PI * 0.5, Math.PI * 1.5)
+    ctx.closePath()
+    ctx.fill()
+
+    // Left jade-cyan half (matching S-curve: top cuts left, bottom bulges right)
+    ctx.fillStyle = 'rgba(42, 168, 198, 0.88)'
+    ctx.beginPath()
+    ctx.arc(0, 0, rCore, Math.PI * 0.5, Math.PI * 1.5)
+    ctx.arc(0, -rCore * 0.5, rCore * 0.5, -Math.PI * 0.5, Math.PI * 0.5, true)
+    ctx.arc(0, rCore * 0.5, rCore * 0.5, -Math.PI * 0.5, Math.PI * 0.5, false)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.fillStyle = 'rgba(42, 168, 198, 0.95)'
+    ctx.beginPath()
+    ctx.arc(0, -rCore * 0.5, rCore * 0.16, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = 'rgba(255, 240, 178, 0.96)'
+    ctx.beginPath()
+    ctx.arc(0, rCore * 0.5, rCore * 0.16, 0, Math.PI * 2)
+    ctx.fill()
+
+    ctx.strokeStyle = 'rgba(255, 226, 112, 0.94)'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(0, 0, rCore, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+
+    ctx.restore()
   }
 
   private drawBossHazard(
@@ -2598,6 +2932,49 @@ export class BattleRenderer2D {
     }
     ctx.restore()
 
+    // Hero Dash Invulnerability Shimmer Ring (sleek luminous jade-white oval i-frame sheen)
+    if (dashing) {
+      const shimmerPulse = opts.reducedMotion ? 1 : 0.92 + Math.sin(state.time * 32) * 0.08
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.translate(px + lungeX, py - 38 - hop + lungeY)
+      ctx.rotate(tilt + clamp(Math.sin(this.heroAimAngle) * 0.08, -0.08, 0.08))
+      ctx.scale(1.16 * shimmerPulse, 0.94 * shimmerPulse)
+
+      const sheenGrad = ctx.createRadialGradient(facingX * 6, -4, 4, 0, 0, 42)
+      sheenGrad.addColorStop(0, 'rgba(220, 255, 246, 0.04)')
+      sheenGrad.addColorStop(0.66, 'rgba(116, 255, 208, 0.16)')
+      sheenGrad.addColorStop(1, 'rgba(232, 255, 250, 0.34)')
+      ctx.fillStyle = sheenGrad
+      ctx.beginPath()
+      ctx.arc(0, 0, 42, 0, Math.PI * 2)
+      ctx.fill()
+
+      // Soft outer jade halo ring
+      ctx.strokeStyle = 'rgba(98, 250, 198, 0.56)'
+      ctx.lineWidth = 5.5
+      ctx.beginPath()
+      ctx.arc(0, 0, 41, 0, Math.PI * 2)
+      ctx.stroke()
+
+      // Razor-crisp luminous jade-white i-frame rim
+      ctx.strokeStyle = 'rgba(238, 255, 250, 0.94)'
+      ctx.lineWidth = 2.4
+      ctx.beginPath()
+      ctx.arc(0, 0, 41, 0, Math.PI * 2)
+      ctx.stroke()
+
+      // Leading-edge specular glint arc aligned to facing direction
+      const frontAngle = facingX >= 0 ? 0 : Math.PI
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)'
+      ctx.lineWidth = 3.2
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.arc(0, 0, 36, frontAngle - 0.68, frontAngle + 0.68)
+      ctx.stroke()
+      ctx.restore()
+    }
+
     // Front-layer articulated signature weapon swing!
     if (this.heroAttackTimer > 0 && !weaponInBack) {
       this.drawArticulatedSignatureWeapon(ctx, state, px + lungeX, py - 30 - hop + lungeY, attackProg)
@@ -2720,7 +3097,7 @@ export class BattleRenderer2D {
 
     // Stubby dark plum feet
     ctx.fillStyle = '#5e244d'
-    ctx.strokeStyle = '#260b28'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 2.6
     ctx.beginPath()
     ctx.ellipse(-9, -4, 7, 5, 0, 0, Math.PI * 2)
@@ -2731,21 +3108,37 @@ export class BattleRenderer2D {
     ctx.fill()
     ctx.stroke()
 
-    // Chubby cream-lavender stem body
-    const bodyGrad = ctx.createLinearGradient(0, -30, 0, -2)
-    bodyGrad.addColorStop(0, '#f5e8f8')
-    bodyGrad.addColorStop(1, '#c5a4cc')
+    // Organic curved cream-parchment stem body with warm underside shading
+    const bodyGrad = ctx.createLinearGradient(-14, -30, 14, -2)
+    bodyGrad.addColorStop(0, '#fcf3e8')
+    bodyGrad.addColorStop(0.55, '#dfc0d8')
+    bodyGrad.addColorStop(1, '#9e7296')
     ctx.fillStyle = hitRatio > 0.35 ? '#fff8fa' : bodyGrad
-    ctx.strokeStyle = '#2a0d2e'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 3
     ctx.beginPath()
     ctx.moveTo(-14, -6)
-    ctx.quadraticCurveTo(-18, -22, -12, -32)
-    ctx.lineTo(12, -32)
-    ctx.quadraticCurveTo(18, -22, 14, -6)
-    ctx.quadraticCurveTo(0, -2, -14, -6)
+    ctx.bezierCurveTo(-18, -18, -15, -26, -11, -32)
+    ctx.lineTo(11, -32)
+    ctx.bezierCurveTo(15, -26, 18, -18, 14, -6)
+    ctx.quadraticCurveTo(0, -1, -14, -6)
     ctx.closePath()
     ctx.fill()
+    ctx.stroke()
+
+    // Organic curved stalk highlight along sunlit left contour + delicate under-gill crease
+    ctx.strokeStyle = 'rgba(255, 250, 240, 0.68)'
+    ctx.lineWidth = 2.4
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(-10, -10)
+    ctx.quadraticCurveTo(-12.5, -19, -8.5, -27)
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(46, 31, 20, 0.22)'
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.moveTo(4, -24)
+    ctx.quadraticCurveTo(6.5, -16, 4.5, -8)
     ctx.stroke()
 
     // Angry brows & glowing eyes
@@ -2754,7 +3147,7 @@ export class BattleRenderer2D {
     ctx.ellipse(-5.5, -18, 3.2, 3.8, 0, 0, Math.PI * 2)
     ctx.ellipse(6.5, -18, 3.2, 3.8, 0, 0, Math.PI * 2)
     ctx.fill()
-    ctx.strokeStyle = '#260b28'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 2.4
     ctx.lineCap = 'round'
     ctx.beginPath()
@@ -2769,23 +3162,23 @@ export class BattleRenderer2D {
     ctx.beginPath()
     ctx.ellipse(0, -31, 23, 7, 0, 0, Math.PI * 2)
     ctx.fill()
-    ctx.strokeStyle = '#2a0d2e'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 2.4
     ctx.stroke()
 
     // Oversized domed toxic violet-crimson mushroom cap
-    const capGrad = ctx.createRadialGradient(-8, -50, 4, 0, -40, 34)
+    const capGrad = ctx.createRadialGradient(-9, -50, 4, 0, -40, 35)
     if (priming) {
-      capGrad.addColorStop(0, '#ff8eb0')
-      capGrad.addColorStop(0.55, '#e8226e')
+      capGrad.addColorStop(0, '#ffa4b8')
+      capGrad.addColorStop(0.5, '#e8226e')
       capGrad.addColorStop(1, '#7a104c')
     } else {
-      capGrad.addColorStop(0, '#e848a8')
-      capGrad.addColorStop(0.55, '#9d1d86')
-      capGrad.addColorStop(1, '#4d0c54')
+      capGrad.addColorStop(0, '#f05eb4')
+      capGrad.addColorStop(0.52, '#9e1f88')
+      capGrad.addColorStop(1, '#4c0f4d')
     }
     ctx.fillStyle = hitRatio > 0.35 ? '#fff2f8' : capGrad
-    ctx.strokeStyle = '#260b28'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 3.2
     ctx.beginPath()
     ctx.moveTo(-28, -32)
@@ -2796,28 +3189,87 @@ export class BattleRenderer2D {
     ctx.fill()
     ctx.stroke()
 
-    // Glowing toxic cap spots
-    const spotColor = priming ? '#fff09c' : '#ff98f5'
-    ctx.fillStyle = spotColor
-    ctx.beginPath()
-    ctx.ellipse(-12, -46, 5.2, 4.2, -0.35, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.beginPath()
-    ctx.ellipse(10, -49, 6, 4.6, 0.3, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.beginPath()
-    ctx.ellipse(1, -37, 4.4, 3.2, 0, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.beginPath()
-    ctx.ellipse(-18, -36, 3.2, 2.5, -0.2, 0, Math.PI * 2)
-    ctx.fill()
+    // Raised luminous spotted spore pustules (rim + glowing dome + specular pinpoint)
+    const pustules: readonly [number, number, number, number, number][] = [
+      [-12, -46, 5.4, 4.3, -0.35],
+      [10, -49, 6.2, 4.7, 0.3],
+      [1, -37, 4.6, 3.4, 0],
+      [-18, -36, 3.4, 2.6, -0.2],
+      [18, -37, 3.2, 2.4, 0.25],
+    ]
+    for (let i = 0; i < pustules.length; i += 1) {
+      const [px, py, rx, ry, rot] = pustules[i]
+      ctx.save()
+      ctx.translate(px, py)
+      ctx.rotate(rot)
+      // Subtle rim ring
+      ctx.fillStyle = priming ? '#8a143e' : '#581154'
+      ctx.beginPath()
+      ctx.ellipse(0, 0.8, rx + 1.1, ry + 0.9, 0, 0, Math.PI * 2)
+      ctx.fill()
+      // Luminous dome fill
+      const pg = ctx.createRadialGradient(-rx * 0.25, -ry * 0.25, 0.6, 0, 0, rx)
+      if (priming) {
+        pg.addColorStop(0, '#fffce0')
+        pg.addColorStop(0.55, '#ffdc6b')
+        pg.addColorStop(1, '#f24c94')
+      } else {
+        pg.addColorStop(0, '#ffe8ff')
+        pg.addColorStop(0.55, '#f88cff')
+        pg.addColorStop(1, '#be36b8')
+      }
+      ctx.fillStyle = pg
+      ctx.beginPath()
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+      ctx.fill()
+      // Specular dot
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)'
+      ctx.beginPath()
+      ctx.arc(-rx * 0.28, -ry * 0.28, Math.max(1, rx * 0.2), 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+    }
 
     // Glossy cap highlight crescent
-    ctx.strokeStyle = 'rgba(255, 224, 250, 0.5)'
+    ctx.strokeStyle = 'rgba(255, 232, 250, 0.56)'
     ctx.lineWidth = 2.6
+    ctx.lineCap = 'round'
     ctx.beginPath()
     ctx.arc(-2, -42, 18, -Math.PI * 0.85, -Math.PI * 0.55)
     ctx.stroke()
+
+    // Crackling crimson-violet danger spores when priming (telegraph > 0)
+    if (priming) {
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      for (let i = 0; i < 6; i += 1) {
+        const ang = -Math.PI * 0.92 + (i / 5) * Math.PI * 0.84
+        const phase = reducedMotion ? 0.5 : (time * 7 + i * 0.37) % 1
+        const rStart = 25
+        const rEnd = 33 + phase * 14
+        const sx = Math.cos(ang) * rStart
+        const sy = -42 + Math.sin(ang) * rStart * 0.78
+        const ex = Math.cos(ang) * rEnd
+        const ey = -42 + Math.sin(ang) * rEnd * 0.78 - phase * 10
+        if (!reducedMotion && i % 2 === 0) {
+          const midA = ang + Math.sin(time * 42 + i * 2.1) * 0.2
+          const mx = Math.cos(midA) * (rStart + rEnd) * 0.5
+          const my = -42 + Math.sin(midA) * (rStart + rEnd) * 0.39 - phase * 4
+          ctx.strokeStyle = i % 4 === 0 ? 'rgba(255, 92, 152, 0.9)' : 'rgba(218, 96, 255, 0.9)'
+          ctx.lineWidth = 2
+          ctx.beginPath()
+          ctx.moveTo(sx, sy)
+          ctx.lineTo(mx, my)
+          ctx.lineTo(ex, ey)
+          ctx.stroke()
+        }
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 118, 174, 0.95)' : 'rgba(232, 128, 255, 0.95)'
+        ctx.beginPath()
+        ctx.arc(ex, ey, (1 - phase * 0.55) * 3.4, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
+    }
 
     ctx.restore()
   }
@@ -2847,13 +3299,14 @@ export class BattleRenderer2D {
     ctx.fill()
     ctx.restore()
 
-    // Flowing emerald-ivory shrine robe
-    const robeGrad = ctx.createLinearGradient(0, -44, 0, -4)
-    robeGrad.addColorStop(0, '#eefcf4')
-    robeGrad.addColorStop(0.45, '#3aa67e')
-    robeGrad.addColorStop(1, '#195c48')
+    // Flowing ink-jade shrine robe gradient
+    const robeGrad = ctx.createLinearGradient(-8, -42, 6, -2)
+    robeGrad.addColorStop(0, '#f4f8eb')
+    robeGrad.addColorStop(0.32, '#5ab890')
+    robeGrad.addColorStop(0.72, '#215e4b')
+    robeGrad.addColorStop(1, '#153e33')
     ctx.fillStyle = hitRatio > 0.35 ? '#ffffff' : robeGrad
-    ctx.strokeStyle = '#102820'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 3
     ctx.beginPath()
     ctx.moveTo(-12, -36)
@@ -2862,6 +3315,22 @@ export class BattleRenderer2D {
     ctx.quadraticCurveTo(20, -18, 12, -36)
     ctx.closePath()
     ctx.fill()
+    ctx.stroke()
+
+    // Ink-jade robe fold shadows & golden hem trim
+    ctx.strokeStyle = 'rgba(18, 42, 34, 0.32)'
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.moveTo(-8, -20)
+    ctx.quadraticCurveTo(-11, -12, -13, -4)
+    ctx.moveTo(8, -20)
+    ctx.quadraticCurveTo(11, -12, 13, -4)
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(242, 200, 82, 0.65)'
+    ctx.lineWidth = 2.1
+    ctx.beginPath()
+    ctx.moveTo(-17, -6.5)
+    ctx.quadraticCurveTo(0, -1.5, 17, -6.5)
     ctx.stroke()
 
     // Golden ritual sash trim
@@ -2879,9 +3348,35 @@ export class BattleRenderer2D {
     ctx.lineWidth = 1.4
     ctx.stroke()
 
+    // Gilded shoulder clasps & mantle tabs with jade cabochon
+    ctx.fillStyle = '#f5cc58'
+    ctx.strokeStyle = INK_OUTLINE
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.ellipse(-11.5, -28.5, 5.2, 3.6, -0.35, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.ellipse(11.5, -28.5, 5.2, 3.6, 0.35, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    // Center mantle diamond clasp
+    ctx.beginPath()
+    ctx.moveTo(0, -29.5)
+    ctx.lineTo(4.2, -25.5)
+    ctx.lineTo(0, -21.5)
+    ctx.lineTo(-4.2, -25.5)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#6cf8d0'
+    ctx.beginPath()
+    ctx.arc(0, -25.5, 1.8, 0, Math.PI * 2)
+    ctx.fill()
+
     // Glowing jade spirit mask face
-    ctx.fillStyle = '#e8fff2'
-    ctx.strokeStyle = '#102820'
+    ctx.fillStyle = '#eefbf0'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 2.6
     ctx.beginPath()
     ctx.arc(0, -36, 12, 0, Math.PI * 2)
@@ -2893,13 +3388,13 @@ export class BattleRenderer2D {
     ctx.arc(4.2, -35, 2.3, 0, Math.PI * 2)
     ctx.fill()
 
-    // Wide conical bamboo shrine priest hat
+    // Wide conical woven bamboo shrine priest hat
     const hatGrad = ctx.createLinearGradient(-26, -54, 26, -40)
-    hatGrad.addColorStop(0, '#c0de7c')
-    hatGrad.addColorStop(0.6, '#7cb052')
-    hatGrad.addColorStop(1, '#447030')
+    hatGrad.addColorStop(0, '#dae894')
+    hatGrad.addColorStop(0.56, '#86b856')
+    hatGrad.addColorStop(1, '#467032')
     ctx.fillStyle = hitRatio > 0.35 ? '#f8fff2' : hatGrad
-    ctx.strokeStyle = '#172b1a'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 3
     ctx.beginPath()
     ctx.moveTo(-29, -40)
@@ -2910,54 +3405,100 @@ export class BattleRenderer2D {
     ctx.fill()
     ctx.stroke()
 
-    // Hat bamboo weave ribs & gold rim tip
-    ctx.strokeStyle = 'rgba(26, 48, 22, 0.38)'
+    // Concentric woven bamboo bands
+    ctx.strokeStyle = 'rgba(46, 31, 20, 0.24)'
+    ctx.lineWidth = 1.4
+    ctx.beginPath()
+    ctx.moveTo(-19, -45.5)
+    ctx.quadraticCurveTo(0, -42, 19, -45.5)
+    ctx.moveTo(-10.5, -54)
+    ctx.quadraticCurveTo(0, -51.5, 10.5, -54)
+    ctx.stroke()
+
+    // Woven bamboo rib highlights + shadow ribs & golden tip finial
+    ctx.strokeStyle = 'rgba(250, 255, 208, 0.56)'
     ctx.lineWidth = 1.6
     ctx.beginPath()
-    ctx.moveTo(0, -63)
-    ctx.lineTo(-14, -40)
+    ctx.moveTo(0, -62.5)
+    ctx.lineTo(-16, -41)
+    ctx.moveTo(0, -62.5)
+    ctx.lineTo(-5.5, -39)
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(46, 31, 20, 0.36)'
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
     ctx.moveTo(0, -63)
     ctx.lineTo(14, -40)
     ctx.moveTo(0, -63)
-    ctx.lineTo(0, -38)
+    ctx.lineTo(3, -38)
     ctx.stroke()
     ctx.fillStyle = '#ffd86b'
+    ctx.strokeStyle = INK_OUTLINE
+    ctx.lineWidth = 1.6
     ctx.beginPath()
-    ctx.arc(0, -65, 3.6, 0, Math.PI * 2)
+    ctx.arc(0, -65, 3.8, 0, Math.PI * 2)
     ctx.fill()
+    ctx.stroke()
 
-    // Bamboo healing staff + floating jade orb
-    ctx.strokeStyle = '#7c5628'
-    ctx.lineWidth = 4
+    // Bamboo healing staff + glowing lotus-jade orb
+    ctx.strokeStyle = INK_OUTLINE
+    ctx.lineWidth = 5.4
     ctx.lineCap = 'round'
     ctx.beginPath()
     ctx.moveTo(21, -4)
     ctx.lineTo(24, -48)
     ctx.stroke()
-    ctx.strokeStyle = '#c8f078'
-    ctx.lineWidth = 1.6
+    ctx.strokeStyle = '#8b6232'
+    ctx.lineWidth = 3.2
+    ctx.stroke()
+    ctx.strokeStyle = '#d4f288'
+    ctx.lineWidth = 1.3
     ctx.stroke()
 
     const orbX = 24
     const orbY = -56 + orbBob
+    // 5 luminous splayed lotus petals cradling the orb
+    ctx.save()
+    ctx.translate(orbX, orbY + 4)
+    for (let i = -2; i <= 2; i += 1) {
+      ctx.save()
+      ctx.rotate(i * 0.42)
+      ctx.fillStyle = i === 0 ? '#a8ffd6' : '#58e8aa'
+      ctx.strokeStyle = INK_OUTLINE
+      ctx.lineWidth = 1.2
+      ctx.beginPath()
+      ctx.moveTo(0, 2)
+      ctx.quadraticCurveTo(-3.4, -4, 0, -9.5)
+      ctx.quadraticCurveTo(3.4, -4, 0, 2)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      ctx.restore()
+    }
+    ctx.restore()
+
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
-    const og = ctx.createRadialGradient(orbX, orbY, 1, orbX, orbY, 14)
-    og.addColorStop(0, 'rgba(220, 255, 240, 0.95)')
-    og.addColorStop(0.5, 'rgba(72, 245, 168, 0.6)')
+    const og = ctx.createRadialGradient(orbX, orbY, 1, orbX, orbY, 17)
+    og.addColorStop(0, 'rgba(232, 255, 244, 0.96)')
+    og.addColorStop(0.45, 'rgba(72, 245, 168, 0.65)')
     og.addColorStop(1, 'rgba(42, 220, 140, 0)')
     ctx.fillStyle = og
     ctx.beginPath()
-    ctx.arc(orbX, orbY, 14, 0, Math.PI * 2)
+    ctx.arc(orbX, orbY, 17, 0, Math.PI * 2)
     ctx.fill()
     ctx.restore()
-    ctx.fillStyle = '#8efac2'
-    ctx.strokeStyle = '#0e422c'
+    ctx.fillStyle = '#a0ffd0'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 1.8
     ctx.beginPath()
     ctx.arc(orbX, orbY, 5.2, 0, Math.PI * 2)
     ctx.fill()
     ctx.stroke()
+    ctx.fillStyle = '#ffffff'
+    ctx.beginPath()
+    ctx.arc(orbX - 1.5, orbY - 1.5, 1.8, 0, Math.PI * 2)
+    ctx.fill()
 
     ctx.restore()
   }
@@ -3104,6 +3645,60 @@ export class BattleRenderer2D {
       ctx.restore()
     }
 
+    // Boss Attack Anticipation Telegraph (Hades-style windup energy aura + contracting warning ring)
+    const bossAnticipating = isBoss && state.bossIntroTime === 0 && enemy.cooldown > 0 && enemy.cooldown < 0.78
+    if (bossAnticipating) {
+      const urgency = clamp(1 - enemy.cooldown / 0.78, 0, 1)
+      const pulse = opts.reducedMotion ? 1 : 0.88 + Math.sin(state.time * (18 + urgency * 18)) * 0.12
+      // Ground contracting warning ring
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.translate(enemy.x, enemy.y + 4)
+      ctx.scale(1, 0.56)
+      const warnR = lerp(162, 74, urgency)
+      ctx.strokeStyle = `rgba(196, 62, 255, ${(0.34 * (0.6 + urgency * 0.4)).toFixed(3)})`
+      ctx.lineWidth = 2.6
+      ctx.beginPath()
+      ctx.arc(0, 0, 158, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.strokeStyle = urgency > 0.6
+        ? `rgba(255, 66, 108, ${((0.68 + urgency * 0.3) * pulse).toFixed(3)})`
+        : `rgba(218, 78, 255, ${((0.55 + urgency * 0.35) * pulse).toFixed(3)})`
+      ctx.lineWidth = 4.2 + urgency * 3
+      ctx.beginPath()
+      ctx.arc(0, 0, warnR, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.restore()
+
+      // Pulsing crimson-violet gathering energy aura + inward arcs around the Boss body
+      const cy = enemy.y - hop - baseSize * 0.46
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      const auraR = (76 + urgency * 46) * pulse
+      const ag = ctx.createRadialGradient(enemy.x, cy, 12, enemy.x, cy, auraR)
+      ag.addColorStop(0, `rgba(255, 88, 126, ${(0.22 + urgency * 0.34).toFixed(3)})`)
+      ag.addColorStop(0.55, `rgba(176, 46, 238, ${(0.28 + urgency * 0.24).toFixed(3)})`)
+      ag.addColorStop(1, 'rgba(130, 18, 180, 0)')
+      ctx.fillStyle = ag
+      ctx.beginPath()
+      ctx.arc(enemy.x, cy, auraR, 0, Math.PI * 2)
+      ctx.fill()
+
+      if (!opts.reducedMotion) {
+        for (let i = 0; i < 6; i += 1) {
+          const baseA = state.time * (2.6 + urgency * 3.2) + (i / 6) * Math.PI * 2
+          const pullR = lerp(128, 38, (urgency + i * 0.17) % 1)
+          ctx.strokeStyle = i % 2 === 0 ? `rgba(255, 76, 118, ${(0.55 + urgency * 0.38).toFixed(3)})` : `rgba(218, 102, 255, ${(0.55 + urgency * 0.35).toFixed(3)})`
+          ctx.lineWidth = 2.8
+          ctx.lineCap = 'round'
+          ctx.beginPath()
+          ctx.arc(enemy.x, cy, pullR, baseA, baseA + 0.52)
+          ctx.stroke()
+        }
+      }
+      ctx.restore()
+    }
+
     // Grounded AO contact shadow
     const shadowRx = isBoss ? 72 : baseSize * 0.34
     const shadowRy = isBoss ? 28 : baseSize * 0.15
@@ -3161,7 +3756,7 @@ export class BattleRenderer2D {
         ctx.beginPath()
         ctx.arc(0, -baseSize * 0.42, baseSize * 0.34, 0, Math.PI * 2)
         ctx.fill()
-        ctx.strokeStyle = '#1b1414'
+        ctx.strokeStyle = INK_OUTLINE
         ctx.lineWidth = 3
         ctx.stroke()
       }
@@ -3481,19 +4076,34 @@ export class BattleRenderer2D {
       : Math.sin(time * 2.2 + prop.id * 1.9) * 0.024 + (flash > 0 ? Math.sin(time * 65) * 0.1 * flash : 0)
 
     if (prop.kind === 'wine-jar') {
+      // Soft jade ambient ground bounce onto courtyard stone
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.translate(prop.x, prop.y + 3)
+      ctx.scale(1, 0.52)
+      const jb = ctx.createRadialGradient(0, 0, 4, 0, 0, 38)
+      jb.addColorStop(0, 'rgba(98, 224, 178, 0.22)')
+      jb.addColorStop(1, 'rgba(62, 180, 140, 0)')
+      ctx.fillStyle = jb
+      ctx.beginPath()
+      ctx.arc(0, 0, 38, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+
       this.drawContactShadow(ctx, prop.x, prop.y + 3, 24, 11, 0, 0.44)
       ctx.save()
       ctx.translate(prop.x, prop.y)
       ctx.rotate(wobble)
       if (flash > 0) ctx.scale(1 + flash * 0.1, 1 - flash * 0.08)
 
-      // Glazed celadon-jade amphora belly
-      const jarGrad = ctx.createRadialGradient(-8, -28, 3, 0, -20, 28)
-      jarGrad.addColorStop(0, '#78d4b4')
-      jarGrad.addColorStop(0.55, '#3b967c')
-      jarGrad.addColorStop(1, '#1e5c4e')
+      // Warm multi-stop glazed celadon-jade stoneware belly
+      const jarGrad = ctx.createRadialGradient(-9, -30, 2, 1, -20, 30)
+      jarGrad.addColorStop(0, '#b8f2da')
+      jarGrad.addColorStop(0.28, '#6bc8a6')
+      jarGrad.addColorStop(0.68, '#338870')
+      jarGrad.addColorStop(1, '#1c4d42')
       ctx.fillStyle = jarGrad
-      ctx.strokeStyle = '#142a22'
+      ctx.strokeStyle = INK_OUTLINE
       ctx.lineWidth = 3
       ctx.beginPath()
       ctx.moveTo(-12, -2)
@@ -3505,6 +4115,22 @@ export class BattleRenderer2D {
       ctx.quadraticCurveTo(0, 3, -12, -2)
       ctx.closePath()
       ctx.fill()
+      ctx.stroke()
+
+      // Subtle warm lower-right bounced stoneware rim sheen
+      ctx.strokeStyle = 'rgba(182, 245, 214, 0.28)'
+      ctx.lineWidth = 2.4
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.arc(4, -19, 13, Math.PI * 0.05, Math.PI * 0.36)
+      ctx.stroke()
+
+      // Faint stoneware waist flute line
+      ctx.strokeStyle = 'rgba(232, 255, 240, 0.22)'
+      ctx.lineWidth = 1.4
+      ctx.beginPath()
+      ctx.moveTo(-17, -28)
+      ctx.quadraticCurveTo(0, -24, 17, -28)
       ctx.stroke()
 
       // Crimson-gold ceremonial silk ribbon band
@@ -3520,17 +4146,42 @@ export class BattleRenderer2D {
       ctx.lineWidth = 1.6
       ctx.stroke()
 
-      // Hanging bow tails
-      ctx.fillStyle = '#e85a48'
+      // Braided golden-crimson silk tassel hanging from ribbon bow
+      const tasselSway = reducedMotion ? 0 : Math.sin(time * 3.1 + prop.id * 2.1) * 1.8
+      ctx.save()
+      ctx.translate(0, -12)
+      ctx.rotate(tasselSway * 0.05)
+      // Braided crimson-gold cord bead links
+      ctx.strokeStyle = '#a62620'
+      ctx.lineWidth = 2.4
       ctx.beginPath()
-      ctx.moveTo(0, -13)
-      ctx.lineTo(-6, -4)
-      ctx.lineTo(-2, -3)
-      ctx.lineTo(1, -11)
-      ctx.lineTo(5, -3)
-      ctx.lineTo(8, -5)
-      ctx.closePath()
+      ctx.moveTo(0, 0)
+      ctx.quadraticCurveTo(2 + tasselSway * 0.3, 4.5, 4 + tasselSway * 0.6, 8)
+      ctx.stroke()
+      ctx.fillStyle = '#ffd86b'
+      ctx.strokeStyle = INK_OUTLINE
+      ctx.lineWidth = 0.9
+      ctx.beginPath()
+      ctx.arc(4 + tasselSway * 0.6, 8, 2.5, 0, Math.PI * 2)
       ctx.fill()
+      ctx.stroke()
+      // Splayed silk tassel fringe strands
+      ctx.strokeStyle = '#e84e3e'
+      ctx.lineWidth = 1.5
+      ctx.lineCap = 'round'
+      for (let t = -2; t <= 2; t += 1) {
+        ctx.beginPath()
+        ctx.moveTo(4 + tasselSway * 0.6, 9.5)
+        ctx.lineTo(4 + tasselSway + t * 1.6, 15.5)
+        ctx.stroke()
+      }
+      ctx.strokeStyle = '#ffd86b'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(4 + tasselSway * 0.6, 9.5)
+      ctx.lineTo(4 + tasselSway, 15.8)
+      ctx.stroke()
+      ctx.restore()
 
       // Center diamond jade seal (no text)
       ctx.fillStyle = '#ffe896'
@@ -3547,27 +4198,34 @@ export class BattleRenderer2D {
 
       // Lip & bamboo cork stopper
       ctx.fillStyle = '#52b898'
-      ctx.strokeStyle = '#142a22'
+      ctx.strokeStyle = INK_OUTLINE
       ctx.lineWidth = 2.6
       fillRoundedRect(ctx, -13, -49, 26, 6.5, 3)
       ctx.fill()
       ctx.stroke()
-      ctx.fillStyle = '#c89b52'
+      const corkGrad = ctx.createLinearGradient(-7, -56, 7, -47)
+      corkGrad.addColorStop(0, '#e2b66e')
+      corkGrad.addColorStop(1, '#a67638')
+      ctx.fillStyle = corkGrad
       fillRoundedRect(ctx, -7, -56, 14, 9, 2.5)
       ctx.fill()
       ctx.stroke()
 
-      // Crisp curved glossy highlight on upper left shoulder
-      ctx.strokeStyle = 'rgba(232, 255, 245, 0.56)'
+      // Crisp curved stoneware reflection on upper left shoulder
+      ctx.strokeStyle = 'rgba(238, 255, 248, 0.64)'
       ctx.lineWidth = 3.2
       ctx.lineCap = 'round'
       ctx.beginPath()
       ctx.arc(-6, -24, 11, Math.PI * 1.05, Math.PI * 1.42)
       ctx.stroke()
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)'
+      ctx.beginPath()
+      ctx.ellipse(-10.5, -31, 2.1, 3.2, -0.45, 0, Math.PI * 2)
+      ctx.fill()
 
       // Crack fracture lines when HP < 65%
       if (damaged) {
-        ctx.strokeStyle = '#101f18'
+        ctx.strokeStyle = INK_OUTLINE
         ctx.lineWidth = 2.1
         ctx.beginPath()
         ctx.moveTo(-8, -32)
@@ -3598,15 +4256,29 @@ export class BattleRenderer2D {
     const glowFlicker = reducedMotion ? 1 : 0.88 + Math.sin(time * 5.6 + prop.id * 1.7) * 0.12
     this.drawContactShadow(ctx, prop.x, prop.y + 3, 22, 10, 0, 0.44)
 
+    // Warm cyan bounce pool on stone floor + soft ambient upper lantern glow
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
-    const gp = ctx.createRadialGradient(prop.x, prop.y - 24, 4, prop.x, prop.y - 24, 58 * glowFlicker)
-    gp.addColorStop(0, `rgba(116, 248, 255, ${(0.38 * glowFlicker).toFixed(3)})`)
-    gp.addColorStop(0.55, `rgba(52, 208, 212, ${(0.14 * glowFlicker).toFixed(3)})`)
+    ctx.save()
+    ctx.translate(prop.x, prop.y + 3)
+    ctx.scale(1, 0.56)
+    const floorBounce = ctx.createRadialGradient(0, 0, 4, 0, 0, 64 * glowFlicker)
+    floorBounce.addColorStop(0, `rgba(116, 248, 255, ${(0.28 * glowFlicker).toFixed(3)})`)
+    floorBounce.addColorStop(0.55, `rgba(48, 208, 218, ${(0.12 * glowFlicker).toFixed(3)})`)
+    floorBounce.addColorStop(1, 'rgba(32, 156, 178, 0)')
+    ctx.fillStyle = floorBounce
+    ctx.beginPath()
+    ctx.arc(0, 0, 64 * glowFlicker, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+
+    const gp = ctx.createRadialGradient(prop.x, prop.y - 26, 4, prop.x, prop.y - 26, 60 * glowFlicker)
+    gp.addColorStop(0, `rgba(132, 252, 255, ${(0.42 * glowFlicker).toFixed(3)})`)
+    gp.addColorStop(0.55, `rgba(52, 208, 212, ${(0.16 * glowFlicker).toFixed(3)})`)
     gp.addColorStop(1, 'rgba(32, 156, 178, 0)')
     ctx.fillStyle = gp
     ctx.beginPath()
-    ctx.arc(prop.x, prop.y - 24, 58 * glowFlicker, 0, Math.PI * 2)
+    ctx.arc(prop.x, prop.y - 26, 60 * glowFlicker, 0, Math.PI * 2)
     ctx.fill()
     ctx.restore()
 
@@ -3614,9 +4286,13 @@ export class BattleRenderer2D {
     ctx.translate(prop.x, prop.y)
     if (flash > 0) ctx.rotate(Math.sin(time * 68) * 0.08 * flash)
 
-    // Stepped mossy granite base & pillar
-    ctx.fillStyle = '#6f857b'
-    ctx.strokeStyle = '#182822'
+    // Stepped mossy granite base & pillar with warm multi-stop shading
+    const baseGrad = ctx.createLinearGradient(-18, -9, 18, 1)
+    baseGrad.addColorStop(0, '#90a498')
+    baseGrad.addColorStop(0.55, '#6e847a')
+    baseGrad.addColorStop(1, '#4c5e56')
+    ctx.fillStyle = baseGrad
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 2.8
     fillRoundedRect(ctx, -18, -9, 36, 10, 3)
     ctx.fill()
@@ -3626,23 +4302,52 @@ export class BattleRenderer2D {
     ctx.fill()
     ctx.stroke()
 
-    // Moss patch accent
-    ctx.fillStyle = '#5cb868'
+    // Carved mossy stone grain speckles on base & pillar
+    ctx.fillStyle = 'rgba(46, 31, 20, 0.25)'
+    ctx.fillRect(-13, -5, 2, 2)
+    ctx.fillRect(6, -6, 2, 1.8)
+    ctx.fillRect(-4, -16, 2, 2)
+    ctx.fillRect(4, -13, 1.8, 1.8)
+    ctx.fillStyle = 'rgba(214, 232, 218, 0.34)'
+    ctx.fillRect(-6, -4, 2, 1.6)
+    ctx.fillRect(11, -5, 1.8, 1.8)
+    ctx.fillRect(-7, -13, 1.6, 1.6)
+
+    // Lush moss patch tufts with sprout highlights
+    ctx.fillStyle = '#58b466'
     ctx.beginPath()
-    ctx.ellipse(-10, -8, 6, 3.2, 0.1, 0, Math.PI * 2)
+    ctx.ellipse(-10, -8, 6.2, 3.2, 0.1, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#8ee084'
+    ctx.beginPath()
+    ctx.arc(-12, -9, 1.6, 0, Math.PI * 2)
+    ctx.arc(-8, -8.5, 1.4, 0, Math.PI * 2)
     ctx.fill()
 
     // Firebox shrine chamber
-    ctx.fillStyle = '#203c3a'
+    ctx.fillStyle = '#1e3a38'
     fillRoundedRect(ctx, -12, -39, 24, 19, 3)
     ctx.fill()
-    ctx.strokeStyle = '#182822'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 2.6
     ctx.stroke()
 
-    // Glowing floating cyan-jade rune core inside window
+    // Glowing inner rune halo inside the firebox window
     const coreBob = reducedMotion ? 0 : Math.sin(time * 4.8 + prop.id) * 1.8
-    ctx.fillStyle = '#6cf8ff'
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    const innerHalo = ctx.createRadialGradient(0, -29.5 + coreBob, 1, 0, -29.5 + coreBob, 13)
+    innerHalo.addColorStop(0, 'rgba(210, 255, 255, 0.92)')
+    innerHalo.addColorStop(0.5, 'rgba(72, 242, 255, 0.48)')
+    innerHalo.addColorStop(1, 'rgba(32, 180, 210, 0)')
+    ctx.fillStyle = innerHalo
+    ctx.beginPath()
+    ctx.arc(0, -29.5 + coreBob, 13, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+
+    // Glowing floating cyan-jade rune core inside window
+    ctx.fillStyle = '#72f9ff'
     ctx.beginPath()
     ctx.moveTo(0, -37 + coreBob)
     ctx.lineTo(6.5, -29.5 + coreBob)
@@ -3655,9 +4360,18 @@ export class BattleRenderer2D {
     ctx.arc(0, -29.5 + coreBob, 2.8, 0, Math.PI * 2)
     ctx.fill()
 
-    // Curved upturned stone pagoda roof + lotus finial
-    ctx.fillStyle = '#7e948a'
-    ctx.strokeStyle = '#182822'
+    // Side carved firebox stone pillar framing
+    ctx.fillStyle = '#6f857b'
+    ctx.fillRect(-12, -39, 3.2, 19)
+    ctx.fillRect(8.8, -39, 3.2, 19)
+
+    // Layered curved upturned stone pagoda roof + sunlit eave highlight + lotus finial
+    const roofGrad = ctx.createLinearGradient(-22, -52, 22, -36)
+    roofGrad.addColorStop(0, '#9cb0a4')
+    roofGrad.addColorStop(0.55, '#768c82')
+    roofGrad.addColorStop(1, '#4d6058')
+    ctx.fillStyle = roofGrad
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 2.8
     ctx.beginPath()
     ctx.moveTo(-24, -39)
@@ -3667,14 +4381,36 @@ export class BattleRenderer2D {
     ctx.closePath()
     ctx.fill()
     ctx.stroke()
+
+    // Sunlit pagoda eave highlight ridge & cyan under-eave bounce
+    ctx.strokeStyle = 'rgba(226, 244, 232, 0.54)'
+    ctx.lineWidth = 1.9
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(-20, -40.5)
+    ctx.quadraticCurveTo(-10, -50, 0, -52)
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(116, 248, 255, 0.42)'
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.moveTo(-14, -37.5)
+    ctx.quadraticCurveTo(0, -35.8, 14, -37.5)
+    ctx.stroke()
+    // Tiny stone speckles on roof
+    ctx.fillStyle = 'rgba(46, 31, 20, 0.24)'
+    ctx.fillRect(-7, -45, 2, 1.8)
+    ctx.fillRect(8, -43, 1.8, 1.8)
+
     ctx.fillStyle = '#8ef8e8'
+    ctx.strokeStyle = INK_OUTLINE
+    ctx.lineWidth = 2
     ctx.beginPath()
     ctx.arc(0, -56, 3.8, 0, Math.PI * 2)
     ctx.fill()
     ctx.stroke()
 
     if (damaged) {
-      ctx.strokeStyle = '#101d18'
+      ctx.strokeStyle = INK_OUTLINE
       ctx.lineWidth = 2
       ctx.beginPath()
       ctx.moveTo(-11, -46)
@@ -3789,7 +4525,7 @@ export class BattleRenderer2D {
     boxGrad.addColorStop(0, '#248262')
     boxGrad.addColorStop(1, '#114534')
     ctx.fillStyle = boxGrad
-    ctx.strokeStyle = '#24170a'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 3
     fillRoundedRect(ctx, -24, -22, 48, 22, 4)
     ctx.fill()
@@ -3806,7 +4542,7 @@ export class BattleRenderer2D {
     lidGrad.addColorStop(0.65, '#1e6e52')
     lidGrad.addColorStop(1, '#114834')
     ctx.fillStyle = lidGrad
-    ctx.strokeStyle = '#24170a'
+    ctx.strokeStyle = INK_OUTLINE
     ctx.lineWidth = 3
     ctx.beginPath()
     ctx.moveTo(-25, -20)
@@ -3967,9 +4703,15 @@ export class BattleRenderer2D {
     ctx.restore()
   }
 
-  private drawMeleeSlashRibbon(ctx: CanvasRenderingContext2D, atk: AttackState): void {
+  private drawMeleeSlashRibbon(
+    ctx: CanvasRenderingContext2D,
+    atk: AttackState,
+    time: number,
+    reducedMotion: boolean,
+  ): void {
     const isTigerFists = atk.kind === 'tiger-fists'
-    const maxLife = isTigerFists ? 0.26 : atk.kind === 'whirlwind' || atk.kind === 'dragon-staff' ? 0.24 : 0.18
+    const isDragonStaff = atk.kind === 'dragon-staff'
+    const maxLife = isTigerFists ? 0.26 : atk.kind === 'whirlwind' || isDragonStaff ? 0.24 : 0.18
     const lifeRatio = clamp(atk.life / maxLife, 0, 1)
     if (lifeRatio <= 0.01) return
 
@@ -4003,6 +4745,27 @@ export class BattleRenderer2D {
 
     ctx.save()
     ctx.translate(atk.x, atk.y - 24)
+
+    // Calligraphic warm dark ink under-wisp for evolved Dragon Staff (盘龙金竹)
+    if (isDragonStaff) {
+      ctx.save()
+      ctx.globalAlpha = lifeRatio * 0.42
+      ctx.strokeStyle = INK_OUTLINE
+      ctx.lineWidth = 10 * lifeRatio + 2
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      for (let i = 0; i <= segments; i += 1) {
+        const u = i / segments
+        const theta = startAng + u * arcSpan
+        const wave = Math.sin(u * Math.PI * 3.2 - time * 8 + atk.id) * 6.5
+        const r = outerBase * 0.84 + wave
+        if (i === 0) ctx.moveTo(Math.cos(theta) * r, Math.sin(theta) * r)
+        else ctx.lineTo(Math.cos(theta) * r, Math.sin(theta) * r)
+      }
+      ctx.stroke()
+      ctx.restore()
+    }
+
     ctx.globalCompositeOperation = 'lighter'
 
     // Build smooth calligraphic crescent polygon (tapered sharply at both tips, zero pizza-slice edges!)
@@ -4055,6 +4818,56 @@ export class BattleRenderer2D {
       ctx.beginPath()
       ctx.arc(0, 0, outerBase * 0.72, startAng + 0.12, startAng + arcSpan - 0.12)
       ctx.stroke()
+    } else if (isDragonStaff) {
+      // Swirling double golden-jade dragon-ink ribbons (盘龙金竹) + flying golden leaf shards
+      const phaseShift = reducedMotion ? 0 : time * 10
+      const traceDragonRibbon = (color: string, waveSign: number, baseR: number, width: number) => {
+        ctx.strokeStyle = color
+        ctx.lineWidth = width
+        ctx.lineCap = 'round'
+        ctx.beginPath()
+        for (let i = 0; i <= segments; i += 1) {
+          const u = i / segments
+          const theta = startAng + u * arcSpan
+          const env = Math.sin(u * Math.PI)
+          const r = outerBase * baseR + Math.sin(u * Math.PI * 4 - phaseShift + atk.id) * 9.5 * env * waveSign
+          const px = Math.cos(theta) * r
+          const py = Math.sin(theta) * r
+          if (i === 0) ctx.moveTo(px, py)
+          else ctx.lineTo(px, py)
+        }
+        ctx.stroke()
+      }
+
+      ctx.globalAlpha = lifeRatio * 0.92
+      traceDragonRibbon('#ffcf48', 1, 0.9, 6.5 * lifeRatio + 1.8)
+      ctx.globalAlpha = lifeRatio * 0.84
+      traceDragonRibbon('#4cf2b4', -1, 0.82, 5.2 * lifeRatio + 1.5)
+      ctx.globalAlpha = lifeRatio * 0.96
+      traceDragonRibbon('#fff8d4', 1, 0.9, 2.2 * lifeRatio + 0.8)
+
+      // Flying golden bamboo-leaf shards flinging outward along swept dragon arc
+      const progress = 1 - lifeRatio
+      for (let s = 0; s < 7; s += 1) {
+        const u = 0.08 + (s / 6) * 0.84
+        const theta = startAng + u * arcSpan
+        const spread = outerBase * (0.76 + progress * (0.42 + (s % 3) * 0.14))
+        const lx = Math.cos(theta) * spread
+        const ly = Math.sin(theta) * spread
+        const sz = (7 + (s % 2) * 3) * (0.55 + lifeRatio * 0.45)
+        ctx.save()
+        ctx.globalAlpha = lifeRatio * 0.92
+        ctx.translate(lx, ly)
+        ctx.rotate(theta + progress * 3.4 * (s % 2 === 0 ? 1 : -1))
+        ctx.fillStyle = s % 3 === 0 ? '#72f5c0' : '#ffe066'
+        ctx.beginPath()
+        ctx.moveTo(sz * 1.35, 0)
+        ctx.quadraticCurveTo(0, -sz * 0.48, -sz * 1.15, 0)
+        ctx.quadraticCurveTo(0, sz * 0.48, sz * 1.35, 0)
+        ctx.closePath()
+        ctx.fill()
+        ctx.restore()
+      }
     }
 
     ctx.restore()
@@ -4158,33 +4971,103 @@ export class BattleRenderer2D {
 
     const isThunderRocket = proj.kind === 'thunder-firecracker'
     const isPierceBolt = proj.kind === 'pierce-bolt'
+    const isEvolvedLeaf = proj.kind === 'leaf' && (state.signatureWeaponEvolved || Boolean(proj.returning))
 
     ctx.save()
     // Glowing tapered motion trail behind projectile
-    const trailLen = isPierceBolt ? 76 : isThunderRocket ? 52 : proj.kind === 'bolt' ? 42 : proj.kind === 'leaf' ? 36 : 26
+    const trailLen = isPierceBolt
+      ? 76
+      : isEvolvedLeaf
+        ? (proj.returning ? 74 : 56)
+        : isThunderRocket
+          ? 52
+          : proj.kind === 'bolt'
+            ? 42
+            : proj.kind === 'leaf'
+              ? 36
+              : 26
     const trailGrad = ctx.createLinearGradient(px, py, px - nx * trailLen, py - ny * trailLen)
     const glowHex = isPierceBolt
       ? 'rgba(108, 248, 255, 0.94)'
-      : isThunderRocket
-        ? 'rgba(255, 198, 62, 0.92)'
-        : proj.critical
-          ? 'rgba(255, 224, 102, 0.86)'
-          : proj.kind === 'firecracker'
-            ? 'rgba(255, 104, 62, 0.84)'
-            : proj.kind === 'bolt'
-              ? 'rgba(255, 214, 102, 0.85)'
-              : 'rgba(102, 245, 166, 0.85)'
+      : isEvolvedLeaf
+        ? 'rgba(82, 248, 174, 0.92)'
+        : isThunderRocket
+          ? 'rgba(255, 198, 62, 0.92)'
+          : proj.critical
+            ? 'rgba(255, 224, 102, 0.86)'
+            : proj.kind === 'firecracker'
+              ? 'rgba(255, 104, 62, 0.84)'
+              : proj.kind === 'bolt'
+                ? 'rgba(255, 214, 102, 0.85)'
+                : 'rgba(102, 245, 166, 0.85)'
     trailGrad.addColorStop(0, glowHex)
     trailGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
 
     ctx.globalCompositeOperation = 'lighter'
-    ctx.strokeStyle = trailGrad
-    ctx.lineWidth = isPierceBolt ? 9 : isThunderRocket ? 11 : proj.critical ? 8 : 6
-    ctx.lineCap = 'round'
-    ctx.beginPath()
-    ctx.moveTo(px, py)
-    ctx.lineTo(px - nx * trailLen, py - ny * trailLen)
-    ctx.stroke()
+    if (isEvolvedLeaf) {
+      // Sleek luminous emerald-gold braided comet ribbon behind evolved / returning leaves (万叶归宗)
+      const perpX = -ny
+      const perpY = nx
+      const goldGrad = ctx.createLinearGradient(px, py, px - nx * trailLen, py - ny * trailLen)
+      goldGrad.addColorStop(0, 'rgba(255, 228, 98, 0.92)')
+      goldGrad.addColorStop(1, 'rgba(255, 200, 48, 0)')
+
+      // Emerald S-curve comet ribbon
+      ctx.strokeStyle = trailGrad
+      ctx.lineWidth = proj.returning ? 9.5 : 7.5
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.moveTo(px, py)
+      for (let i = 1; i <= 5; i += 1) {
+        const u = i / 5
+        const sway = Math.sin(u * Math.PI * 2 - state.time * 16 + proj.id) * 6.5 * u
+        ctx.lineTo(px - nx * trailLen * u + perpX * sway, py - ny * trailLen * u + perpY * sway)
+      }
+      ctx.stroke()
+
+      // Counter-phase luminous gold ribbon
+      ctx.strokeStyle = goldGrad
+      ctx.lineWidth = proj.returning ? 5.6 : 4.5
+      ctx.beginPath()
+      ctx.moveTo(px, py)
+      for (let i = 1; i <= 5; i += 1) {
+        const u = i / 5
+        const sway = -Math.sin(u * Math.PI * 2 - state.time * 16 + proj.id) * 5.2 * u
+        ctx.lineTo(px - nx * trailLen * 0.92 * u + perpX * sway, py - ny * trailLen * 0.92 * u + perpY * sway)
+      }
+      ctx.stroke()
+
+      // Bright mint-white comet core & trailing diamond sparks
+      ctx.strokeStyle = 'rgba(240, 255, 232, 0.92)'
+      ctx.lineWidth = 2.2
+      ctx.beginPath()
+      ctx.moveTo(px, py)
+      ctx.lineTo(px - nx * trailLen * 0.65, py - ny * trailLen * 0.65)
+      ctx.stroke()
+
+      for (let s = 1; s <= 3; s += 1) {
+        const u = s * 0.24
+        const sx = px - nx * trailLen * u + perpX * Math.sin(state.time * 22 + proj.id + s * 2) * 5
+        const sy = py - ny * trailLen * u + perpY * Math.sin(state.time * 22 + proj.id + s * 2) * 5
+        const dsz = (3.6 - s * 0.6)
+        ctx.fillStyle = s % 2 === 0 ? '#ffe478' : '#8efad0'
+        ctx.beginPath()
+        ctx.moveTo(sx, sy - dsz * 1.2)
+        ctx.lineTo(sx + dsz * 0.8, sy)
+        ctx.lineTo(sx, sy + dsz * 1.2)
+        ctx.lineTo(sx - dsz * 0.8, sy)
+        ctx.closePath()
+        ctx.fill()
+      }
+    } else {
+      ctx.strokeStyle = trailGrad
+      ctx.lineWidth = isPierceBolt ? 9 : isThunderRocket ? 11 : proj.critical ? 8 : 6
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.moveTo(px, py)
+      ctx.lineTo(px - nx * trailLen, py - ny * trailLen)
+      ctx.stroke()
+    }
 
     // Laser-sharp inner core streak for evolved piercing crossbow bolt
     if (isPierceBolt) {
@@ -4901,6 +5784,17 @@ export class BattleRenderer2D {
       ctx.fillRect(0, 0, this.viewW, this.viewH)
     }
 
+    // Screen-space brief warm golden-amber Fever shockwave flash
+    if (this.feverFlashLife > 0) {
+      const ratio = clamp(this.feverFlashLife / 0.24, 0, 1)
+      const peakAlpha = reducedMotion ? 0.1 : 0.26
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.fillStyle = `rgba(255, 208, 88, ${(ratio * ratio * peakAlpha).toFixed(3)})`
+      ctx.fillRect(0, 0, this.viewW, this.viewH)
+      ctx.fillStyle = `rgba(255, 128, 48, ${(ratio * ratio * peakAlpha * 0.45).toFixed(3)})`
+      ctx.fillRect(0, 0, this.viewW, this.viewH)
+    }
+
     // Screen-space luminous white-gold Thunder Flash overlay
     if (this.thunderFlashLife > 0) {
       const ratio = clamp(this.thunderFlashLife / 0.28, 0, 1)
@@ -5021,7 +5915,7 @@ export class BattleRenderer2D {
 
     // 6. Combat foreground VFX: curved calligraphic slashes, orbiting blades, projectiles, effects & particles
     for (const atk of state.attacks) {
-      this.drawMeleeSlashRibbon(ctx, atk)
+      this.drawMeleeSlashRibbon(ctx, atk, state.time, opts.reducedMotion)
     }
     this.drawOrbitingBlades(ctx, state, opts.reducedMotion)
     for (const proj of state.playerProjectiles) {
