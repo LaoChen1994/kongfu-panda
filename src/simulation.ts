@@ -238,6 +238,32 @@ export const triggerScreenThunder = (state: GameState): void => {
   }
 }
 
+export const triggerFeverShockwave = (
+  state: GameState,
+  radius = 210,
+  damage = Math.round(42 * state.player.damage),
+): number => {
+  let struck = 0
+  for (const enemy of state.enemies) {
+    if (enemy.hp <= 0) continue
+    const dx = enemy.x - state.player.x
+    const dy = enemy.y - state.player.y
+    const distance = Math.hypot(dx, dy)
+    if (distance > radius) continue
+    struck += 1
+    dealEnemyDamage(state, enemy, damage, state.player.x, state.player.y, 'weapon-evolution')
+    if (enemy.kind !== 'boss') {
+      const safeDistance = Math.max(0.001, distance)
+      const nx = distance > 0.001 ? dx / safeDistance : 1
+      const ny = distance > 0.001 ? dy / safeDistance : 0
+      enemy.x = Math.min(1550, Math.max(50, enemy.x + nx * 72))
+      enemy.y = Math.min(950, Math.max(75, enemy.y + ny * 72))
+    }
+  }
+  state.effects.push({ id: state.nextId++, kind: 'taiji-wave', x: state.player.x, y: state.player.y, value: radius, life: 0.55, angle: 0 })
+  return struck
+}
+
 const damageProp = (state: GameState, prop: ArenaPropState, rawDamage: number): void => {
   if (prop.hp <= 0) return
   prop.hp -= Math.max(1, Math.round(rawDamage))

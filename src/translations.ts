@@ -743,5 +743,29 @@ export const english: Readonly<Record<string, string>> = {
   "神兵觉醒特效": "Evolution Surge",
   "每秒 {0}": "{0}/s",
   "已进化 · {0}": "Evolved · {0}",
-  "进化需 Lv.5 + {0}": "Needs Lv.5 + {0}"
+  "进化需 Lv.5 + {0}": "Needs Lv.5 + {0}",
+
+  "天机寻宝": "Treasure Seeker",
+  "单局开启 3 个天机宝箱。": "Open 3 treasure chests in a single run.",
+  "扫荡灵物": "Relic Sweeper",
+  "单局击碎 10 个竹林机关。": "Break 10 grove props in a single run.",
+  "双神觉醒": "Twin Awakenings",
+  "单局觉醒 2 件神兵（专属或通用）。": "Evolve 2 weapons (signature or general) in one run.",
+  "万法归宗": "Master of All Arts",
+  "单局同时觉醒 3 件及以上神兵。": "Evolve 3 or more weapons in a single run.",
+
+  "神兵图鉴": "Codex",
+  "觉醒配方": "Recipes",
+  "神兵觉醒配方": "Evolution Recipes",
+  "灵竹谷 · 觉醒秘录": "Spirit Grove · Awakening Codex",
+  "查看全部 8 组神兵与宝物羁绊，集齐 Lv.5 武器与对应催化宝物即可触发质变觉醒！": "Browse all 8 weapon-item synergies. Pair a Lv.5 weapon with its catalyst item to awaken it!",
+  "本局已觉醒": "Evolved",
+  "可立即觉醒": "Ready Now",
+  "凑齐羁绊": "Pair Owned",
+  "已收录": "Discovered",
+  "未收录": "Locked",
+  "关闭图鉴": "Close Codex",
+  "专属": "Signature",
+  "通用": "General",
+  "待开宝箱": "Queued"
 }

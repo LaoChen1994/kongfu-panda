@@ -760,16 +760,27 @@ export class SoundEngine {
     if (!ctx || !this.canPlay(ctx, 'fever-start', 300, 8)) return
 
     const now = ctx.currentTime
-    // 爽快竹鼓重击 + 昂扬炽热五声和弦
-    this.spawnTone(ctx, this.sfxBus, now, 'sine', 168, 56, 0.24, 0.22)
-    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 420, 210, 0.075, 0.11, 1800)
-    this.spawnNoise(ctx, this.sfxBus, now, 0.08, 'bandpass', 1450, 580, 1.6, 0.11)
-    this.spawnTone(ctx, this.sfxBus, now + 0.02, 'sine', 261.63, 261.63, 0.68, 0.11, 1600)
+    // 浑厚太鼓重击 + 昂扬炽热五声和弦（严格保持 7 osc + 1 noise = 8 声部）
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 142, 38, 0.48, 0.3, 320)
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 340, 118, 0.12, 0.14, 1400)
+    this.spawnNoise(ctx, this.sfxBus, now, 0.13, 'bandpass', 1200, 360, 1.35, 0.14)
+    this.spawnTone(ctx, this.sfxBus, now + 0.022, 'sine', 261.63, 261.63, 0.72, 0.12, 1600)
 
     const chord = [523.25, 659.25, 783.99, 1046.5] as const
     chord.forEach((freq, index) => {
-      this.spawnTone(ctx, this.sfxBus, now + 0.03 + index * 0.028, 'triangle', freq, freq, 0.54, 0.078, 3400)
+      this.spawnTone(ctx, this.sfxBus, now + 0.032 + index * 0.028, 'triangle', freq, freq * 1.004, 0.58, 0.082, 3400)
     })
+  }
+
+  public playCodexOpen(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'codex-open', 110, 3)) return
+
+    const now = ctx.currentTime
+    // 竹简轻展沙沙声 + 清透玉磬双鸣
+    this.spawnNoise(ctx, this.sfxBus, now, 0.105, 'bandpass', 1450, 3100, 1.65, 0.072)
+    this.spawnTone(ctx, this.sfxBus, now + 0.026, 'sine', 783.99, 783.99, 0.24, 0.052, 3200)
+    this.spawnTone(ctx, this.sfxBus, now + 0.068, 'sine', 1174.66, 1168.0, 0.3, 0.044, 3800)
   }
 
   public playAchievementUnlock(): void {
