@@ -11,8 +11,8 @@ import { getBuildSummary, getWeaponDetails } from './build-presentation.js'
 import { parseBattleRecords } from './records.js'
 import { PokiSession } from './poki.js'
 import { soundEngine } from './game/audio/sfx.js'
-import { BOSS_COPY, HERO_MOTTOS, WAVE_BANNERS, getCritCallout, getDamageTextMotion, type DamageTextTier } from './game/ui/flavor.js'
-import { BattleRenderer2D, type SyncOptions2D } from './game/render2d/battle-engine-2d.js'
+import { BOSS_COPY, HERO_MOTTOS, WAVE_BANNERS, getCritCallout, getDamageTextMotion } from './game/ui/flavor.js'
+import { BattleRenderer3D, type SyncOptions3D } from './game/render3d/battle-engine-3d.js'
 import {
   ACHIEVEMENTS,
   DOJO_UPGRADES,
@@ -82,23 +82,6 @@ const damageSourceCrestSvg = (source: string): string => {
     return '<span class="result-dmg-crest" style="color:#a4f0c0;background:rgba(16,54,38,0.88)" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></span>'
   }
   return '<span class="result-dmg-crest" style="color:#f5b298;background:rgba(62,24,22,0.88)" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l3 6 6 3-6 3-3 6-3-6-6-3 6-3z"/></svg></span>'
-}
-
-type RendererVfxBridge = BattleRenderer2D & {
-  spawnThunderFlash?: () => void
-  spawnPropBreakBurst?: (simX: number, simY: number, kind?: 'wine-jar' | 'spirit-lantern') => void
-  spawnEvolutionAura?: (simX: number, simY: number) => void
-  spawnFeverShockwave?: (simX: number, simY: number) => void
-  spawnDamageText: (
-    x: number,
-    y: number,
-    text: string,
-    color: string,
-    stroke: string,
-    fontSize: number,
-    isCrit: boolean,
-    tier?: DamageTextTier,
-  ) => void
 }
 
 const poki = new PokiSession()
@@ -710,7 +693,7 @@ let activeBattle: BattleController2D | null = null
 
 class BattleController2D {
   private state = createGameState(crypto.getRandomValues(new Uint32Array(1))[0], selectedCharacter)
-  private renderer3d: BattleRenderer2D
+  private renderer3d: BattleRenderer3D
   private rafId = 0
   private lastTs = 0
   private heldKeys = new Set<string>()
@@ -769,7 +752,7 @@ class BattleController2D {
     this.lastKnownWave = this.state.wave
     this.lastKnownKills = this.state.kills
     const mount = document.querySelector<HTMLElement>('#game')!
-    this.renderer3d = new BattleRenderer2D(mount, assetRoot, this.state.characterId)
+    this.renderer3d = new BattleRenderer3D(mount, assetRoot, this.state.characterId)
     this.bindInputs()
     this.bindChestOverlay()
 
@@ -1732,7 +1715,6 @@ class BattleController2D {
 
     const modeSpec = RUN_MODES[selectedRunMode]
     tickRewardToast(dt)
-    const vfx = this.renderer3d as RendererVfxBridge
 
     if (this.chestOpen && this.chestPhase === 'shaking') {
       this.chestShakeTimer -= dt
@@ -1938,7 +1920,7 @@ class BattleController2D {
             pushRewardToast({ kicker: t('🧲 灵竹聚气'), title: t('全场掉落磁吸！'), sub: t('尽数吸收入囊中'), tone: 'jade' })
           } else if (prevDrop.kind === 'thunder') {
             soundEngine.playThunderSmite()
-            vfx.spawnThunderFlash?.()
+            this.renderer3d.spawnThunderFlash()
             this.renderer3d.triggerShake(0.62, 0.26)
             pushRewardToast({ kicker: t('⚡ 天雷符显威'), title: t('九天雷霆清场！'), sub: t('重创全场妖物'), tone: 'violet' })
           } else { soundEngine.playHeal(); this.renderer3d.spawnBurst(prevDrop.x, prevDrop.y, 'pickup-heal', 1.0) }
@@ -1973,16 +1955,16 @@ class BattleController2D {
         this.renderer3d.spawnBurst(effect.x, effect.y, 'shield-break', 1.25)
       } else if (effect.kind === 'thunder-smite') {
         soundEngine.playThunderSmite()
-        vfx.spawnThunderFlash?.()
+        this.renderer3d.spawnThunderFlash()
         this.renderer3d.triggerShake(0.58, 0.24)
       } else if (effect.kind === 'prop-break') {
         soundEngine.playPropBreak()
-        vfx.spawnPropBreakBurst?.(effect.x, effect.y, effect.value === 2 ? 'spirit-lantern' : 'wine-jar')
+        this.renderer3d.spawnPropBreakBurst(effect.x, effect.y, effect.value === 2 ? 'spirit-lantern' : 'wine-jar')
       } else if (effect.kind === 'chest-drop') {
         soundEngine.playChestPickup()
         pushRewardToast({ kicker: t('📦 珍宝现世'), title: t('发现秘宝宝箱'), sub: t('即将开启天机礼赞'), tone: 'gold' })
       } else if (effect.kind === 'weapon-evolve') {
-        vfx.spawnEvolutionAura?.(effect.x, effect.y)
+        this.renderer3d.spawnEvolutionAura(effect.x, effect.y)
       } else if (effect.kind === 'magnet-burst') {
         soundEngine.playMagnetSweep()
       } else if (effect.kind === 'poison-boom') {
@@ -2000,7 +1982,7 @@ class BattleController2D {
       if (['hit', 'crit', 'evolved-crit', 'projectile-hit', 'projectile-crit', 'firecracker-hit', 'firecracker-crit', 'player-hit', 'last-stand', 'thunder-smite', 'heal-pulse'].includes(effect.kind) && (effect.value > 0 || effect.kind === 'last-stand')) {
         const motion = getDamageTextMotion(effect.kind, effect.value, effect.id)
         const rawLabel = motion.text === '不倒' ? t('不倒') : motion.isCrit && effect.kind !== 'thunder-smite' && effect.id % 3 === 0 ? `${t(getCritCallout(effect.id))} ${motion.text}` : motion.text
-        vfx.spawnDamageText(effect.x, effect.y, rawLabel, motion.color, motion.stroke, motion.fontSize, motion.isCrit, motion.tier)
+        this.renderer3d.spawnDamageText(effect.x, effect.y, rawLabel, motion.color, motion.stroke, motion.fontSize, motion.isCrit, motion.tier)
       }
     }
     const liveEffIds = new Set(this.state.effects.map((e) => e.id))
@@ -2009,7 +1991,7 @@ class BattleController2D {
     // Sync 3D World & Render Frame!
     const moveDx = this.state.player.x - prevX
     const moveDy = this.state.player.y - prevY
-    const syncOptions: SyncOptions2D & { lowHp?: boolean } = {
+    const syncOptions: SyncOptions3D = {
       battleActive,
       reducedMotion: gameSettings.reducedMotion,
       screenShake: gameSettings.screenShake,
@@ -2148,7 +2130,7 @@ class BattleController2D {
     } else if (this.evoQueue.length > 0 && battleActive && ann) {
       const nextEvo = this.evoQueue.shift()!
       soundEngine.playEvolution()
-      ;(this.renderer3d as RendererVfxBridge).spawnEvolutionAura?.(this.state.player.x, this.state.player.y)
+      this.renderer3d.spawnEvolutionAura(this.state.player.x, this.state.player.y)
       const img = document.querySelector<HTMLImageElement>('#evolution-image')!
       img.src = `${import.meta.env.BASE_URL}${nextEvo.image}`
       document.querySelector<HTMLElement>('#evolution-name')!.textContent = t(nextEvo.name)

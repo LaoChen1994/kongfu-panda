@@ -1,0 +1,642 @@
+import * as THREE from 'three'
+import { createFigurineMaterial, getBambooStalkTexture, getSoftGlowTexture } from './textures.js'
+
+export const WORLD_SCALE = 0.05
+export const WORLD_W = 1600 * WORLD_SCALE // 80
+export const WORLD_H = 1000 * WORLD_SCALE // 50
+
+export function simToWorldX(x: number): number {
+  return (x - 800) * WORLD_SCALE
+}
+
+export function simToWorldZ(y: number): number {
+  return (y - 500) * WORLD_SCALE
+}
+
+export interface SanctuaryWorld {
+  group: THREE.Group
+  sunLight: THREE.DirectionalLight
+  hemiLight: THREE.HemisphereLight
+  rimLight: THREE.DirectionalLight
+  lanternLights: Array<{ light: THREE.PointLight; baseIntensity: number; phase: number; halo: THREE.Sprite }>
+  bambooStalks: THREE.InstancedMesh
+  bambooMatrices: Array<{ x: number; z: number; h: number; r: number; leanX: number; leanZ: number; phase: number }>
+  leaves: Array<{ mesh: THREE.Mesh; vx: number; vy: number; vz: number; spin: number; phase: number }>
+  fireflies: Array<{ sprite: THREE.Sprite; baseX: number; baseY: number; baseZ: number; phase: number }>
+  update: (
+    time: number,
+    dt: number,
+    wave: number,
+    bossPhase: number,
+    bossEnraged: boolean,
+    reducedMotion: boolean,
+    feverActive?: boolean,
+  ) => void
+  dispose: () => void
+}
+
+function seededRng(seed: number): () => number {
+  let s = seed >>> 0
+  return () => {
+    s = (s + 0x6d2b79f5) | 0
+    let t = Math.imul(s ^ (s >>> 15), 1 | s)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): SanctuaryWorld {
+  const group = new THREE.Group()
+  scene.add(group)
+  const rng = seededRng(20261223)
+
+  // 1. Studio + Daylight 3-Point PBR Lighting with Crisp Grounded Shadows
+  const hemiLight = new THREE.HemisphereLight(0xd4f7dc, 0x24382a, 1.06)
+  scene.add(hemiLight)
+
+  const sunLight = new THREE.DirectionalLight(0xfff1d0, 1.94)
+  sunLight.position.set(-24, 38, 18)
+  sunLight.castShadow = true
+  sunLight.shadow.mapSize.set(2048, 2048)
+  sunLight.shadow.camera.near = 6
+  sunLight.shadow.camera.far = 115
+  sunLight.shadow.camera.left = -42
+  sunLight.shadow.camera.right = 42
+  sunLight.shadow.camera.top = 30
+  sunLight.shadow.camera.bottom = -30
+  sunLight.shadow.bias = -0.00038
+  sunLight.shadow.normalBias = 0.022
+  scene.add(sunLight)
+
+  // Cool jade rim backlight for extra sculptural separation
+  const rimLight = new THREE.DirectionalLight(0x88f2cb, 0.76)
+  rimLight.position.set(26, 20, -26)
+  scene.add(rimLight)
+
+  // 2. Sculpted Courtyard Floor with Hand-Painted Ancient Taiji Stonework
+  const texLoader = new THREE.TextureLoader()
+  const groundTex = texLoader.load(`${assetRoot}environments/bamboo-ground.png`)
+  groundTex.colorSpace = THREE.SRGBColorSpace
+  groundTex.anisotropy = 8
+
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: groundTex,
+    roughness: 0.84,
+    metalness: 0.04,
+  })
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_W, WORLD_H), groundMat)
+  ground.rotation.x = -Math.PI / 2
+  ground.receiveShadow = true
+  group.add(ground)
+
+  // Expanded lush mossy forest apron (240x190) — zero arena edge void on ultrawide / 1440x900 / Boss zoom!
+  const apronMat = new THREE.MeshStandardMaterial({ color: 0x162e20, roughness: 0.94, metalness: 0.02 })
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(240, 190), apronMat)
+  apron.rotation.x = -Math.PI / 2
+  apron.position.y = -0.06
+  apron.receiveShadow = true
+  group.add(apron)
+
+  // Raised 3D Carved Stone Courtyard Border Curbs around [50..1550, 75..950]
+  const curbMat = createFigurineMaterial({ color: 0x647362, roughness: 0.82, metalness: 0.05, rimColor: 0xc2dab8, rimStrength: 0.18 })
+  const xMin = simToWorldX(42)
+  const xMax = simToWorldX(1558)
+  const zMin = simToWorldZ(66)
+  const zMax = simToWorldZ(958)
+
+  const addCurbRow = (x1: number, z1: number, x2: number, z2: number, count: number) => {
+    for (let i = 0; i < count; i += 1) {
+      const t = (i + 0.5) / count
+      const cx = x1 + (x2 - x1) * t
+      const cz = z1 + (z2 - z1) * t
+      const segLen = Math.hypot(x2 - x1, z2 - z1) / count
+      const horizontal = Math.abs(x2 - x1) > Math.abs(z2 - z1)
+      const block = new THREE.Mesh(
+        new THREE.BoxGeometry(horizontal ? segLen * 0.94 : 1.15, 0.42 + rng() * 0.14, horizontal ? 1.15 : segLen * 0.94),
+        curbMat,
+      )
+      block.position.set(cx, 0.18, cz)
+      block.rotation.y = (rng() - 0.5) * 0.04
+      block.castShadow = true
+      block.receiveShadow = true
+      group.add(block)
+    }
+  }
+  addCurbRow(xMin, zMin, xMax, zMin, 26)
+  addCurbRow(xMin, zMax, xMax, zMax, 26)
+  addCurbRow(xMin, zMin, xMin, zMax, 16)
+  addCurbRow(xMax, zMin, xMax, zMax, 16)
+
+  // 3. Towering 3D Instanced Jointed Emerald Bamboo Grove Perimeter + Deep Outer Forest Rings!
+  const bambooMat = createFigurineMaterial({
+    map: getBambooStalkTexture(false),
+    roughness: 0.44,
+    metalness: 0.06,
+    rimColor: 0xc4f79c,
+    rimStrength: 0.34,
+  })
+  const leafClusterMat = createFigurineMaterial({
+    color: 0x378846,
+    roughness: 0.58,
+    metalness: 0.02,
+    rimColor: 0xb6f28a,
+    rimStrength: 0.3,
+  })
+
+  const bambooMatrices: SanctuaryWorld['bambooMatrices'] = []
+  const addBamboo = (x: number, z: number, minH = 7.5, extraH = 7.0, minR = 0.22) => {
+    bambooMatrices.push({
+      x,
+      z,
+      h: minH + rng() * extraH,
+      r: minR + rng() * 0.16,
+      leanX: (rng() - 0.5) * 0.14,
+      leanZ: (rng() - 0.5) * 0.14,
+      phase: rng() * Math.PI * 2,
+    })
+  }
+
+  // Inner courtyard perimeter rings (just outside the carved stone curbs)
+  for (let i = 0; i < 44; i += 1) {
+    const x = -46 + (i / 43) * 92 + (rng() - 0.5) * 1.4
+    addBamboo(x, zMin - 1.5 - rng() * 5.2, 8.2, 7.2)
+  }
+  for (let i = 0; i < 36; i += 1) {
+    const x = -46 + (i / 35) * 92 + (rng() - 0.5) * 1.4
+    // Keep south foreground bamboo slightly lower so it frames cleanly without occluding camera view
+    addBamboo(x, zMax + 1.9 + rng() * 4.4, 4.4, 3.4, 0.2)
+  }
+  for (let i = 0; i < 24; i += 1) {
+    const z = zMin - 1.5 + (i / 23) * (zMax - zMin + 3)
+    addBamboo(xMin - 1.6 - rng() * 5.5, z, 7.6, 6.8)
+    addBamboo(xMax + 1.6 + rng() * 5.5, z, 7.6, 6.8)
+  }
+
+  // Deep outer forest rings (North horizon, wide West/East flanks, and deep forest corners)
+  // Guarantees lush layered bamboo forest silhouettes at 1440x900, 21:9 ultrawide, and Boss zoom!
+  for (let i = 0; i < 48; i += 1) {
+    const x = -74 + (i / 47) * 148 + (rng() - 0.5) * 2.2
+    addBamboo(x, zMin - 7.5 - rng() * 14.5, 9.5, 8.0, 0.25)
+  }
+  for (let i = 0; i < 32; i += 1) {
+    const x = -76 + (i / 31) * 152 + (rng() - 0.5) * 2.6
+    addBamboo(x, zMin - 22.5 - rng() * 13.0, 10.5, 8.5, 0.28)
+  }
+  for (let i = 0; i < 28; i += 1) {
+    const z = zMin - 6 + (i / 27) * (zMax - zMin + 24)
+    addBamboo(xMin - 8.0 - rng() * 17.0, z, 8.2, 7.8, 0.24)
+    addBamboo(xMax + 8.0 + rng() * 17.0, z, 8.2, 7.8, 0.24)
+  }
+  for (let i = 0; i < 18; i += 1) {
+    const z = zMin - 8 + (i / 17) * (zMax - zMin + 26)
+    addBamboo(xMin - 26.0 - rng() * 14.0, z, 9.0, 8.5, 0.28)
+    addBamboo(xMax + 26.0 + rng() * 14.0, z, 9.0, 8.5, 0.28)
+  }
+  // Outer south-flank low grove (keeps center south camera corridor clear while filling corners)
+  for (let i = 0; i < 24; i += 1) {
+    const x = -74 + (i / 23) * 148 + (rng() - 0.5) * 2.4
+    const inCenterSightline = Math.abs(x) < 32
+    addBamboo(x, zMax + 7.2 + rng() * 11.0, inCenterSightline ? 3.2 : 5.6, inCenterSightline ? 2.2 : 4.6, 0.22)
+  }
+
+  const stalkGeo = new THREE.CylinderGeometry(0.84, 1.0, 1, 8)
+  stalkGeo.translate(0, 0.5, 0)
+  const bambooStalks = new THREE.InstancedMesh(stalkGeo, bambooMat, bambooMatrices.length)
+  bambooStalks.castShadow = true
+  bambooStalks.receiveShadow = true
+  group.add(bambooStalks)
+
+  // Lush 3D Foliage Canopy Tufts atop perimeter & outer bamboo stalks
+  const leafGeo = new THREE.DodecahedronGeometry(1.18, 0)
+  const leafCanopy = new THREE.InstancedMesh(leafGeo, leafClusterMat, bambooMatrices.length)
+  leafCanopy.castShadow = false
+  const dummy = new THREE.Object3D()
+  bambooMatrices.forEach((b, idx) => {
+    dummy.position.set(b.x, 0, b.z)
+    dummy.rotation.set(b.leanX, b.phase, b.leanZ)
+    dummy.scale.set(b.r, b.h, b.r)
+    dummy.updateMatrix()
+    bambooStalks.setMatrixAt(idx, dummy.matrix)
+
+    dummy.position.set(b.x + b.leanZ * b.h, b.h * 0.86, b.z + b.leanX * b.h)
+    dummy.rotation.set(rng(), rng(), rng())
+    const ls = 1.05 + rng() * 0.95
+    dummy.scale.set(ls * 1.38, ls * 0.65, ls * 1.18)
+    dummy.updateMatrix()
+    leafCanopy.setMatrixAt(idx, dummy.matrix)
+  })
+  bambooStalks.instanceMatrix.needsUpdate = true
+  leafCanopy.instanceMatrix.needsUpdate = true
+  group.add(leafCanopy)
+
+  // 3b. Instanced Mossy Stone Boulders & Forest Fern Mounds outside the courtyard walls (2 draw calls total!)
+  const boulderMat = createFigurineMaterial({
+    color: 0x526154,
+    roughness: 0.88,
+    metalness: 0.04,
+    rimColor: 0xa4c49c,
+    rimStrength: 0.22,
+  })
+  const mossMoundMat = createFigurineMaterial({
+    color: 0x265434,
+    roughness: 0.9,
+    metalness: 0.02,
+    rimColor: 0x8ad67a,
+    rimStrength: 0.24,
+  })
+
+  const boulderCoords: Array<{ x: number; z: number; sx: number; sy: number; sz: number; ry: number }> = []
+  const addBoulder = (x: number, z: number, baseScale: number) => {
+    boulderCoords.push({
+      x,
+      z,
+      sx: baseScale * (0.9 + rng() * 0.75),
+      sy: baseScale * (0.52 + rng() * 0.45),
+      sz: baseScale * (0.85 + rng() * 0.7),
+      ry: rng() * Math.PI * 2,
+    })
+  }
+  // North, West, East, and South-corner boulders grounding the outer forest floor
+  for (let i = 0; i < 20; i += 1) {
+    const x = -66 + (i / 19) * 132 + (rng() - 0.5) * 3.5
+    addBoulder(x, zMin - 3.2 - rng() * 18.0, 1.35 + rng() * 1.45)
+  }
+  for (let i = 0; i < 14; i += 1) {
+    const z = zMin - 4 + (i / 13) * (zMax - zMin + 16)
+    addBoulder(xMin - 3.6 - rng() * 20.0, z, 1.25 + rng() * 1.4)
+    addBoulder(xMax + 3.6 + rng() * 20.0, z, 1.25 + rng() * 1.4)
+  }
+  for (let i = 0; i < 14; i += 1) {
+    const x = -64 + (i / 13) * 128 + (rng() - 0.5) * 3.0
+    addBoulder(x, zMax + 3.4 + rng() * 12.5, 1.1 + rng() * 1.15)
+  }
+
+  const boulderGeo = new THREE.DodecahedronGeometry(1.0, 1)
+  const boulders = new THREE.InstancedMesh(boulderGeo, boulderMat, boulderCoords.length)
+  boulders.castShadow = true
+  boulders.receiveShadow = true
+  boulderCoords.forEach((b, idx) => {
+    dummy.position.set(b.x, b.sy * 0.32 - 0.08, b.z)
+    dummy.rotation.set((rng() - 0.5) * 0.3, b.ry, (rng() - 0.5) * 0.3)
+    dummy.scale.set(b.sx, b.sy, b.sz)
+    dummy.updateMatrix()
+    boulders.setMatrixAt(idx, dummy.matrix)
+  })
+  boulders.instanceMatrix.needsUpdate = true
+  group.add(boulders)
+
+  // Low mossy shrub/fern cushions weaving around the outer bamboo trunks & stones
+  const moundCount = 52
+  const moundGeo = new THREE.IcosahedronGeometry(1.0, 1)
+  const mossMounds = new THREE.InstancedMesh(moundGeo, mossMoundMat, moundCount)
+  mossMounds.receiveShadow = true
+  for (let i = 0; i < moundCount; i += 1) {
+    const side = i % 4
+    let mx = 0
+    let mz = 0
+    if (side === 0) {
+      mx = (rng() - 0.5) * 136
+      mz = zMin - 2.6 - rng() * 20
+    } else if (side === 1) {
+      mx = (rng() - 0.5) * 136
+      mz = zMax + 2.6 + rng() * 14
+    } else if (side === 2) {
+      mx = xMin - 3.2 - rng() * 24
+      mz = (rng() - 0.5) * 62
+    } else {
+      mx = xMax + 3.2 + rng() * 24
+      mz = (rng() - 0.5) * 62
+    }
+    const ms = 1.4 + rng() * 2.1
+    dummy.position.set(mx, 0.08, mz)
+    dummy.rotation.set(0, rng() * Math.PI * 2, 0)
+    dummy.scale.set(ms * 1.25, ms * 0.34, ms)
+    dummy.updateMatrix()
+    mossMounds.setMatrixAt(i, dummy.matrix)
+  }
+  mossMounds.instanceMatrix.needsUpdate = true
+  group.add(mossMounds)
+
+  // 4. 8 Real 3D Carved Mossy Stone Lanterns with Flickering Warm PointLights!
+  const stoneMat = createFigurineMaterial({ color: 0x737d6f, roughness: 0.86, metalness: 0.05, rimColor: 0xd4dec8, rimStrength: 0.22 })
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffdf88 })
+  const glowTex = getSoftGlowTexture()
+  const lanternLights: SanctuaryWorld['lanternLights'] = []
+
+  const lanternCoords: Array<[number, number, boolean]> = [
+    [simToWorldX(445), simToWorldZ(285), true],
+    [simToWorldX(1155), simToWorldZ(285), false],
+    [simToWorldX(445), simToWorldZ(715), false],
+    [simToWorldX(1155), simToWorldZ(715), true],
+    [simToWorldX(240), simToWorldZ(110), false],
+    [simToWorldX(1360), simToWorldZ(110), false],
+    [simToWorldX(240), simToWorldZ(910), false],
+    [simToWorldX(1360), simToWorldZ(910), false],
+  ]
+
+  lanternCoords.forEach(([lx, lz, hasPointLight], idx) => {
+    const lGroup = new THREE.Group()
+    lGroup.position.set(lx, 0, lz)
+    group.add(lGroup)
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 0.36, 6), stoneMat)
+    base.position.y = 0.18
+    base.castShadow = true
+    base.receiveShadow = true
+    lGroup.add(base)
+
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 1.05, 6), stoneMat)
+    pillar.position.y = 0.86
+    pillar.castShadow = true
+    lGroup.add(pillar)
+
+    const platform = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.36, 0.22, 6), stoneMat)
+    platform.position.y = 1.46
+    lGroup.add(platform)
+
+    const firebox = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.48, 6), flameMat)
+    firebox.position.y = 1.78
+    lGroup.add(firebox)
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.76, 0.48, 6), stoneMat)
+    roof.position.y = 2.22
+    roof.castShadow = true
+    lGroup.add(roof)
+
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), stoneMat)
+    finial.position.y = 2.52
+    lGroup.add(finial)
+
+    const haloMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xffc864,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const halo = new THREE.Sprite(haloMat)
+    halo.position.set(0, 1.8, 0)
+    halo.scale.set(2.4, 2.4, 1)
+    lGroup.add(halo)
+
+    if (hasPointLight) {
+      const pt = new THREE.PointLight(0xffb856, 8.5, 16, 1.5)
+      pt.position.set(lx, 2.1, lz)
+      group.add(pt)
+      lanternLights.push({ light: pt, baseIntensity: 8.5, phase: idx * 1.4, halo })
+    }
+  })
+
+  // 4b. 4 Carved Jade-Capped Guardian Corner Pillars (outside combat center, rich 3D depth)
+  const jadeCapMat = createFigurineMaterial({
+    color: 0x3f9660,
+    emissive: 0x164a2b,
+    emissiveIntensity: 0.48,
+    roughness: 0.28,
+    rimColor: 0xaef5c2,
+    rimStrength: 0.42,
+  })
+  const pillarCoords: Array<[number, number]> = [
+    [simToWorldX(150), simToWorldZ(165)],
+    [simToWorldX(1450), simToWorldZ(165)],
+    [simToWorldX(150), simToWorldZ(855)],
+    [simToWorldX(1450), simToWorldZ(855)],
+  ]
+  for (const [px, pz] of pillarCoords) {
+    const pGroup = new THREE.Group()
+    pGroup.position.set(px, 0, pz)
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.5), stoneMat)
+    plinth.position.y = 0.25
+    plinth.castShadow = true
+    plinth.receiveShadow = true
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 2.2, 8), stoneMat)
+    col.position.y = 1.55
+    col.castShadow = true
+    const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.44, 0), jadeCapMat)
+    cap.position.y = 3.05
+    cap.castShadow = true
+    pGroup.add(plinth, col, cap)
+    group.add(pGroup)
+  }
+
+  // 5. Drifting 3D Sculpted Bamboo Leaves & Floating Golden Fireflies
+  const leaves: SanctuaryWorld['leaves'] = []
+  const leafShape = new THREE.Shape()
+  leafShape.moveTo(0, -0.26)
+  leafShape.quadraticCurveTo(0.11, 0, 0, 0.28)
+  leafShape.quadraticCurveTo(-0.11, 0, 0, -0.26)
+  const singleLeafGeo = new THREE.ShapeGeometry(leafShape, 6)
+  const leafPalette = [0x8ee072, 0x60b45a, 0xe2cf78]
+  for (let i = 0; i < 28; i += 1) {
+    const lm = new THREE.MeshStandardMaterial({
+      color: leafPalette[i % leafPalette.length],
+      roughness: 0.45,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    })
+    const mesh = new THREE.Mesh(singleLeafGeo, lm)
+    mesh.position.set((rng() - 0.5) * 74, 1.8 + rng() * 9, (rng() - 0.5) * 46)
+    group.add(mesh)
+    leaves.push({
+      mesh,
+      vx: 0.75 + rng() * 0.85,
+      vy: -(0.6 + rng() * 0.65),
+      vz: 0.35 + rng() * 0.45,
+      spin: (rng() - 0.5) * 2.8,
+      phase: rng() * Math.PI * 2,
+    })
+  }
+
+  const fireflies: SanctuaryWorld['fireflies'] = []
+  const fireflyMeta: Array<{ baseScale: number; baseColor: THREE.Color }> = []
+  const feverFireflyColor = new THREE.Color(0xffe46b)
+  for (let i = 0; i < 26; i += 1) {
+    const baseHex = i % 3 === 0 ? 0xaef5b2 : 0xffe484
+    const fMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: baseHex,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const sp = new THREE.Sprite(fMat)
+    const bx = (rng() - 0.5) * 72
+    const by = 0.8 + rng() * 3.9
+    const bz = (rng() - 0.5) * 42
+    const baseScale = 0.55 + rng() * 0.45
+    sp.position.set(bx, by, bz)
+    sp.scale.setScalar(baseScale)
+    group.add(sp)
+    fireflies.push({ sprite: sp, baseX: bx, baseY: by, baseZ: bz, phase: rng() * Math.PI * 2 })
+    fireflyMeta.push({ baseScale, baseColor: new THREE.Color(baseHex) })
+  }
+
+  // Smooth wave & Fever mood lighting color targets (zero per-frame allocations)
+  const targetSunColor = new THREE.Color(0xfff1d0)
+  const targetRimColor = new THREE.Color(0x88f2cb)
+  const targetFogColor = new THREE.Color(0x0d2118)
+  const feverSunTint = new THREE.Color(0xffd978)
+  const feverRimTint = new THREE.Color(0xffb84a)
+  const feverFogTint = new THREE.Color(0x21190d)
+
+  // Lush bamboo depth fog — keeps courtyard crystal clear while distant forest edges dissolve atmospherically
+  scene.fog = new THREE.FogExp2(0x0d2118, 0.0072)
+
+  const swayDummy = new THREE.Object3D()
+  let feverBlend = 0
+
+  const update: SanctuaryWorld['update'] = (
+    time,
+    dt,
+    wave,
+    bossPhase,
+    bossEnraged,
+    reducedMotion,
+    feverActive = false,
+  ) => {
+    // Dynamic wave mood lighting
+    if (wave >= 10 || bossPhase > 0) {
+      targetSunColor.setHex(bossEnraged ? 0xff9a8a : 0xdcb4ff)
+      targetRimColor.setHex(bossEnraged ? 0xff4858 : 0xb868ff)
+      targetFogColor.setHex(bossEnraged ? 0x260c16 : 0x1b0f26)
+    } else if (wave >= 7) {
+      targetSunColor.setHex(0xdcc8ff)
+      targetRimColor.setHex(0x8c70f0)
+      targetFogColor.setHex(0x161226)
+    } else if (wave >= 4) {
+      targetSunColor.setHex(0xffd699)
+      targetRimColor.setHex(0xf2a854)
+      targetFogColor.setHex(0x1e1912)
+    } else {
+      targetSunColor.setHex(0xfff1d0)
+      targetRimColor.setHex(0x88f2cb)
+      targetFogColor.setHex(0x0d2118)
+    }
+
+    // Smoothly shift sunLight & rimLight toward warm exhilarating golden-amber battle glow during Fever!
+    const feverTarget = feverActive ? 1 : 0
+    feverBlend += (feverTarget - feverBlend) * Math.min(1, dt * 3.8)
+    if (feverBlend > 0.002) {
+      targetSunColor.lerp(feverSunTint, feverBlend * 0.72)
+      targetRimColor.lerp(feverRimTint, feverBlend * 0.82)
+      targetFogColor.lerp(feverFogTint, feverBlend * 0.42)
+    }
+
+    const blend = Math.min(1, dt * 2.2)
+    sunLight.color.lerp(targetSunColor, blend)
+    rimLight.color.lerp(targetRimColor, blend)
+    if (scene.fog instanceof THREE.FogExp2) scene.fog.color.lerp(targetFogColor, blend)
+
+    const desiredSunIntensity = (bossEnraged ? 2.08 : 1.94) + feverBlend * 0.34
+    const desiredRimIntensity = 0.76 + feverBlend * 0.32
+    const desiredHemiIntensity = 1.06 + feverBlend * 0.12
+    sunLight.intensity += (desiredSunIntensity - sunLight.intensity) * blend
+    rimLight.intensity += (desiredRimIntensity - rimLight.intensity) * blend
+    hemiLight.intensity += (desiredHemiIntensity - hemiLight.intensity) * blend
+
+    // Flickering stone lanterns (warmly energized during Fever)
+    const lanternBoost = 1 + feverBlend * 0.24
+    for (const l of lanternLights) {
+      const f = reducedMotion ? 0 : Math.sin(time * 4.5 + l.phase) * 0.14 + Math.cos(time * 9.3 + l.phase) * 0.06
+      l.light.intensity = l.baseIntensity * lanternBoost * (1 + f)
+      const s = (2.3 + f * 0.55) * (1 + feverBlend * 0.14)
+      l.halo.scale.set(s, s, 1)
+    }
+
+    // Subtle breeze sway on 3D bamboo stalks
+    if (!reducedMotion) {
+      const swayAmp = 0.035 + feverBlend * 0.014
+      const swaySpeed = 1.35 + feverBlend * 0.4
+      for (let i = 0; i < bambooMatrices.length; i += 1) {
+        const b = bambooMatrices[i]
+        const sway = Math.sin(time * swaySpeed + b.phase) * swayAmp
+        swayDummy.position.set(b.x, 0, b.z)
+        swayDummy.rotation.set(b.leanX + sway * 0.5, b.phase, b.leanZ + sway)
+        swayDummy.scale.set(b.r, b.h, b.r)
+        swayDummy.updateMatrix()
+        bambooStalks.setMatrixAt(i, swayDummy.matrix)
+      }
+      bambooStalks.instanceMatrix.needsUpdate = true
+    }
+
+    // Falling 3D bamboo leaves & energized hovering fireflies
+    const leafEnergy = 1 + feverBlend * 0.65
+    for (const leaf of leaves) {
+      leaf.mesh.visible = !reducedMotion
+      if (reducedMotion) continue
+      leaf.mesh.position.x += (leaf.vx * leafEnergy + Math.sin(time * (1.8 + feverBlend * 1.1) + leaf.phase) * (0.55 + feverBlend * 0.4)) * dt
+      leaf.mesh.position.y += leaf.vy * (1 + feverBlend * 0.25) * dt
+      leaf.mesh.position.z += leaf.vz * leafEnergy * dt
+      leaf.mesh.rotation.x += leaf.spin * leafEnergy * dt
+      leaf.mesh.rotation.z += leaf.spin * 0.7 * leafEnergy * dt
+      if (leaf.mesh.position.y < 0.1 || leaf.mesh.position.x > 42) {
+        leaf.mesh.position.set(-38 + Math.random() * 72, 9.5 + Math.random() * 3.2, -23 + Math.random() * 44)
+      }
+    }
+
+    const ffFreq = 1 + feverBlend * 0.75
+    for (let i = 0; i < fireflies.length; i += 1) {
+      const ff = fireflies[i]
+      const meta = fireflyMeta[i]
+      ff.sprite.visible = !reducedMotion
+      if (reducedMotion) continue
+      ff.sprite.position.set(
+        ff.baseX + Math.sin(time * 0.9 * ffFreq + ff.phase) * (1.8 + feverBlend * 0.65),
+        ff.baseY + Math.sin(time * 1.7 * ffFreq + ff.phase * 1.3) * (0.55 + feverBlend * 0.35),
+        ff.baseZ + Math.cos(time * 0.8 * ffFreq + ff.phase) * (1.6 + feverBlend * 0.6),
+      )
+      const mat = ff.sprite.material as THREE.SpriteMaterial
+      mat.color.copy(meta.baseColor).lerp(feverFireflyColor, feverBlend * 0.85)
+      const pulse = 0.5 + 0.5 * Math.sin(time * (2.6 + feverBlend * 2.4) + ff.phase)
+      mat.opacity = Math.min(1, 0.34 + 0.48 * pulse + feverBlend * 0.24)
+      ff.sprite.scale.setScalar(meta.baseScale * (1 + feverBlend * 0.34 + pulse * feverBlend * 0.16))
+    }
+  }
+
+  const dispose = () => {
+    const disposedGeos = new Set<THREE.BufferGeometry>()
+    const disposedMats = new Set<THREE.Material>()
+    group.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        if (child.geometry && !disposedGeos.has(child.geometry)) {
+          disposedGeos.add(child.geometry)
+          child.geometry.dispose()
+        }
+        const mats = Array.isArray(child.material) ? child.material : [child.material]
+        for (const m of mats) {
+          if (m && !disposedMats.has(m)) {
+            disposedMats.add(m)
+            m.dispose()
+          }
+        }
+      } else if (child instanceof THREE.Sprite) {
+        if (child.material && !disposedMats.has(child.material)) {
+          disposedMats.add(child.material)
+          child.material.dispose()
+        }
+      }
+    })
+    groundTex.dispose()
+    scene.remove(group)
+    scene.remove(hemiLight)
+    scene.remove(sunLight)
+    scene.remove(rimLight)
+  }
+
+  return {
+    group,
+    sunLight,
+    hemiLight,
+    rimLight,
+    lanternLights,
+    bambooStalks,
+    bambooMatrices,
+    leaves,
+    fireflies,
+    update,
+    dispose,
+  }
+}
