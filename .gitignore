@@ -5,3 +5,8 @@ dist-desktop/
 .test-dist/
 artifacts/
 .wrangler/
+release/
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
