@@ -1,7 +1,7 @@
 import { characters } from './game/content/characters.js'
 import { items, type ItemId } from './game/content/items.js'
 import { upgrades, type UpgradeId } from './game/content/upgrades.js'
-import { signatureWeapons, weapons, isSignatureWeaponId, type SignatureWeaponId, type WeaponId } from './game/content/weapons.js'
+import { signatureWeapons, weaponEvolutions, weaponIds, weapons, isSignatureWeaponId, isWeaponId, type SignatureWeaponId, type WeaponId } from './game/content/weapons.js'
 import type { GameState } from './game/simulation/state.js'
 import { getWeaponGrowth } from './simulation.js'
 import { t } from './i18n.js'
@@ -27,6 +27,11 @@ export const getBuildSummary = (state: GameState): { label: string; sources: str
   const directions: { label: string; sources: string[] }[] = []
   const signature = signatureWeapons[characters[state.characterId].weaponId]
   if (state.signatureWeaponEvolved) directions.push({ label: t(signature.evolution.name), sources: [t('专属武器已进化，本局永久保留')] })
+  for (const weaponId of weaponIds) {
+    if (state.evolvedWeapons[weaponId]) {
+      directions.push({ label: t(weaponEvolutions[weaponId].name), sources: [t(weapons[weaponId].name), t('已觉醒')] })
+    }
+  }
   if (state.characterId === 'shimo' && (state.ownedItems.includes('taiji-jade') || state.player.shieldPower > 1)) {
     directions.push({ label: t('护盾反击'), sources: [t(characters.shimo.name), ...getHeldSources(state, ['mountain-stone', 'taiji-jade'])] })
   }
@@ -71,7 +76,13 @@ export const getWeaponDetails = (state: GameState, id: WeaponId | SignatureWeapo
   const level = isSignatureWeaponId(id) ? state.signatureWeaponLevel : state.weaponLevels[id] ?? 0
   const afterLevel = buying ? Math.min(5, level + 1) : level
   const before = getWeaponGrowth(state, id, level)
-  const afterState = { ...state, signatureWeaponEvolved: state.signatureWeaponEvolved || isSignatureWeaponId(id) && afterLevel === 5 && state.ownedItems.includes(signatureWeapons[id].evolution.requiredItem) }
+  const evolvedBefore = isWeaponId(id) ? Boolean(state.evolvedWeapons[id]) : false
+  const evolvedAfter = isWeaponId(id) && (evolvedBefore || afterLevel === 5 && state.ownedItems.includes(weaponEvolutions[id].requiredItem))
+  const afterState: GameState = {
+    ...state,
+    signatureWeaponEvolved: state.signatureWeaponEvolved || isSignatureWeaponId(id) && afterLevel === 5 && state.ownedItems.includes(signatureWeapons[id].evolution.requiredItem),
+    evolvedWeapons: isWeaponId(id) && evolvedAfter ? { ...state.evolvedWeapons, [id]: true } : state.evolvedWeapons,
+  }
   const after = getWeaponGrowth(afterState, id, afterLevel)
   const fields: { key: keyof typeof before; label: string }[] = [{ key: 'baseDamage', label: t(id === 'panda-wine-gourd' ? '基础伤害/每跳' : '基础伤害/首击单发') }]
   if (after.radius) fields.push({ key: 'radius', label: t(id === 'spinning-bamboo-blade' ? '轨道半径（场景单位）' : id === 'firecracker-launcher' || id === 'panda-wine-gourd' ? '区域半径（场景单位）' : '判定半径（场景单位）') })
@@ -79,7 +90,7 @@ export const getWeaponDetails = (state: GameState, id: WeaponId | SignatureWeapo
   if (after.duration) fields.push({ key: 'duration', label: t('持续/秒') })
   fields.push({ key: 'interval', label: t(id === 'bamboo-crossbow-turret' ? '弩台射击间隔/秒' : '出招间隔/秒') })
   const lines = fields.filter(({ key }) => !buying || level === 0 || level >= 5 || before[key] !== after[key]).map(({ key, label }) => `${label} ${buying && level > 0 && level < 5 && before[key] !== after[key] ? `${Number(before[key].toFixed(2))} → ` : ''}${Number(after[key].toFixed(2))}`)
-  if (id === 'bamboo-crossbow-turret') lines.push(t('每台齐射 {0} 枚；升级用于后续部署，旧弩台保留原等级', 1 + state.player.extraProjectiles))
+  if (id === 'bamboo-crossbow-turret') lines.push(t('每台齐射 {0} 枚；升级用于后续部署，旧弩台保留原等级', (evolvedAfter ? 3 : 1) + state.player.extraProjectiles))
   if (id === 'iron-pot-gauntlets' && after.count > 1) lines.push(t('第二拳为首拳的 65%'))
   if (id === 'bamboo-staff' && after.count > 1) lines.push(t('第二击为首击的 60%'))
   lines.push(t('基础伤害未计加成；其余为当前实际值'))
@@ -87,11 +98,21 @@ export const getWeaponDetails = (state: GameState, id: WeaponId | SignatureWeapo
     lines.push(getEvolutionProgress({ ...afterState, signatureWeaponLevel: afterLevel }))
     if (afterState.signatureWeaponEvolved) lines.push(t(signatureWeapons[id].evolution.description))
     if (buying && !state.signatureWeaponEvolved && afterState.signatureWeaponEvolved) lines.push(t('本次购买立即进化'))
-  } else if (afterLevel < 5) {
-    const nextLevel = afterLevel < 3 ? 3 : 5
-    const next = getWeaponGrowth(state, id, nextLevel)
-    const key = next.count !== after.count ? 'count' : 'baseDamage'
-    lines.push(t('下一节点 Lv.{0}：{1} {2} → {3}', nextLevel, fields.find((field) => field.key === key)!.label, Number(after[key].toFixed(2)), Number(next[key].toFixed(2))))
+  } else {
+    const evo = weaponEvolutions[id]
+    if (evolvedAfter) {
+      lines.push(t('已进化为{0}；出售条件宝物仍保留', t(evo.name)))
+      lines.push(t(evo.description))
+      if (buying && !evolvedBefore) lines.push(t('本次购买立即进化'))
+    } else {
+      if (afterLevel < 5) {
+        const nextLevel = afterLevel < 3 ? 3 : 5
+        const next = getWeaponGrowth(state, id, nextLevel)
+        const key = next.count !== after.count ? 'count' : 'baseDamage'
+        lines.push(t('下一节点 Lv.{0}：{1} {2} → {3}', nextLevel, fields.find((field) => field.key === key)!.label, Number(after[key].toFixed(2)), Number(next[key].toFixed(2))))
+      }
+      lines.push(t('进化：Lv.{0}/5 · {1}：{2}', afterLevel, t(items[evo.requiredItem].name), state.ownedItems.includes(evo.requiredItem) ? t('已持有') : t('未持有')))
+    }
   }
   if (afterLevel === 5) lines.push(t('Lv.5 · 已满级'))
   return lines.join('\n')

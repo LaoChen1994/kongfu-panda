@@ -190,34 +190,47 @@
 
         <div id="pause-overlay" class="overlay" hidden>
           <div class="overlay-card pause-card" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
-            <header class="pause-header">
-              <strong id="overlay-title">竹息凝神</strong>
-              <span id="overlay-copy">战斗与计时已暂停</span>
-            </header>
-            <div class="pause-actions">
-              <button id="pause-continue" type="button">继续战斗 <kbd>ESC</kbd></button>
-              <button id="pause-restart" type="button">重新开始本局</button>
-            </div>
-            <fieldset class="pause-settings">
-              <legend>体验设置</legend>
-              <label class="toggle-row"><input id="setting-shake" type="checkbox" checked><span><b>屏幕震动</b><small>暴击、受伤和破盾时轻微震动</small></span></label>
-              <label class="toggle-row"><input id="setting-reduced-motion" type="checkbox"><span><b>低动画模式</b><small>降低非攻击动画与界面过渡</small></span></label>
-              <label class="toggle-row pause-setting-mute" hidden><input id="setting-mute" type="checkbox"><span><b>静音模式</b><small>关闭战斗与界面音效</small></span></label>
-              <div class="pause-language">
-                <span>界面语言</span>
-                <div class="language-controls" role="group" aria-label="Language / 语言">
-                  <button type="button" data-language="zh-CN" lang="zh-CN">中文</button>
-                  <button type="button" data-language="en" lang="en">English</button>
+            <div class="pause-grid">
+              <div class="pause-main-col">
+                <header class="pause-header">
+                  <strong id="overlay-title">竹息凝神</strong>
+                  <span id="overlay-copy">战斗与计时已暂停</span>
+                </header>
+                <div class="pause-actions">
+                  <button id="pause-continue" type="button">继续战斗 <kbd>ESC</kbd></button>
+                  <button id="pause-restart" type="button">重新开始本局</button>
                 </div>
+                <fieldset class="pause-settings">
+                  <legend>体验设置</legend>
+                  <label class="toggle-row"><input id="setting-shake" type="checkbox" checked><span><b>屏幕震动</b><small>暴击、受伤和破盾时轻微震动</small></span></label>
+                  <label class="toggle-row"><input id="setting-reduced-motion" type="checkbox"><span><b>低动画模式</b><small>降低非攻击动画与界面过渡</small></span></label>
+                  <label class="toggle-row pause-setting-mute" hidden><input id="setting-mute" type="checkbox"><span><b>静音模式</b><small>关闭战斗与界面音效</small></span></label>
+                  <div class="pause-language">
+                    <span>界面语言</span>
+                    <div class="language-controls" role="group" aria-label="Language / 语言">
+                      <button type="button" data-language="zh-CN" lang="zh-CN">中文</button>
+                      <button type="button" data-language="en" lang="en">English</button>
+                    </div>
+                  </div>
+                  <div class="pause-keybinds" aria-label="操作键位">
+                    <span><kbd>WASD</kbd> 移动</span>
+                    <span><kbd>SPACE</kbd> 无敌闪避</span>
+                    <span><kbd>1-4</kbd> 快捷选卡</span>
+                    <span><kbd>ESC</kbd> 暂停</span>
+                  </div>
+                </fieldset>
+                <small id="settings-status" class="settings-status" role="status"></small>
               </div>
-              <div class="pause-keybinds" aria-label="操作键位">
-                <span><kbd>WASD</kbd> 移动</span>
-                <span><kbd>SPACE</kbd> 无敌闪避</span>
-                <span><kbd>1-4</kbd> 快捷选卡</span>
-                <span><kbd>ESC</kbd> 暂停</span>
-              </div>
-            </fieldset>
-            <small id="settings-status" class="settings-status" role="status"></small>
+              <aside id="pause-damage-panel" class="pause-analytics-col" aria-label="当前招式输出占比 & DPS">
+                <h3>当前招式输出占比 &amp; DPS</h3>
+                <div id="pause-dps-summary" class="pause-dps-summary"></div>
+                <div id="pause-damage-list" class="pause-damage-list"></div>
+                <div class="pause-relics-section">
+                  <h4>持有宝物</h4>
+                  <div id="pause-relics" class="pause-relic-strip"></div>
+                </div>
+              </aside>
+            </div>
           </div>
         </div>
 
@@ -242,6 +255,7 @@
             <div class="result-scroll" tabindex="0" aria-label="战报详情，可滚动查看">
               <section id="result-essence-box" class="result-essence-box" hidden></section>
               <dl id="result-stats" class="result-stats"></dl>
+              <div id="result-run-meta" class="result-run-meta" hidden></div>
               <p id="result-cause" class="result-cause"></p>
               <div class="result-columns">
                 <section><h3>招式贡献</h3><p class="result-help">按实际扣血统计，含已出售武器的贡献</p><div id="result-damage"></div></section>
@@ -322,6 +336,75 @@
             </header>
             <p class="meta-modal-lead">局内达成功勋即刻弹出贺榜并赠送灵竹魄，助你更快修成无双宗师！</p>
             <div id="achievements-grid" class="achievements-grid"></div>
+          </section>
+        </div>
+
+        <div id="chest-overlay" class="overlay chest-overlay" hidden>
+          <section class="chest-stage" role="dialog" aria-modal="true" aria-labelledby="chest-tier-badge" data-tier="1" data-phase="shaking">
+            <div class="chest-rays" aria-hidden="true"></div>
+            <div class="chest-sparkles" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i><i></i>
+            </div>
+            <div id="chest-tier-badge" class="chest-tier-badge" data-tier="1">天机开箱</div>
+            <p id="chest-subtitle" class="chest-subtitle">秘宝开启中，灵光涌现…</p>
+            <div id="chest-box-wrap" class="chest-box-wrap" data-state="shaking">
+              <svg class="chest-svg" viewBox="0 0 180 148" aria-hidden="true">
+                <defs>
+                  <linearGradient id="chest-wood" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#3c6e4d"/>
+                    <stop offset="52%" stop-color="#1e442f"/>
+                    <stop offset="100%" stop-color="#0f2519"/>
+                  </linearGradient>
+                  <linearGradient id="chest-gold" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#fff0a8"/>
+                    <stop offset="45%" stop-color="#e5ae42"/>
+                    <stop offset="100%" stop-color="#9e6618"/>
+                  </linearGradient>
+                  <radialGradient id="chest-core-glow" cx="50%" cy="62%" r="55%">
+                    <stop offset="0%" stop-color="#fff6bf" stop-opacity="0.98"/>
+                    <stop offset="45%" stop-color="#ffbe42" stop-opacity="0.72"/>
+                    <stop offset="100%" stop-color="#ff9824" stop-opacity="0"/>
+                  </radialGradient>
+                </defs>
+                <!-- Soft Ground Shadow -->
+                <ellipse cx="90" cy="134" rx="68" ry="9" fill="rgba(0,0,0,0.48)"/>
+                <!-- Inner Radiance (visible when opened) -->
+                <ellipse class="chest-inner-glow" cx="90" cy="74" rx="66" ry="38" fill="url(#chest-core-glow)"/>
+                <!-- Chest Base Body -->
+                <g class="chest-body">
+                  <rect x="24" y="72" width="132" height="58" rx="9" fill="url(#chest-wood)" stroke="url(#chest-gold)" stroke-width="4.5"/>
+                  <line x1="26" y1="91" x2="154" y2="91" stroke="#0c2015" stroke-width="2" opacity="0.6"/>
+                  <line x1="26" y1="110" x2="154" y2="110" stroke="#0c2015" stroke-width="2" opacity="0.6"/>
+                  <!-- Bamboo Brass Vertical Straps -->
+                  <rect x="44" y="72" width="12" height="58" fill="url(#chest-gold)" opacity="0.92"/>
+                  <rect x="124" y="72" width="12" height="58" fill="url(#chest-gold)" opacity="0.92"/>
+                  <!-- Corner Rivets -->
+                  <circle cx="34" cy="82" r="2.6" fill="#fff0a8"/>
+                  <circle cx="146" cy="82" r="2.6" fill="#fff0a8"/>
+                  <circle cx="34" cy="120" r="2.6" fill="#fff0a8"/>
+                  <circle cx="146" cy="120" r="2.6" fill="#fff0a8"/>
+                  <!-- Gold Interior Rim -->
+                  <rect x="26" y="70" width="128" height="8" rx="3" fill="url(#chest-gold)"/>
+                </g>
+                <!-- Animated Lid -->
+                <g class="chest-lid">
+                  <path d="M21 72 C21 36, 46 22, 90 22 C134 22, 159 36, 159 72 Z" fill="url(#chest-wood)" stroke="url(#chest-gold)" stroke-width="4.5"/>
+                  <path d="M44 72 C44 43, 52 24, 58 24 L48 24 C40 24, 34 43, 34 72 Z" fill="url(#chest-gold)" opacity="0.9"/>
+                  <rect x="44" y="25" width="12" height="47" fill="url(#chest-gold)" opacity="0.92"/>
+                  <rect x="124" y="25" width="12" height="47" fill="url(#chest-gold)" opacity="0.92"/>
+                  <path d="M22 50 Q90 42 158 50" fill="none" stroke="rgba(255,240,168,0.34)" stroke-width="2.5"/>
+                  <!-- Central Jade & Cinnabar Clasp -->
+                  <rect x="74" y="56" width="32" height="30" rx="8" fill="url(#chest-gold)" stroke="#5c390b" stroke-width="2"/>
+                  <circle cx="90" cy="71" r="9.5" fill="#b83428" stroke="#fff0a8" stroke-width="1.8"/>
+                  <circle cx="90" cy="71" r="3.4" fill="#fff3c4"/>
+                </g>
+              </svg>
+            </div>
+            <div id="chest-rewards-grid" class="chest-rewards-grid" hidden></div>
+            <p id="chest-skip-hint" class="chest-skip-hint">点击任意处可跳过开箱动画</p>
+            <div class="chest-actions">
+              <button id="chest-claim-btn" type="button" hidden>收下宝藏 <kbd>SPACE</kbd></button>
+            </div>
           </section>
         </div>
 

@@ -1,5 +1,5 @@
 import Phaser from 'phaser'
-import { enemyDefinitions } from '../content/enemies.js'
+import { enemyDefinitions, specialEnemyDefinitions } from '../content/enemies.js'
 import type { DropState, GameState } from '../simulation/state.js'
 
 /** 视觉特效爆发类型 */
@@ -516,7 +516,9 @@ export class SceneAtmosphere {
         continue
       }
 
-      const def = enemyDefinitions[enemy.kind]
+      const def = enemy.kind === 'bomber' || enemy.kind === 'healer'
+        ? specialEnemyDefinitions[enemy.kind]
+        : enemyDefinitions[enemy.kind]
       const size = def.size + (enemy.elite ? 14 : 0)
       const profile = getEnemyShadowProfile(enemy.kind)
       drawSoftEllipseShadow(

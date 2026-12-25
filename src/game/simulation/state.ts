@@ -1,10 +1,10 @@
 import type { CharacterBaseStats, CharacterId } from '../content/characters.js'
-import type { EnemyKind, injurySources } from '../content/enemies.js'
+import type { EliteAffix, EnemyKind, injurySources } from '../content/enemies.js'
 import type { ItemId } from '../content/items.js'
 import type { UpgradeId } from '../content/upgrades.js'
 import type { ShopProductId, WeaponId, SignatureWeaponId } from '../content/weapons.js'
 
-export type DamageSource = WeaponId | SignatureWeaponId | 'panda-roller' | 'thorn-fur' | 'panda-roll' | 'barbed-backplate' | 'army-breaker-token' | 'thunder-drum' | 'taiji-jade'
+export type DamageSource = WeaponId | SignatureWeaponId | 'panda-roller' | 'thorn-fur' | 'panda-roll' | 'barbed-backplate' | 'army-breaker-token' | 'thunder-drum' | 'taiji-jade' | 'thunder-talisman' | 'weapon-evolution'
 
 export type RunStats = {
   initialSeed: number
@@ -58,15 +58,21 @@ export type EnemyState = {
   elite?: boolean
   phase?: 1 | 2
   enraged?: boolean
+  affixes?: EliteAffix[]
+  shield?: number
+  maxShield?: number
+  chargeAngle?: number
+  isMini?: boolean
+  healCooldown?: number
 }
 
 export type BossHazardState = { id: number; kind: 'root' | 'shockwave'; x: number; y: number; radius: number; life: number; duration: number; triggered: boolean }
 
-export type PlayerProjectileState = { id: number; kind: 'leaf' | 'firecracker' | 'bolt'; x: number; y: number; vx: number; vy: number; damage: number; critical: boolean; blastRadius: number; travel?: number; maxTravel?: number; pierces?: number; returning?: boolean; splitOnEnd?: boolean; hitIds?: number[] }
+export type PlayerProjectileState = { id: number; kind: 'leaf' | 'firecracker' | 'bolt' | 'thunder-firecracker' | 'pierce-bolt'; x: number; y: number; vx: number; vy: number; damage: number; critical: boolean; blastRadius: number; travel?: number; maxTravel?: number; pierces?: number; returning?: boolean; splitOnEnd?: boolean; hitIds?: number[] }
 
 export type EnemyProjectileState = { id: number; x: number; y: number; vx: number; vy: number }
 
-export type AttackState = { id: number; x: number; y: number; life: number; radius: number; angle: number; arc: number; critical: boolean; kind: 'staff' | 'whirlwind' | 'dragon-staff' | 'shield' | 'mountain-shield' | 'fists' }
+export type AttackState = { id: number; x: number; y: number; life: number; radius: number; angle: number; arc: number; critical: boolean; kind: 'staff' | 'whirlwind' | 'dragon-staff' | 'shield' | 'mountain-shield' | 'fists' | 'tiger-fists' }
 
 export type GroundZoneState = { id: number; kind: 'wine' | 'mountain'; x: number; y: number; radius: number; life: number; duration: number; tickCooldown: number; damage: number }
 
@@ -74,9 +80,19 @@ export type EnemyZoneState = { id: number; x: number; y: number; radius: number;
 
 export type TurretState = { id: number; x: number; y: number; life: number; cooldown: number; level: number; angle: number }
 
-export type DropState = { id: number; kind: 'xp' | 'coin' | 'heal'; x: number; y: number; value: number }
+export type DropState = { id: number; kind: 'xp' | 'coin' | 'heal' | 'magnet' | 'thunder'; x: number; y: number; value: number }
 
-export type EffectState = { id: number; kind: 'hit' | 'crit' | 'projectile-hit' | 'projectile-crit' | 'firecracker-hit' | 'firecracker-crit' | 'firecracker-blast' | 'kill' | 'player-hit' | 'dash-burst' | 'shield-break' | 'last-stand' | 'enemy-shot' | 'boss-summon' | 'armor-block' | 'army-blast' | 'chain-lightning' | 'taiji-wave'; x: number; y: number; value: number; life: number; angle: number }
+export type ArenaPropState = { id: number; kind: 'wine-jar' | 'spirit-lantern'; x: number; y: number; hp: number; maxHp: number; hitFlash: number }
+
+export type ChestState = { id: number; x: number; y: number; life: number; age: number }
+
+export type ChestReward = { kind: 'weapon-level' | 'weapon-evolve' | 'item' | 'coins' | 'xp'; title: string; subtitle: string; rarity: '普通' | '稀有' | '史诗' | '传说'; image: string; id?: string }
+
+export type ChestOpenResult = { tier: 1 | 3 | 5; tierLabel: string; rewards: ChestReward[] }
+
+export type EvolutionEvent = { id: number; weaponId: WeaponId | SignatureWeaponId; name: string; description: string; image: string }
+
+export type EffectState = { id: number; kind: 'hit' | 'crit' | 'projectile-hit' | 'projectile-crit' | 'firecracker-hit' | 'firecracker-crit' | 'firecracker-blast' | 'kill' | 'player-hit' | 'dash-burst' | 'shield-break' | 'last-stand' | 'enemy-shot' | 'boss-summon' | 'armor-block' | 'army-blast' | 'chain-lightning' | 'taiji-wave' | 'thunder-smite' | 'prop-break' | 'weapon-evolve' | 'heal-pulse' | 'poison-boom' | 'enemy-split' | 'chest-drop' | 'evolved-crit' | 'magnet-burst'; x: number; y: number; value: number; life: number; angle: number }
 
 export type GameState = {
   characterId: CharacterId
@@ -113,6 +129,8 @@ export type GameState = {
   signatureWeaponLevel: number
   signatureWeaponEvolved: boolean
   weaponLevels: Partial<Record<WeaponId, number>>
+  evolvedWeapons: Partial<Record<WeaponId, boolean>>
+  evolutionQueue: EvolutionEvent[]
   chosenUpgrades: UpgradeId[]
   waveKills: number
   bossAttackCount: number
@@ -134,6 +152,13 @@ export type GameState = {
   enemyZones: EnemyZoneState[]
   turrets: TurretState[]
   drops: DropState[]
+  props: ArenaPropState[]
+  propSpawnTimer: number
+  chests: ChestState[]
+  pendingChests: number
+  chestsOpened: number
+  propsBroken: number
+  magnetBurstTimer: number
   effects: EffectState[]
 }
 

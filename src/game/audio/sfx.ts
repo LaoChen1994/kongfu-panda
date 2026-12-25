@@ -61,6 +61,7 @@ export class SoundEngine {
   private xpStep = 0
   private ambientAccum = 0
   private ambientStep = 0
+  private feverActive = false
   private visibilityListener: (() => void) | null = null
 
   constructor(options?: SoundEngineOptions) {
@@ -426,10 +427,15 @@ export class SoundEngine {
     this.ambientAccum += safeDt
 
     const stepInterval = this.mode === 'boss' ? 0.227 : this.mode === 'battle' ? 0.268 : this.mode === 'shop' ? 0.357 : 0.72
-    if (this.ambientAccum < stepInterval) return
-    this.ambientAccum -= stepInterval
-    if (this.ambientAccum > stepInterval) this.ambientAccum = 0
+    const effectiveInterval =
+      this.feverActive && (this.mode === 'battle' || this.mode === 'boss')
+        ? stepInterval * 0.85
+        : stepInterval
+    if (this.ambientAccum < effectiveInterval) return
+    this.ambientAccum -= effectiveInterval
+    if (this.ambientAccum > effectiveInterval) this.ambientAccum = 0
 
+    const feverPitch = this.feverActive && (this.mode === 'battle' || this.mode === 'boss') ? 1.059463 : 1
     const now = ctx.currentTime
     const step = this.ambientStep
     this.ambientStep = (this.ambientStep + 1) % 32
@@ -455,33 +461,35 @@ export class SoundEngine {
       // 紧张低鼓与暗调五声拨弦
       if (step % 2 === 0) {
         const accent = step % 4 === 0
-        this.spawnTone(ctx, this.ambientBus, now, 'sine', accent ? 102 : 84, 42, accent ? 0.24 : 0.16, accent ? 0.16 : 0.1, 420, false)
+        this.spawnTone(ctx, this.ambientBus, now, 'sine', (accent ? 102 : 84) * feverPitch, 42, accent ? 0.24 : 0.16, accent ? 0.16 : 0.1, 420, false)
       }
       if (step % 4 === 0) {
-        const bass = BOSS_BASS[Math.floor(step / 4) % BOSS_BASS.length]
+        const bass = BOSS_BASS[Math.floor(step / 4) % BOSS_BASS.length] * feverPitch
         this.spawnTone(ctx, this.ambientBus, now, 'triangle', bass, bass * 0.99, 0.42, 0.06, 520, false)
       }
       const melodyNote = BOSS_MELODY[step % BOSS_MELODY.length]
       if (melodyNote > 0 && step % 2 === 1) {
-        this.spawnTone(ctx, this.ambientBus, now, 'triangle', melodyNote, melodyNote, 0.26, 0.04, 1500, false)
+        const pitched = melodyNote * feverPitch
+        this.spawnTone(ctx, this.ambientBus, now, 'triangle', pitched, pitched, 0.26, this.feverActive ? 0.046 : 0.04, 1500, false)
       }
       return
     }
 
     // battle：轻盈克制的五声古筝 + 轻木鱼
     if (step % 4 === 0) {
-      this.spawnTone(ctx, this.ambientBus, now, 'triangle', 392, 260, 0.036, 0.048, 1200, false)
+      this.spawnTone(ctx, this.ambientBus, now, 'triangle', 392 * feverPitch, 260 * feverPitch, 0.036, 0.048, 1200, false)
     } else if (step % 4 === 2) {
-      this.spawnTone(ctx, this.ambientBus, now, 'triangle', 523.25, 360, 0.028, 0.03, 1400, false)
+      this.spawnTone(ctx, this.ambientBus, now, 'triangle', 523.25 * feverPitch, 360 * feverPitch, 0.028, 0.03, 1400, false)
     }
     if (step % 8 === 0) {
-      const bass = BATTLE_BASS[Math.floor(step / 8) % BATTLE_BASS.length]
+      const bass = BATTLE_BASS[Math.floor(step / 8) % BATTLE_BASS.length] * feverPitch
       this.spawnTone(ctx, this.ambientBus, now, 'sine', bass, bass, 0.9, 0.052, 680, false)
     }
     if (step % 2 === 0 && step % 16 !== 14) {
       const note = BATTLE_MELODY[(step / 2) % BATTLE_MELODY.length]
       const fallback = PENTATONIC_MID[(step / 2) % PENTATONIC_MID.length]
-      this.spawnTone(ctx, this.ambientBus, now, 'triangle', step < 16 ? note : fallback, step < 16 ? note : fallback, 0.34, 0.038, 1600, false)
+      const baseNote = (step < 16 ? note : fallback) * feverPitch
+      this.spawnTone(ctx, this.ambientBus, now, 'triangle', baseNote, baseNote, 0.34, this.feverActive ? 0.044 : 0.038, 1600, false)
     }
   }
 
@@ -804,6 +812,111 @@ export class SoundEngine {
     chimes.forEach((freq, index) => {
       this.spawnTone(ctx, this.sfxBus, now + 0.02 + index * 0.05, 'sine', freq, freq * 1.015, 0.24, 0.048, 3800)
     })
+  }
+
+  public setFeverActive(active: boolean): void {
+    this.feverActive = Boolean(active)
+  }
+
+  public playPropBreak(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'prop-break', 70, 3)) return
+
+    const now = ctx.currentTime
+    // 灵瓷碎裂 + 竹塞轻爆 + 清脆玉屑余韵
+    this.spawnNoise(ctx, this.sfxBus, now, 0.09, 'bandpass', 2600, 860, 1.9, 0.12)
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 440, 175, 0.085, 0.11, 1800)
+    this.spawnTone(ctx, this.sfxBus, now + 0.02, 'triangle', 1174.66, 860, 0.14, 0.05, 3200)
+  }
+
+  public playChestPickup(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'chest-pickup', 180, 5)) return
+
+    const now = ctx.currentTime
+    // 璀璨金玉宝箱开启琶音
+    const notes = [659.25, 783.99, 1046.5, 1318.51] as const
+    notes.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + index * 0.048, 'triangle', freq, freq * 1.005, 0.34, 0.072, 3400)
+    })
+    this.spawnTone(ctx, this.sfxBus, now + 0.16, 'sine', 2093.0, 2070.0, 0.38, 0.036, 4800)
+  }
+
+  public playChestTick(step: number): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'chest-tick', 32, 2)) return
+
+    const now = ctx.currentTime
+    const safeStep = Math.max(0, Math.floor(Number.isFinite(step) ? step : 0))
+    const baseFreq = PENTATONIC_HIGH[safeStep % PENTATONIC_HIGH.length]
+    const lift = Math.pow(2, clamp(Math.floor(safeStep / 5), 0, 2) * 0.32)
+    const freq = Math.min(2400, baseFreq * lift)
+    // 递增五声轮盘拨动声
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', freq, freq * 1.02, 0.068, 0.072, 3600)
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', Math.min(3200, freq * 2), Math.min(3000, freq * 1.95), 0.042, 0.025, 4400)
+  }
+
+  public playChestReveal(tier: 1 | 3 | 5): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx) return
+
+    if (tier === 5) {
+      if (!this.canPlay(ctx, 'chest-reveal', 180, 10)) return
+      const now = ctx.currentTime
+      // 史诗宝匣：古刹金锣共鸣 + 高昂五声登天长鸣
+      this.spawnTone(ctx, this.sfxBus, now, 'sine', 130.81, 128.0, 1.35, 0.2, 950)
+      this.spawnTone(ctx, this.sfxBus, now, 'triangle', 261.63, 259.0, 1.15, 0.095, 1600)
+      this.spawnTone(ctx, this.sfxBus, now + 0.015, 'sine', 392.0, 389.0, 1.0, 0.068, 2200)
+      this.spawnNoise(ctx, this.sfxBus, now, 0.26, 'lowpass', 640, 180, 1.0, 0.11)
+      const fanfare = [783.99, 880.0, 1046.5, 1318.51, 1567.98, 2093.0] as const
+      fanfare.forEach((freq, index) => {
+        this.spawnTone(ctx, this.sfxBus, now + 0.045 + index * 0.056, 'triangle', freq, freq * 1.004, 0.56, 0.072, 4000)
+      })
+      return
+    }
+
+    if (tier === 3) {
+      if (!this.canPlay(ctx, 'chest-reveal', 160, 7)) return
+      const now = ctx.currentTime
+      // 三连金光：璀璨五声和弦
+      const chord = [261.63, 523.25, 659.25, 783.99, 1046.5, 1318.51] as const
+      chord.forEach((freq, index) => {
+        this.spawnTone(ctx, this.sfxBus, now + index * 0.032, 'triangle', freq, freq, 0.48, 0.068, 3400)
+      })
+      this.spawnTone(ctx, this.sfxBus, now + 0.14, 'sine', 2093.0, 2070.0, 0.42, 0.03, 4600)
+      return
+    }
+
+    if (!this.canPlay(ctx, 'chest-reveal', 140, 3)) return
+    const now = ctx.currentTime
+    // 单件宝物：清亮金玉双鸣
+    const triad = [523.25, 783.99, 1046.5] as const
+    triad.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + index * 0.04, 'triangle', freq, freq * 1.005, 0.34, 0.068, 3000)
+    })
+  }
+
+  public playThunderSmite(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'thunder-smite', 140, 5)) return
+
+    const now = ctx.currentTime
+    // 锐利电弧炸响 + 低沉滚雷余震
+    this.spawnNoise(ctx, this.sfxBus, now, 0.085, 'bandpass', 4200, 1200, 1.4, 0.18)
+    this.spawnTone(ctx, this.sfxBus, now, 'sawtooth', 1640, 210, 0.11, 0.09, 2600)
+    this.spawnTone(ctx, this.sfxBus, now + 0.025, 'sine', 124, 36, 0.68, 0.24, 380)
+    this.spawnNoise(ctx, this.sfxBus, now + 0.04, 0.72, 'lowpass', 380, 82, 0.9, 0.17)
+    this.spawnTone(ctx, this.sfxBus, now + 0.01, 'triangle', 980, 420, 0.16, 0.055, 2200)
+  }
+
+  public playHeartbeat(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'heartbeat', 520, 2)) return
+
+    const now = ctx.currentTime
+    // 残血沉闷双搏心跳（克制不刺耳）
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 74, 42, 0.14, 0.135, 160)
+    this.spawnTone(ctx, this.sfxBus, now + 0.19, 'sine', 64, 36, 0.17, 0.098, 150)
   }
 }
 

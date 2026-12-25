@@ -1,8 +1,10 @@
 import type { CharacterId } from '../content/characters.js'
 import type { EnemyKind } from '../content/enemies.js'
 import type {
+  ArenaPropState,
   AttackState,
   BossHazardState,
+  ChestState,
   DropState,
   EnemyState,
   GameState,
@@ -22,6 +24,8 @@ export type Burst2DKind =
   | 'shield-break'
   | 'level-up'
 
+export type DamageTextTier = 'normal' | 'crit' | 'evolved' | 'thunder' | 'heal'
+
 export interface SyncOptions2D {
   battleActive: boolean
   reducedMotion: boolean
@@ -31,6 +35,7 @@ export interface SyncOptions2D {
   moveDy: number
   feverActive?: boolean
   comboTier?: number
+  lowHp?: boolean
 }
 
 interface SpriteEntry {
@@ -61,10 +66,48 @@ interface Particle2D {
   maxLife: number
   size: number
   color: string
-  shape: 'diamond' | 'circle' | 'spark' | 'leaf'
+  shape: 'diamond' | 'circle' | 'spark' | 'leaf' | 'ink'
   rot: number
   spin: number
   additive: boolean
+}
+
+interface GroundMark2D {
+  active: boolean
+  x: number
+  y: number
+  radius: number
+  seed: number
+  kind: 'crack' | 'scorch' | 'thunder'
+  life: number
+  maxLife: number
+}
+
+interface OuterForestCluster {
+  x: number
+  y: number
+  scale: number
+  flipX: boolean
+  phase: number
+  tint: string
+}
+
+interface OuterMossStone {
+  x: number
+  y: number
+  rx: number
+  ry: number
+  rot: number
+  tone: string
+}
+
+interface FeverMote {
+  xNorm: number
+  yNorm: number
+  speed: number
+  size: number
+  phase: number
+  color: string
 }
 
 interface Shockwave2D {
@@ -142,6 +185,7 @@ interface FloatingTextItem {
   age: number
   maxAge: number
   isCrit: boolean
+  tier: DamageTextTier
 }
 
 interface AtmospherePalette {
@@ -165,9 +209,12 @@ type RenderableItem =
   | { kind: 'drop'; y: number; drop: DropState }
   | { kind: 'turret'; y: number; turret: TurretState }
   | { kind: 'lantern'; y: number; lantern: LanternProp }
+  | { kind: 'prop'; y: number; prop: ArenaPropState }
+  | { kind: 'chest'; y: number; chest: ChestState }
 
 const ARENA_W = 1600
 const ARENA_H = 1000
+const OUTER_PAD = 950
 const PLAY_MIN_X = 50
 const PLAY_MAX_X = 1550
 const PLAY_MIN_Y = 75
@@ -179,7 +226,7 @@ const HERO_SPRITES: Record<CharacterId, string> = {
   shimo: 'characters/shimo.png',
 }
 
-const ENEMY_SPRITES: Record<EnemyKind, string> = {
+const ENEMY_SPRITES: Partial<Record<EnemyKind, string>> = {
   chaser: 'enemies/redfang-chaser.png',
   shooter: 'enemies/cyan-lantern-shooter.png',
   dasher: 'enemies/violet-horn-dasher.png',
@@ -196,6 +243,8 @@ const ENEMY_VISUAL_SIZE: Record<EnemyKind, number> = {
   boar: 84,
   assassin: 74,
   sorcerer: 80,
+  bomber: 68,
+  healer: 74,
   boss: 212,
 }
 
@@ -206,14 +255,24 @@ const ENEMY_FALLBACK_COLOR: Record<EnemyKind, string> = {
   boar: '#9c7858',
   assassin: '#c94c76',
   sorcerer: '#8c52d9',
+  bomber: '#c2369c',
+  healer: '#3ac894',
   boss: '#6830a8',
 }
 
-const DROP_SPRITES: Record<DropState['kind'], string> = {
+const DROP_SPRITES: Partial<Record<DropState['kind'], string>> = {
   xp: 'drops/spirit-bamboo-xp.png',
   coin: 'drops/copper-coin.png',
   heal: 'drops/heal-peach.png',
 }
+
+const AFFIX_BADGE_META: Record<'swift' | 'splitter' | 'shielded', { label: string; color: string; border: string; bg: string }> = {
+  swift: { label: '疾风', color: '#86f6ff', border: 'rgba(102, 232, 255, 0.85)', bg: 'rgba(10, 42, 52, 0.88)' },
+  splitter: { label: '分裂', color: '#ff9cf2', border: 'rgba(240, 118, 255, 0.85)', bg: 'rgba(46, 14, 52, 0.88)' },
+  shielded: { label: '护盾', color: '#a8f2ff', border: 'rgba(255, 218, 102, 0.9)', bg: 'rgba(20, 38, 46, 0.9)' },
+}
+
+const MAX_GROUND_MARKS = 18
 
 const PRELOAD_SPRITE_KEYS: readonly string[] = [
   'environments/bamboo-ground.png',
@@ -375,9 +434,15 @@ export class BattleRenderer2D {
 
   private readonly sprites = new Map<string, SpriteEntry>()
   private readonly bambooClusters: BambooClusterProp[] = []
+  private readonly outerForestClusters: OuterForestCluster[] = []
+  private readonly outerMossStones: OuterMossStone[] = []
   private readonly ambientLeaves: AmbientLeaf[] = []
   private readonly fireflies: AmbientFirefly[] = []
+  private readonly feverMotes: FeverMote[] = []
   private readonly renderQueue: RenderableItem[] = []
+  private readonly seenEffectIds = new Set<number>()
+  private readonly groundMarks: GroundMark2D[] = []
+  private groundMarkCursor = 0
 
   private viewW = 960
   private viewH = 540
@@ -417,6 +482,10 @@ export class BattleRenderer2D {
   private levelUpPillarLife = 0
   private levelUpPillarX = ARENA_W * 0.5
   private levelUpPillarY = ARENA_H * 0.5
+  private evolutionAuraLife = 0
+  private evolutionAuraX = ARENA_W * 0.5
+  private evolutionAuraY = ARENA_H * 0.5
+  private thunderFlashLife = 0
   private impactFlashLife = 0
   private impactFlashX = ARENA_W * 0.5
   private impactFlashY = ARENA_H * 0.5
@@ -485,7 +554,7 @@ export class BattleRenderer2D {
   }
 
   private initPools(): void {
-    for (let i = 0; i < 220; i += 1) {
+    for (let i = 0; i < 260; i += 1) {
       this.particles.push({
         active: false,
         x: 0,
@@ -505,7 +574,7 @@ export class BattleRenderer2D {
         additive: true,
       })
     }
-    for (let i = 0; i < 32; i += 1) {
+    for (let i = 0; i < 40; i += 1) {
       this.shockwaves.push({
         active: false,
         x: 0,
@@ -533,6 +602,18 @@ export class BattleRenderer2D {
         tint: '#62f5b4',
         life: 0,
         maxLife: 0.24,
+      })
+    }
+    for (let i = 0; i < MAX_GROUND_MARKS; i += 1) {
+      this.groundMarks.push({
+        active: false,
+        x: 0,
+        y: 0,
+        radius: 36,
+        seed: i * 1.73,
+        kind: 'crack',
+        life: 0,
+        maxLife: 2.6,
       })
     }
   }
@@ -615,6 +696,89 @@ export class BattleRenderer2D {
         phase: rng() * Math.PI * 2,
         size: 2.2 + rng() * 2.2,
         color: fireflyColors[i % fireflyColors.length],
+      })
+    }
+
+    // Seamless outer forest mossy stone slabs & distant bamboo canopy mounds extending ±900px beyond arena
+    const stoneTones = ['#284735', '#213c2d', '#31543d', '#1c3326']
+    for (let i = 0; i < 84; i += 1) {
+      const side = i % 4
+      let sx = 0
+      let sy = 0
+      if (side === 0) {
+        sx = -820 + rng() * (ARENA_W + 1640)
+        sy = -780 + rng() * 760
+      } else if (side === 1) {
+        sx = -820 + rng() * (ARENA_W + 1640)
+        sy = ARENA_H + 20 + rng() * 760
+      } else if (side === 2) {
+        sx = -820 + rng() * 800
+        sy = -80 + rng() * (ARENA_H + 160)
+      } else {
+        sx = ARENA_W + 20 + rng() * 800
+        sy = -80 + rng() * (ARENA_H + 160)
+      }
+      this.outerMossStones.push({
+        x: sx,
+        y: sy,
+        rx: 28 + rng() * 68,
+        ry: 18 + rng() * 38,
+        rot: rng() * Math.PI,
+        tone: stoneTones[i % stoneTones.length],
+      })
+    }
+
+    // Extra deep outer bamboo grove framing so ultrawide monitors & heavy shake NEVER expose a void strip
+    const outerTints = ['rgba(20, 52, 34, 0.55)', 'rgba(14, 38, 26, 0.65)']
+    for (let i = 0; i < 8; i += 1) {
+      const ly = -80 + (i / 7) * (ARENA_H + 180)
+      this.outerForestClusters.push({
+        x: -165 - rng() * 140,
+        y: ly,
+        scale: 1.08 + rng() * 0.32,
+        flipX: rng() > 0.5,
+        phase: rng() * Math.PI * 2,
+        tint: outerTints[i % outerTints.length],
+      })
+      this.outerForestClusters.push({
+        x: ARENA_W + 165 + rng() * 140,
+        y: ly,
+        scale: 1.08 + rng() * 0.32,
+        flipX: rng() > 0.5,
+        phase: rng() * Math.PI * 2,
+        tint: outerTints[(i + 1) % outerTints.length],
+      })
+    }
+    for (let i = 0; i < 11; i += 1) {
+      const tx = -240 + (i / 10) * (ARENA_W + 480)
+      this.outerForestClusters.push({
+        x: tx,
+        y: -120 - rng() * 95,
+        scale: 1.15 + rng() * 0.28,
+        flipX: rng() > 0.5,
+        phase: rng() * Math.PI * 2,
+        tint: outerTints[i % outerTints.length],
+      })
+      this.outerForestClusters.push({
+        x: tx,
+        y: ARENA_H + 165 + rng() * 110,
+        scale: 1.14 + rng() * 0.28,
+        flipX: rng() > 0.5,
+        phase: rng() * Math.PI * 2,
+        tint: outerTints[(i + 1) % outerTints.length],
+      })
+    }
+
+    // Rising golden ambient ember motes shown during Fever Mode
+    const moteColors = ['#ffe478', '#ffb845', '#fff5b8', '#8cf5b0']
+    for (let i = 0; i < 24; i += 1) {
+      this.feverMotes.push({
+        xNorm: rng(),
+        yNorm: rng(),
+        speed: 0.14 + rng() * 0.22,
+        size: 1.8 + rng() * 2.8,
+        phase: rng() * Math.PI * 2,
+        color: moteColors[i % moteColors.length],
       })
     }
   }
@@ -722,14 +886,156 @@ export class BattleRenderer2D {
     }
   }
 
+  private spawnGroundMark(x: number, y: number, radius: number, kind: GroundMark2D['kind'], maxLife = 2.6): void {
+    const mark = this.groundMarks[this.groundMarkCursor]
+    this.groundMarkCursor = (this.groundMarkCursor + 1) % MAX_GROUND_MARKS
+    mark.active = true
+    mark.x = x
+    mark.y = y
+    mark.radius = radius
+    mark.seed = Math.random() * Math.PI * 2
+    mark.kind = kind
+    mark.maxLife = maxLife
+    mark.life = maxLife
+  }
+
+  private emitLeafAndInkFlecks(simX: number, simY: number, leafCount: number, inkCount: number, scale = 1): void {
+    const leafColors = ['#66d67a', '#96f08c', '#3ea65b']
+    for (let i = 0; i < leafCount; i += 1) {
+      const ang = Math.random() * Math.PI * 2
+      const spd = (80 + Math.random() * 145) * scale
+      this.emitParticle(
+        simX + (Math.random() - 0.5) * 16,
+        simY + (Math.random() - 0.5) * 10,
+        14 + Math.random() * 16,
+        Math.cos(ang) * spd,
+        Math.sin(ang) * spd * 0.72,
+        90 + Math.random() * 120,
+        290,
+        0.42 + Math.random() * 0.34,
+        7 + Math.random() * 4.5,
+        leafColors[i % leafColors.length],
+        'leaf',
+        false,
+      )
+    }
+    for (let i = 0; i < inkCount; i += 1) {
+      const ang = Math.random() * Math.PI * 2
+      const spd = (95 + Math.random() * 165) * scale
+      this.emitParticle(
+        simX + (Math.random() - 0.5) * 12,
+        simY + (Math.random() - 0.5) * 8,
+        12 + Math.random() * 14,
+        Math.cos(ang) * spd,
+        Math.sin(ang) * spd * 0.7,
+        75 + Math.random() * 115,
+        440,
+        0.28 + Math.random() * 0.24,
+        4.5 + Math.random() * 3.8,
+        i % 2 === 0 ? '#14241c' : '#241826',
+        'ink',
+        false,
+      )
+    }
+  }
+
+  spawnThunderFlash(): void {
+    if (this.disposed) return
+    this.thunderFlashLife = 0.28
+  }
+
+  spawnPropBreakBurst(simX: number, simY: number, kind: 'wine-jar' | 'spirit-lantern'): void {
+    if (this.disposed) return
+    this.spawnGroundMark(simX, simY, kind === 'wine-jar' ? 42 : 46, 'crack', 2.6)
+    if (kind === 'wine-jar') {
+      this.spawnShockwave(simX, simY, '#68d8b0', '#fff4cc', 10, 74, 0.32, 5)
+      this.flashImpactGlow(simX, simY, '#8ef5c8', 155)
+      const colors = ['#58b89a', '#2f7a68', '#f5c85c', '#e65242']
+      for (let i = 0; i < 16; i += 1) {
+        const ang = Math.random() * Math.PI * 2
+        const spd = 75 + Math.random() * 155
+        this.emitParticle(
+          simX + (Math.random() - 0.5) * 12,
+          simY + (Math.random() - 0.5) * 8,
+          14 + Math.random() * 18,
+          Math.cos(ang) * spd,
+          Math.sin(ang) * spd * 0.68,
+          120 + Math.random() * 130,
+          440,
+          0.36 + Math.random() * 0.28,
+          5.5 + Math.random() * 4.5,
+          colors[i % colors.length],
+          i % 3 === 0 ? 'circle' : 'diamond',
+          i % 4 === 2,
+        )
+      }
+      this.emitLeafAndInkFlecks(simX, simY, 3, 4, 0.9)
+    } else {
+      this.spawnShockwave(simX, simY, '#5cf2ff', '#ffffff', 12, 86, 0.36, 5.5)
+      this.flashImpactGlow(simX, simY, '#5ceeff', 175)
+      const colors = ['#6ef8ff', '#a8ffff', '#8ca098', '#ffd86b']
+      for (let i = 0; i < 18; i += 1) {
+        const ang = Math.random() * Math.PI * 2
+        const spd = 85 + Math.random() * 160
+        this.emitParticle(
+          simX + (Math.random() - 0.5) * 12,
+          simY + (Math.random() - 0.5) * 8,
+          16 + Math.random() * 20,
+          Math.cos(ang) * spd,
+          Math.sin(ang) * spd * 0.68,
+          115 + Math.random() * 140,
+          360,
+          0.38 + Math.random() * 0.28,
+          5.5 + Math.random() * 4.5,
+          colors[i % colors.length],
+          i % 2 === 0 ? 'diamond' : 'spark',
+          i % 3 !== 2,
+        )
+      }
+    }
+  }
+
+  spawnEvolutionAura(simX: number, simY: number): void {
+    if (this.disposed) return
+    this.evolutionAuraX = simX
+    this.evolutionAuraY = simY
+    this.evolutionAuraLife = 0.95
+    this.spawnShockwave(simX, simY, '#ffd84d', '#ffffff', 18, 168, 0.55, 8)
+    this.spawnShockwave(simX, simY, '#66f5b8', '#f0fff8', 12, 124, 0.44, 5.5)
+    this.flashImpactGlow(simX, simY, '#ffe066', 250)
+    for (let i = 0; i < 24; i += 1) {
+      const ang = (i / 24) * Math.PI * 2
+      const spd = 110 + Math.random() * 140
+      this.emitParticle(
+        simX + Math.cos(ang) * 14,
+        simY + Math.sin(ang) * 10,
+        20 + Math.random() * 16,
+        Math.cos(ang) * spd,
+        Math.sin(ang) * spd * 0.65,
+        140 + Math.random() * 140,
+        210,
+        0.5 + Math.random() * 0.36,
+        7 + Math.random() * 4.5,
+        i % 3 === 0 ? '#ffd84d' : i % 3 === 1 ? '#72f5b4' : '#ffffff',
+        'diamond',
+        true,
+      )
+    }
+  }
+
   spawnBurst(simX: number, simY: number, kind: Burst2DKind, scale = 1): void {
     if (this.disposed) return
 
     if (kind === 'crit') {
       this.spawnShockwave(simX, simY, '#ffe066', '#ffffff', 12, 66 * scale, 0.24, 5.5)
       this.flashImpactGlow(simX, simY, '#ffd866', 145 * scale)
+      this.spawnGroundMark(simX, simY, 34 * scale, 'crack', 2.4)
+      this.emitLeafAndInkFlecks(simX, simY, 3, 4, scale)
+    } else if (kind === 'hit') {
+      this.emitLeafAndInkFlecks(simX, simY, 2, 2, 0.78 * scale)
     } else if (kind === 'kill') {
       this.spawnShockwave(simX, simY, '#86f598', '#ecfff0', 10, 54 * scale, 0.26, 4.5)
+      this.emitLeafAndInkFlecks(simX, simY, 5, 5, scale)
     } else if (kind === 'dash-puff') {
       this.spawnShockwave(simX, simY, '#62f5b4', '#e8fff5', 14, 62 * scale, 0.25, 4.5)
       this.flashImpactGlow(simX, simY, '#62f5b4', 125)
@@ -739,6 +1045,7 @@ export class BattleRenderer2D {
     } else if (kind === 'boss-slam') {
       this.spawnShockwave(simX, simY, '#c864ff', '#ffe2ff', 20, 138 * scale, 0.38, 7.5)
       this.flashImpactGlow(simX, simY, '#d068ff', 210 * scale)
+      this.spawnGroundMark(simX, simY, 72 * scale, 'scorch', 2.8)
     } else if (kind === 'level-up') {
       this.spawnShockwave(simX, simY, '#ffe478', '#ffffff', 16, 132, 0.45, 7)
       this.spawnShockwave(simX, simY, '#7ef5a8', '#ecfff2', 10, 92, 0.36, 4.5)
@@ -871,35 +1178,81 @@ export class BattleRenderer2D {
     stroke: string,
     fontSize: number,
     isCrit: boolean,
+    tier?: DamageTextTier,
   ): void {
     if (this.disposed) return
+    const resolvedTier: DamageTextTier = tier ?? (isCrit ? 'crit' : 'normal')
     const el = document.createElement('div')
-    el.className = `dmg-float-3d${isCrit ? ' is-crit' : ''}`
+    const isBig = resolvedTier === 'crit' || resolvedTier === 'evolved' || resolvedTier === 'thunder'
+    el.className = `dmg-float-3d${isBig ? ' is-crit' : ''}`
     el.textContent = label
-    el.style.color = color
-    el.style.fontSize = `${fontSize}px`
-    el.style.webkitTextStroke = `${isCrit ? 1.5 : 1}px ${stroke}`
+
+    let finalColor = color
+    let finalStroke = stroke
+    let finalSize = fontSize
+    let strokeW = isCrit ? 1.5 : 1
+    let maxAge = isCrit ? 0.68 : 0.52
+    let vy = isCrit ? -112 : -80
+    let yOffset = isCrit ? 34 : 24
+
+    if (resolvedTier === 'evolved') {
+      finalColor = color || '#ffe878'
+      finalStroke = '#5c2200'
+      finalSize = Math.round(Math.max(fontSize * 1.18, 22))
+      strokeW = 2.0
+      maxAge = 0.84
+      vy = -132
+      yOffset = 40
+      el.style.filter = 'drop-shadow(0 0 14px rgba(255, 198, 56, 0.92))'
+      el.style.letterSpacing = '0.02em'
+    } else if (resolvedTier === 'thunder') {
+      finalColor = color || '#a6f8ff'
+      finalStroke = '#0e2d52'
+      finalSize = Math.round(Math.max(fontSize * 1.1, 19))
+      strokeW = 1.75
+      maxAge = 0.72
+      vy = -124
+      yOffset = 38
+      el.style.filter = 'drop-shadow(0 0 12px rgba(102, 234, 255, 0.9))'
+    } else if (resolvedTier === 'heal') {
+      finalColor = color || '#7cf5a8'
+      finalStroke = '#0a3a1e'
+      finalSize = Math.round(Math.max(fontSize, 16))
+      strokeW = 1.35
+      maxAge = 0.66
+      vy = -92
+      yOffset = 32
+      el.style.filter = 'drop-shadow(0 0 8px rgba(84, 240, 148, 0.78))'
+    }
+
+    el.style.color = finalColor
+    el.style.fontSize = `${finalSize}px`
+    el.style.webkitTextStroke = `${strokeW}px ${finalStroke}`
     this.fxOverlay.appendChild(el)
     this.floatingTexts.push({
       el,
       wx: simX + (Math.random() - 0.5) * 18,
-      wy: simY - (isCrit ? 34 : 24),
-      vx: (Math.random() - 0.5) * 44,
-      vy: isCrit ? -112 : -80,
+      wy: simY - yOffset,
+      vx: (Math.random() - 0.5) * (resolvedTier === 'heal' ? 20 : 44),
+      vy,
       age: 0,
-      maxAge: isCrit ? 0.68 : 0.52,
-      isCrit,
+      maxAge,
+      isCrit: isBig,
+      tier: resolvedTier,
     })
   }
 
   reset(characterId: CharacterId): void {
     this.characterId = characterId
     this.enemyKinematics.clear()
+    this.seenEffectIds.clear()
     for (const ft of this.floatingTexts) ft.el.remove()
     this.floatingTexts = []
     for (const p of this.particles) p.active = false
     for (const sw of this.shockwaves) sw.active = false
     for (const g of this.dashGhosts) g.active = false
+    for (const m of this.groundMarks) m.active = false
+    this.groundMarkCursor = 0
 
     this.heroFacingScale = 1
     this.heroTargetFacing = 1
@@ -912,6 +1265,8 @@ export class BattleRenderer2D {
     this.footstepTimer = 0
     this.dashGhostTimer = 0
     this.levelUpPillarLife = 0
+    this.evolutionAuraLife = 0
+    this.thunderFlashLife = 0
     this.impactFlashLife = 0
     this.shakeTime = 0
     this.shakeIntensity = 0
@@ -1004,20 +1359,25 @@ export class BattleRenderer2D {
 
     const halfW = (this.viewW / this.camZoom) * 0.5
     const halfH = (this.viewH / this.camZoom) * 0.5
-    const marginX = 110
-    const marginY = 92
+    // Tight courtyard clamp so viewport edges frame lush bamboo rather than exposing outer void
+    const marginX = 24
+    const marginY = 20
 
     const lookAheadX = !opts.reducedMotion && opts.moving ? clamp(opts.moveDx * 4.5, -24, 24) : 0
     const lookAheadY = !opts.reducedMotion && opts.moving ? clamp(opts.moveDy * 4.5, -18, 18) : 0
     let desiredX = state.player.x + lookAheadX
     let desiredY = state.player.y + lookAheadY
 
-    if (halfW >= ARENA_W * 0.5 + marginX) {
+    if (halfW >= ARENA_W * 0.5) {
+      desiredX = ARENA_W * 0.5
+    } else if (halfW >= ARENA_W * 0.5 - marginX) {
       desiredX = ARENA_W * 0.5
     } else {
       desiredX = clamp(desiredX, halfW - marginX, ARENA_W + marginX - halfW)
     }
-    if (halfH >= ARENA_H * 0.5 + marginY) {
+    if (halfH >= ARENA_H * 0.5) {
+      desiredY = ARENA_H * 0.5
+    } else if (halfH >= ARENA_H * 0.5 - marginY) {
       desiredY = ARENA_H * 0.5
     } else {
       desiredY = clamp(desiredY, halfH - marginY, ARENA_H + marginY - halfH)
@@ -1261,9 +1621,52 @@ export class BattleRenderer2D {
         g.life -= safeDt
         if (g.life <= 0) g.active = false
       }
+      for (const m of this.groundMarks) {
+        if (!m.active) continue
+        m.life -= safeDt
+        if (m.life <= 0) m.active = false
+      }
       if (this.impactFlashLife > 0) {
         this.impactFlashLife = Math.max(0, this.impactFlashLife - safeDt)
       }
+      // Track one-shot visual side effects (thunder screen flash & ground scorch marks)
+      if (this.seenEffectIds.size > 64) {
+        const liveEff = new Set<number>()
+        for (const eff of state.effects) liveEff.add(eff.id)
+        for (const id of this.seenEffectIds) {
+          if (!liveEff.has(id)) this.seenEffectIds.delete(id)
+        }
+      }
+      for (const eff of state.effects) {
+        if (this.seenEffectIds.has(eff.id)) continue
+        this.seenEffectIds.add(eff.id)
+        if (eff.kind === 'thunder-smite') {
+          this.thunderFlashLife = 0.28
+          this.spawnGroundMark(eff.x, eff.y, 44, 'thunder', 2.6)
+          this.spawnShockwave(eff.x, eff.y, '#78f2ff', '#fff8d4', 10, 74, 0.3, 5)
+        } else if (eff.kind === 'firecracker-blast' || eff.kind === 'army-blast') {
+          this.spawnGroundMark(eff.x, eff.y, clamp(eff.value * 0.58, 28, 70), 'scorch', 2.4)
+        } else if (eff.kind === 'poison-boom') {
+          this.spawnGroundMark(eff.x, eff.y, clamp(eff.value * 0.56, 36, 68), 'scorch', 2.6)
+        } else if (eff.kind === 'prop-break') {
+          this.spawnGroundMark(eff.x, eff.y, 40, 'crack', 2.5)
+        } else if (eff.kind === 'weapon-evolve') {
+          this.spawnEvolutionAura(eff.x, eff.y)
+        } else if (eff.kind === 'chest-drop') {
+          this.spawnShockwave(eff.x, eff.y, '#ffe066', '#ffffff', 12, 92, 0.42, 6)
+        } else if (eff.kind === 'evolved-crit') {
+          this.spawnShockwave(eff.x, eff.y, '#ffb838', '#fffce0', 10, 76, 0.28, 5.5)
+          this.spawnGroundMark(eff.x, eff.y, 38, 'crack', 2.4)
+        }
+      }
+    }
+    if (this.thunderFlashLife > 0) {
+      this.thunderFlashLife = Math.max(0, this.thunderFlashLife - Math.min(0.05, dt))
+    }
+    if (this.evolutionAuraLife > 0) {
+      this.evolutionAuraLife = Math.max(0, this.evolutionAuraLife - Math.min(0.05, dt))
+      this.evolutionAuraX = state.player.x
+      this.evolutionAuraY = state.player.y
     }
     if (this.levelUpPillarLife > 0) {
       this.levelUpPillarLife = Math.max(0, this.levelUpPillarLife - Math.min(0.05, dt))
@@ -1285,23 +1688,40 @@ export class BattleRenderer2D {
   }
 
   private drawArenaFloor(ctx: CanvasRenderingContext2D, state: GameState, reducedMotion: boolean): void {
-    // 1. Deep mossy forest apron outside courtyard bounds
-    ctx.fillStyle = '#0f2219'
-    ctx.fillRect(-500, -400, ARENA_W + 1000, ARENA_H + 800)
+    // 1. Lush seamless outer mossy stone forest extending ±950px beyond ARENA_W/ARENA_H
+    ctx.fillStyle = '#0e2418'
+    ctx.fillRect(-OUTER_PAD, -OUTER_PAD, ARENA_W + OUTER_PAD * 2, ARENA_H + OUTER_PAD * 2)
 
     const apronGrad = ctx.createRadialGradient(
       ARENA_W * 0.5,
       ARENA_H * 0.5,
-      360,
+      460,
       ARENA_W * 0.5,
       ARENA_H * 0.5,
-      1150,
+      1520,
     )
-    apronGrad.addColorStop(0, '#1e3c2b')
-    apronGrad.addColorStop(0.68, '#13281d')
-    apronGrad.addColorStop(1, '#08140e')
+    apronGrad.addColorStop(0, '#2c5439')
+    apronGrad.addColorStop(0.55, '#1b3826')
+    apronGrad.addColorStop(0.84, '#11261a')
+    apronGrad.addColorStop(1, '#09170f')
     ctx.fillStyle = apronGrad
-    ctx.fillRect(-500, -400, ARENA_W + 1000, ARENA_H + 800)
+    ctx.fillRect(-OUTER_PAD, -OUTER_PAD, ARENA_W + OUTER_PAD * 2, ARENA_H + OUTER_PAD * 2)
+
+    // Pre-seeded mossy outer stepping stones so outer sanctuary feels rich & organic
+    for (const s of this.outerMossStones) {
+      ctx.save()
+      ctx.translate(s.x, s.y)
+      ctx.rotate(s.rot)
+      ctx.fillStyle = s.tone
+      ctx.globalAlpha = 0.72
+      ctx.beginPath()
+      ctx.ellipse(0, 0, s.rx, s.ry, 0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(116, 178, 128, 0.14)'
+      ctx.lineWidth = 2
+      ctx.stroke()
+      ctx.restore()
+    }
 
     // 2. Hand-painted bamboo courtyard ground texture
     const ground = this.getSprite('environments/bamboo-ground.png')
@@ -1312,9 +1732,40 @@ export class BattleRenderer2D {
       ctx.fillRect(0, 0, ARENA_W, ARENA_H)
     }
 
+    // Soft feathered emerald forest edge vignette seamlessly blending ground bitmap into outer grove
+    const edgeFeather = 78
+    ctx.save()
+    const topFade = ctx.createLinearGradient(0, -14, 0, edgeFeather)
+    topFade.addColorStop(0, 'rgba(22, 48, 32, 0.88)')
+    topFade.addColorStop(1, 'rgba(22, 48, 32, 0)')
+    ctx.fillStyle = topFade
+    ctx.fillRect(-16, -16, ARENA_W + 32, edgeFeather + 16)
+
+    const botFade = ctx.createLinearGradient(0, ARENA_H - edgeFeather, 0, ARENA_H + 14)
+    botFade.addColorStop(0, 'rgba(20, 44, 30, 0)')
+    botFade.addColorStop(1, 'rgba(20, 44, 30, 0.9)')
+    ctx.fillStyle = botFade
+    ctx.fillRect(-16, ARENA_H - edgeFeather, ARENA_W + 32, edgeFeather + 16)
+
+    const leftFade = ctx.createLinearGradient(-14, 0, edgeFeather, 0)
+    leftFade.addColorStop(0, 'rgba(22, 48, 32, 0.88)')
+    leftFade.addColorStop(1, 'rgba(22, 48, 32, 0)')
+    ctx.fillStyle = leftFade
+    ctx.fillRect(-16, -16, edgeFeather + 16, ARENA_H + 32)
+
+    const rightFade = ctx.createLinearGradient(ARENA_W - edgeFeather, 0, ARENA_W + 14, 0)
+    rightFade.addColorStop(0, 'rgba(22, 48, 32, 0)')
+    rightFade.addColorStop(1, 'rgba(22, 48, 32, 0.88)')
+    ctx.fillStyle = rightFade
+    ctx.fillRect(ARENA_W - edgeFeather, -16, edgeFeather + 16, ARENA_H + 32)
+    ctx.restore()
+
+    // Deep outer bamboo grove canopy beyond courtyard perimeter (eliminates any edge void even at ultrawide/shake)
+    this.drawOuterForestClusters(ctx, state.time, reducedMotion)
+
     // 3. Subtle carved courtyard playable border inlay
     ctx.save()
-    ctx.strokeStyle = 'rgba(218, 198, 146, 0.24)'
+    ctx.strokeStyle = 'rgba(218, 198, 146, 0.28)'
     ctx.lineWidth = 3
     fillRoundedRect(
       ctx,
@@ -1346,8 +1797,91 @@ export class BattleRenderer2D {
     }
     ctx.restore()
 
-    // 5. Background perimeter bamboo clusters (top, left, right) swaying in wind
+    // 5. Persistent inked ground cracks & scorch marks
+    this.drawGroundMarks(ctx)
+
+    // 6. Background perimeter bamboo clusters (top, left, right) swaying in wind
     this.drawBambooClusters(ctx, state.time, false, reducedMotion)
+  }
+
+  private drawOuterForestClusters(ctx: CanvasRenderingContext2D, time: number, reducedMotion: boolean): void {
+    const sprite = this.getSprite('environments/bamboo-border-cluster.png')
+    const baseW = 260
+    const baseH = 260
+    for (const c of this.outerForestClusters) {
+      const sway = reducedMotion ? 0 : Math.sin(time * 1.15 + c.phase) * 0.036
+      ctx.save()
+      ctx.translate(c.x, c.y)
+      ctx.transform(1, 0, sway, 1, 0, 0)
+      ctx.scale((c.flipX ? -1 : 1) * c.scale, c.scale)
+      if (sprite.loaded) {
+        ctx.globalAlpha = 0.72
+        ctx.drawImage(sprite.img, -baseW * 0.5, -baseH * 0.85, baseW, baseH)
+      } else {
+        ctx.fillStyle = c.tint
+        ctx.beginPath()
+        ctx.arc(0, -60, 110, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
+    }
+  }
+
+  private drawGroundMarks(ctx: CanvasRenderingContext2D): void {
+    for (const m of this.groundMarks) {
+      if (!m.active) continue
+      const fade = clamp(m.life / m.maxLife, 0, 1)
+      const alpha = Math.pow(fade, 0.72)
+      ctx.save()
+      ctx.translate(m.x, m.y)
+      ctx.scale(1, 0.68)
+
+      if (m.kind === 'scorch' || m.kind === 'thunder') {
+        const g = ctx.createRadialGradient(0, 0, m.radius * 0.08, 0, 0, m.radius)
+        if (m.kind === 'thunder') {
+          g.addColorStop(0, `rgba(18, 22, 34, ${(alpha * 0.68).toFixed(3)})`)
+          g.addColorStop(0.55, `rgba(42, 62, 88, ${(alpha * 0.42).toFixed(3)})`)
+          g.addColorStop(1, 'rgba(16, 28, 38, 0)')
+        } else {
+          g.addColorStop(0, `rgba(22, 14, 12, ${(alpha * 0.64).toFixed(3)})`)
+          g.addColorStop(0.58, `rgba(52, 28, 16, ${(alpha * 0.34).toFixed(3)})`)
+          g.addColorStop(1, 'rgba(30, 18, 10, 0)')
+        }
+        ctx.fillStyle = g
+        ctx.beginPath()
+        ctx.arc(0, 0, m.radius, 0, Math.PI * 2)
+        ctx.fill()
+      }
+
+      // Radial inked fracture lines
+      const rays = m.kind === 'crack' ? 5 : 6
+      ctx.strokeStyle = m.kind === 'thunder'
+        ? `rgba(14, 24, 38, ${(alpha * 0.8).toFixed(3)})`
+        : `rgba(16, 24, 18, ${(alpha * 0.78).toFixed(3)})`
+      ctx.lineWidth = m.kind === 'crack' ? 2.4 : 2.8
+      ctx.lineCap = 'round'
+      for (let i = 0; i < rays; i += 1) {
+        const baseA = m.seed + (i / rays) * Math.PI * 2
+        const len = m.radius * (0.58 + ((i * 37) % 10) * 0.042)
+        const midA = baseA + Math.sin(m.seed + i * 2.1) * 0.18
+        ctx.beginPath()
+        ctx.moveTo(0, 0)
+        ctx.lineTo(Math.cos(midA) * len * 0.52, Math.sin(midA) * len * 0.52)
+        ctx.lineTo(Math.cos(baseA) * len, Math.sin(baseA) * len)
+        ctx.stroke()
+      }
+
+      if (m.kind === 'thunder' && fade > 0.45) {
+        const glow = (fade - 0.45) / 0.55
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.strokeStyle = `rgba(116, 236, 255, ${(glow * 0.65).toFixed(3)})`
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.arc(0, 0, m.radius * 0.64, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
   }
 
   private drawBambooClusters(
@@ -1387,10 +1921,10 @@ export class BattleRenderer2D {
       ctx.save()
       ctx.fillStyle = `rgba(68, 18, 108, ${(0.44 * pulse).toFixed(3)})`
       // Fill 4 outer bands around safe rectangle
-      ctx.fillRect(-400, -300, ARENA_W + 800, y1 + 300)
-      ctx.fillRect(-400, y2, ARENA_W + 800, ARENA_H + 300 - y2)
-      ctx.fillRect(-400, y1, x1 + 400, y2 - y1)
-      ctx.fillRect(x2, y1, ARENA_W + 400 - x2, y2 - y1)
+      ctx.fillRect(-OUTER_PAD, -OUTER_PAD, ARENA_W + OUTER_PAD * 2, y1 + OUTER_PAD)
+      ctx.fillRect(-OUTER_PAD, y2, ARENA_W + OUTER_PAD * 2, ARENA_H + OUTER_PAD - y2)
+      ctx.fillRect(-OUTER_PAD, y1, x1 + OUTER_PAD, y2 - y1)
+      ctx.fillRect(x2, y1, ARENA_W + OUTER_PAD - x2, y2 - y1)
 
       // Glowing pulsing amethyst danger boundary
       ctx.strokeStyle = `rgba(198, 98, 255, ${(0.85 * pulse).toFixed(3)})`
@@ -1404,11 +1938,13 @@ export class BattleRenderer2D {
       ctx.restore()
     }
 
-    // 2. Player Ground Zones (Wine-Flame / Shimo Mountain Quake)
+    // 2. Player Ground Zones (Wine-Flame / Evolved Phoenix Flame Vortex / Shimo Mountain Quake)
+    const gourdEvolved = Boolean(state.evolvedWeapons?.['panda-wine-gourd'])
     for (const z of state.groundZones) {
       const fade = clamp(Math.min(z.life * 2, (z.duration - z.life) * 4), 0, 1)
       const isMountain = z.kind === 'mountain'
-      const pulse = opts.reducedMotion ? 1 : 0.94 + Math.sin(state.time * 8 + z.id) * 0.06
+      const isPhoenix = !isMountain && gourdEvolved
+      const pulse = opts.reducedMotion ? 1 : 0.94 + Math.sin(state.time * (isPhoenix ? 11 : 8) + z.id) * 0.06
       ctx.save()
       ctx.translate(z.x, z.y)
 
@@ -1417,6 +1953,11 @@ export class BattleRenderer2D {
         grad.addColorStop(0, `rgba(116, 240, 248, ${(0.4 * fade).toFixed(3)})`)
         grad.addColorStop(0.65, `rgba(42, 188, 212, ${(0.24 * fade).toFixed(3)})`)
         grad.addColorStop(1, 'rgba(32, 150, 180, 0)')
+      } else if (isPhoenix) {
+        grad.addColorStop(0, `rgba(255, 244, 156, ${(0.52 * fade).toFixed(3)})`)
+        grad.addColorStop(0.45, `rgba(255, 134, 42, ${(0.38 * fade).toFixed(3)})`)
+        grad.addColorStop(0.82, `rgba(98, 245, 178, ${(0.22 * fade).toFixed(3)})`)
+        grad.addColorStop(1, 'rgba(66, 210, 148, 0)')
       } else {
         grad.addColorStop(0, `rgba(255, 206, 92, ${(0.42 * fade).toFixed(3)})`)
         grad.addColorStop(0.6, `rgba(245, 118, 36, ${(0.28 * fade).toFixed(3)})`)
@@ -1427,12 +1968,48 @@ export class BattleRenderer2D {
       ctx.arc(0, 0, z.radius * pulse, 0, Math.PI * 2)
       ctx.fill()
 
+      if (isPhoenix) {
+        // Swirling golden-jade phoenix flame vortex petals
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        const spin = opts.reducedMotion ? 0 : state.time * 3.8 + z.id
+        for (let i = 0; i < 6; i += 1) {
+          const a = spin + (i * Math.PI * 2) / 6
+          ctx.save()
+          ctx.rotate(a)
+          ctx.strokeStyle = i % 2 === 0
+            ? `rgba(255, 224, 96, ${(0.76 * fade).toFixed(3)})`
+            : `rgba(98, 245, 182, ${(0.64 * fade).toFixed(3)})`
+          ctx.lineWidth = 4.5
+          ctx.lineCap = 'round'
+          ctx.beginPath()
+          ctx.arc(z.radius * 0.28, 0, z.radius * 0.44, -0.35, 1.35)
+          ctx.stroke()
+          ctx.restore()
+        }
+        // Rising golden ember motes inside vortex
+        if (!opts.reducedMotion) {
+          for (let i = 0; i < 5; i += 1) {
+            const prog = (state.time * 1.6 + i * 0.2 + z.id * 0.13) % 1
+            const ea = state.time * 2.8 + i * 1.26
+            const er = z.radius * (0.2 + (1 - prog) * 0.55)
+            ctx.fillStyle = i % 2 === 0 ? `rgba(255, 240, 148, ${((1 - prog) * fade).toFixed(3)})` : `rgba(116, 255, 196, ${((1 - prog) * fade).toFixed(3)})`
+            ctx.beginPath()
+            ctx.arc(Math.cos(ea) * er, Math.sin(ea) * er * 0.72 - prog * 34, 3.2 * (1 - prog * 0.4), 0, Math.PI * 2)
+            ctx.fill()
+          }
+        }
+        ctx.restore()
+      }
+
       // Rotating inner rune ring
-      ctx.rotate(state.time * (isMountain ? -1.4 : 1.8) + z.id)
+      ctx.rotate(state.time * (isMountain ? -1.4 : isPhoenix ? -2.6 : 1.8) + z.id)
       ctx.strokeStyle = isMountain
         ? `rgba(148, 246, 255, ${(0.72 * fade).toFixed(3)})`
-        : `rgba(255, 192, 82, ${(0.75 * fade).toFixed(3)})`
-      ctx.lineWidth = 2.4
+        : isPhoenix
+          ? `rgba(255, 232, 122, ${(0.88 * fade).toFixed(3)})`
+          : `rgba(255, 192, 82, ${(0.75 * fade).toFixed(3)})`
+      ctx.lineWidth = isPhoenix ? 3.2 : 2.4
       ctx.setLineDash([10, 8])
       ctx.beginPath()
       ctx.arc(0, 0, z.radius * 0.92, 0, Math.PI * 2)
@@ -1482,29 +2059,112 @@ export class BattleRenderer2D {
       this.drawBossHazard(ctx, h, state.time, opts.reducedMotion)
     }
 
-    // 5. Assassin / Elite Chaser Dash Telegraph Sightlines
+    // 5. Tactical Enemy Telegraphs (Bomber Blast Circle / Boar Charge Corridor / Dash Sightlines)
     for (const enemy of state.enemies) {
-      if ((enemy.telegraph ?? 0) > 0) {
-        const len = enemy.elite ? 210 : 180
-        const pulse = 0.55 + Math.sin(state.time * 28) * 0.35
+      if ((enemy.telegraph ?? 0) <= 0) continue
+      const tele = enemy.telegraph ?? 0
+      const pulse = opts.reducedMotion ? 0.85 : 0.62 + Math.sin(state.time * 28) * 0.28
+
+      if (enemy.kind === 'bomber') {
+        const blastR = 110
+        const prog = clamp(1 - tele / 0.72, 0, 1)
         ctx.save()
-        ctx.translate(enemy.x, enemy.y - 12)
-        const ang = Math.atan2(enemy.vy, enemy.vx)
-        ctx.rotate(ang)
-        const g = ctx.createLinearGradient(0, 0, len, 0)
-        g.addColorStop(0, `rgba(255, 72, 88, ${(0.78 * pulse).toFixed(3)})`)
-        g.addColorStop(1, 'rgba(255, 72, 88, 0)')
-        ctx.fillStyle = g
-        ctx.fillRect(0, -10, len, 20)
-        ctx.strokeStyle = `rgba(255, 224, 150, ${(0.88 * pulse).toFixed(3)})`
-        ctx.lineWidth = 2
-        ctx.setLineDash([12, 8])
+        ctx.translate(enemy.x, enemy.y)
+        ctx.fillStyle = `rgba(196, 28, 128, ${(0.14 + prog * 0.14).toFixed(3)})`
         ctx.beginPath()
-        ctx.moveTo(0, 0)
-        ctx.lineTo(len, 0)
+        ctx.arc(0, 0, blastR, 0, Math.PI * 2)
+        ctx.fill()
+
+        // Countdown inner fill expanding cleanly to the exact 110px danger border
+        ctx.fillStyle = `rgba(255, 58, 138, ${(0.22 + prog * 0.34).toFixed(3)})`
+        ctx.beginPath()
+        ctx.arc(0, 0, Math.max(8, blastR * prog), 0, Math.PI * 2)
+        ctx.fill()
+
+        // Crisp outer danger perimeter
+        ctx.strokeStyle = `rgba(255, 84, 162, ${(0.92 * pulse).toFixed(3)})`
+        ctx.lineWidth = 3.6
+        ctx.beginPath()
+        ctx.arc(0, 0, blastR, 0, Math.PI * 2)
         ctx.stroke()
+
+        // Animated dashed warning rim
+        ctx.setLineDash([12, 9])
+        ctx.lineDashOffset = opts.reducedMotion ? 0 : -state.time * 48
+        ctx.strokeStyle = 'rgba(255, 224, 240, 0.8)'
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.arc(0, 0, blastR * 0.9, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.setLineDash([])
         ctx.restore()
+        continue
       }
+
+      if (enemy.kind === 'boar') {
+        const len = 320
+        const halfCorridor = 28
+        const ang = enemy.chargeAngle !== undefined ? enemy.chargeAngle : Math.atan2(enemy.vy, enemy.vx)
+        ctx.save()
+        ctx.translate(enemy.x, enemy.y - 6)
+        ctx.rotate(ang)
+
+        // Wide crimson-amber charge corridor
+        const g = ctx.createLinearGradient(0, 0, len, 0)
+        g.addColorStop(0, `rgba(255, 92, 46, ${(0.34 * pulse).toFixed(3)})`)
+        g.addColorStop(0.75, `rgba(255, 168, 48, ${(0.22 * pulse).toFixed(3)})`)
+        g.addColorStop(1, 'rgba(255, 120, 32, 0)')
+        ctx.fillStyle = g
+        ctx.fillRect(0, -halfCorridor, len, halfCorridor * 2)
+
+        // Outer warning rails
+        ctx.strokeStyle = `rgba(255, 96, 64, ${(0.88 * pulse).toFixed(3)})`
+        ctx.lineWidth = 2.6
+        ctx.beginPath()
+        ctx.moveTo(0, -halfCorridor)
+        ctx.lineTo(len, -halfCorridor)
+        ctx.moveTo(0, halfCorridor)
+        ctx.lineTo(len, halfCorridor)
+        ctx.stroke()
+
+        // Animated scrolling chevrons racing down the charge lane
+        const chevronSpacing = 48
+        const scroll = opts.reducedMotion ? 0 : (state.time * 185) % chevronSpacing
+        ctx.strokeStyle = `rgba(255, 232, 138, ${(0.92 * pulse).toFixed(3)})`
+        ctx.lineWidth = 3.2
+        ctx.lineCap = 'round'
+        ctx.lineJoin = 'round'
+        for (let cx = scroll; cx < len - 18; cx += chevronSpacing) {
+          const alphaScale = 1 - cx / len
+          ctx.globalAlpha = clamp(alphaScale * 1.35, 0.15, 0.95)
+          ctx.beginPath()
+          ctx.moveTo(cx - 10, -14)
+          ctx.lineTo(cx + 8, 0)
+          ctx.lineTo(cx - 10, 14)
+          ctx.stroke()
+        }
+        ctx.restore()
+        continue
+      }
+
+      const len = enemy.elite ? 210 : 180
+      ctx.save()
+      ctx.translate(enemy.x, enemy.y - 12)
+      const ang = enemy.chargeAngle !== undefined ? enemy.chargeAngle : Math.atan2(enemy.vy, enemy.vx)
+      ctx.rotate(ang)
+      const g = ctx.createLinearGradient(0, 0, len, 0)
+      g.addColorStop(0, `rgba(255, 72, 88, ${(0.78 * pulse).toFixed(3)})`)
+      g.addColorStop(1, 'rgba(255, 72, 88, 0)')
+      ctx.fillStyle = g
+      ctx.fillRect(0, -10, len, 20)
+      ctx.strokeStyle = `rgba(255, 224, 150, ${(0.88 * pulse).toFixed(3)})`
+      ctx.lineWidth = 2
+      ctx.setLineDash([12, 8])
+      ctx.beginPath()
+      ctx.moveTo(0, 0)
+      ctx.lineTo(len, 0)
+      ctx.stroke()
+      ctx.restore()
     }
 
     // 6. Boss Ground Corruption Aura
@@ -1708,13 +2368,23 @@ export class BattleRenderer2D {
     ctx.fill()
     ctx.restore()
 
-    // 2. Fever Mode Counter-Rotating Octagonal Golden-Jade Magic Ring!
+    // 2. Fever Mode Counter-Rotating Octagonal Golden-Jade Magic Ring + Richer Floor Glow!
     if (opts.feverActive) {
       const pulse = opts.reducedMotion ? 1 : 1 + Math.sin(state.time * 9.5) * 0.055
       ctx.save()
       ctx.globalCompositeOperation = 'lighter'
       ctx.translate(px, py + 2)
       ctx.scale(1, 0.66)
+
+      // Wide warm amber-gold floor bath
+      const warmBath = ctx.createRadialGradient(0, 0, 24, 0, 0, 175 * pulse)
+      warmBath.addColorStop(0, 'rgba(255, 208, 72, 0.24)')
+      warmBath.addColorStop(0.55, 'rgba(255, 168, 42, 0.1)')
+      warmBath.addColorStop(1, 'rgba(255, 148, 32, 0)')
+      ctx.fillStyle = warmBath
+      ctx.beginPath()
+      ctx.arc(0, 0, 175 * pulse, 0, Math.PI * 2)
+      ctx.fill()
 
       // Outer radiant halo
       const halo = ctx.createRadialGradient(0, 0, 14, 0, 0, 64 * pulse)
@@ -1769,6 +2439,21 @@ export class BattleRenderer2D {
       ctx.stroke()
       ctx.restore()
 
+      ctx.restore()
+    }
+
+    // 3. Active Magnet Vacuum Burst Ring
+    if ((state.magnetBurstTimer ?? 0) > 0) {
+      const mPulse = opts.reducedMotion ? 0.5 : (state.time * 2.2) % 1
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.translate(px, py + 2)
+      ctx.scale(1, 0.68)
+      ctx.strokeStyle = `rgba(98, 248, 232, ${((1 - mPulse) * 0.72).toFixed(3)})`
+      ctx.lineWidth = 3.5
+      ctx.beginPath()
+      ctx.arc(0, 0, lerp(165, 34, mPulse), 0, Math.PI * 2)
+      ctx.stroke()
       ctx.restore()
     }
   }
@@ -2008,10 +2693,280 @@ export class BattleRenderer2D {
     ctx.restore()
   }
 
+  private drawBomberMushroom(
+    ctx: CanvasRenderingContext2D,
+    size: number,
+    time: number,
+    hitRatio: number,
+    priming: boolean,
+    reducedMotion: boolean,
+  ): void {
+    const s = size / 68
+    ctx.save()
+    ctx.scale(s, s)
+
+    // Pulsing magenta spore aura around toxic cap
+    const sporePulse = reducedMotion ? 1 : 0.9 + Math.sin(time * (priming ? 26 : 5.5)) * (priming ? 0.16 : 0.08)
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    const aura = ctx.createRadialGradient(0, -34, 6, 0, -34, 38 * sporePulse)
+    aura.addColorStop(0, priming ? 'rgba(255, 72, 138, 0.65)' : 'rgba(218, 56, 224, 0.36)')
+    aura.addColorStop(1, 'rgba(180, 28, 160, 0)')
+    ctx.fillStyle = aura
+    ctx.beginPath()
+    ctx.arc(0, -34, 38 * sporePulse, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+
+    // Stubby dark plum feet
+    ctx.fillStyle = '#5e244d'
+    ctx.strokeStyle = '#260b28'
+    ctx.lineWidth = 2.6
+    ctx.beginPath()
+    ctx.ellipse(-9, -4, 7, 5, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.ellipse(9, -4, 7, 5, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+
+    // Chubby cream-lavender stem body
+    const bodyGrad = ctx.createLinearGradient(0, -30, 0, -2)
+    bodyGrad.addColorStop(0, '#f5e8f8')
+    bodyGrad.addColorStop(1, '#c5a4cc')
+    ctx.fillStyle = hitRatio > 0.35 ? '#fff8fa' : bodyGrad
+    ctx.strokeStyle = '#2a0d2e'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(-14, -6)
+    ctx.quadraticCurveTo(-18, -22, -12, -32)
+    ctx.lineTo(12, -32)
+    ctx.quadraticCurveTo(18, -22, 14, -6)
+    ctx.quadraticCurveTo(0, -2, -14, -6)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+
+    // Angry brows & glowing eyes
+    ctx.fillStyle = priming ? '#ffeb6b' : '#ff68e8'
+    ctx.beginPath()
+    ctx.ellipse(-5.5, -18, 3.2, 3.8, 0, 0, Math.PI * 2)
+    ctx.ellipse(6.5, -18, 3.2, 3.8, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = '#260b28'
+    ctx.lineWidth = 2.4
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(-10, -24)
+    ctx.lineTo(-2, -20.5)
+    ctx.moveTo(11, -24)
+    ctx.lineTo(3, -20.5)
+    ctx.stroke()
+
+    // Frilled gills under cap
+    ctx.fillStyle = '#f2bfd8'
+    ctx.beginPath()
+    ctx.ellipse(0, -31, 23, 7, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = '#2a0d2e'
+    ctx.lineWidth = 2.4
+    ctx.stroke()
+
+    // Oversized domed toxic violet-crimson mushroom cap
+    const capGrad = ctx.createRadialGradient(-8, -50, 4, 0, -40, 34)
+    if (priming) {
+      capGrad.addColorStop(0, '#ff8eb0')
+      capGrad.addColorStop(0.55, '#e8226e')
+      capGrad.addColorStop(1, '#7a104c')
+    } else {
+      capGrad.addColorStop(0, '#e848a8')
+      capGrad.addColorStop(0.55, '#9d1d86')
+      capGrad.addColorStop(1, '#4d0c54')
+    }
+    ctx.fillStyle = hitRatio > 0.35 ? '#fff2f8' : capGrad
+    ctx.strokeStyle = '#260b28'
+    ctx.lineWidth = 3.2
+    ctx.beginPath()
+    ctx.moveTo(-28, -32)
+    ctx.quadraticCurveTo(-26, -62, 0, -64)
+    ctx.quadraticCurveTo(26, -62, 28, -32)
+    ctx.quadraticCurveTo(0, -24, -28, -32)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+
+    // Glowing toxic cap spots
+    const spotColor = priming ? '#fff09c' : '#ff98f5'
+    ctx.fillStyle = spotColor
+    ctx.beginPath()
+    ctx.ellipse(-12, -46, 5.2, 4.2, -0.35, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.ellipse(10, -49, 6, 4.6, 0.3, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.ellipse(1, -37, 4.4, 3.2, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.ellipse(-18, -36, 3.2, 2.5, -0.2, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Glossy cap highlight crescent
+    ctx.strokeStyle = 'rgba(255, 224, 250, 0.5)'
+    ctx.lineWidth = 2.6
+    ctx.beginPath()
+    ctx.arc(-2, -42, 18, -Math.PI * 0.85, -Math.PI * 0.55)
+    ctx.stroke()
+
+    ctx.restore()
+  }
+
+  private drawHealerPriest(
+    ctx: CanvasRenderingContext2D,
+    size: number,
+    time: number,
+    id: number,
+    hitRatio: number,
+    reducedMotion: boolean,
+  ): void {
+    const s = size / 74
+    ctx.save()
+    ctx.scale(s, s)
+
+    // Floating emerald spirit aura behind robe
+    const orbBob = reducedMotion ? 0 : Math.sin(time * 4.2 + id) * 3.5
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    const aura = ctx.createRadialGradient(0, -34, 4, 0, -34, 36)
+    aura.addColorStop(0, 'rgba(98, 250, 178, 0.34)')
+    aura.addColorStop(1, 'rgba(42, 186, 128, 0)')
+    ctx.fillStyle = aura
+    ctx.beginPath()
+    ctx.arc(0, -34, 36, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+
+    // Flowing emerald-ivory shrine robe
+    const robeGrad = ctx.createLinearGradient(0, -44, 0, -4)
+    robeGrad.addColorStop(0, '#eefcf4')
+    robeGrad.addColorStop(0.45, '#3aa67e')
+    robeGrad.addColorStop(1, '#195c48')
+    ctx.fillStyle = hitRatio > 0.35 ? '#ffffff' : robeGrad
+    ctx.strokeStyle = '#102820'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(-12, -36)
+    ctx.quadraticCurveTo(-20, -18, -19, -4)
+    ctx.quadraticCurveTo(0, 2, 19, -4)
+    ctx.quadraticCurveTo(20, -18, 12, -36)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+
+    // Golden ritual sash trim
+    ctx.fillStyle = '#f2c852'
+    ctx.fillRect(-10, -24, 20, 5)
+    ctx.beginPath()
+    ctx.moveTo(-4, -24)
+    ctx.lineTo(4, -24)
+    ctx.lineTo(5, -7)
+    ctx.lineTo(0, -3)
+    ctx.lineTo(-5, -7)
+    ctx.closePath()
+    ctx.fill()
+    ctx.strokeStyle = '#5c3c08'
+    ctx.lineWidth = 1.4
+    ctx.stroke()
+
+    // Glowing jade spirit mask face
+    ctx.fillStyle = '#e8fff2'
+    ctx.strokeStyle = '#102820'
+    ctx.lineWidth = 2.6
+    ctx.beginPath()
+    ctx.arc(0, -36, 12, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#2ad996'
+    ctx.beginPath()
+    ctx.arc(-4.2, -35, 2.3, 0, Math.PI * 2)
+    ctx.arc(4.2, -35, 2.3, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Wide conical bamboo shrine priest hat
+    const hatGrad = ctx.createLinearGradient(-26, -54, 26, -40)
+    hatGrad.addColorStop(0, '#c0de7c')
+    hatGrad.addColorStop(0.6, '#7cb052')
+    hatGrad.addColorStop(1, '#447030')
+    ctx.fillStyle = hitRatio > 0.35 ? '#f8fff2' : hatGrad
+    ctx.strokeStyle = '#172b1a'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(-29, -40)
+    ctx.quadraticCurveTo(-8, -55, 0, -64)
+    ctx.quadraticCurveTo(8, -55, 29, -40)
+    ctx.quadraticCurveTo(0, -34, -29, -40)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+
+    // Hat bamboo weave ribs & gold rim tip
+    ctx.strokeStyle = 'rgba(26, 48, 22, 0.38)'
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.moveTo(0, -63)
+    ctx.lineTo(-14, -40)
+    ctx.moveTo(0, -63)
+    ctx.lineTo(14, -40)
+    ctx.moveTo(0, -63)
+    ctx.lineTo(0, -38)
+    ctx.stroke()
+    ctx.fillStyle = '#ffd86b'
+    ctx.beginPath()
+    ctx.arc(0, -65, 3.6, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Bamboo healing staff + floating jade orb
+    ctx.strokeStyle = '#7c5628'
+    ctx.lineWidth = 4
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(21, -4)
+    ctx.lineTo(24, -48)
+    ctx.stroke()
+    ctx.strokeStyle = '#c8f078'
+    ctx.lineWidth = 1.6
+    ctx.stroke()
+
+    const orbX = 24
+    const orbY = -56 + orbBob
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    const og = ctx.createRadialGradient(orbX, orbY, 1, orbX, orbY, 14)
+    og.addColorStop(0, 'rgba(220, 255, 240, 0.95)')
+    og.addColorStop(0.5, 'rgba(72, 245, 168, 0.6)')
+    og.addColorStop(1, 'rgba(42, 220, 140, 0)')
+    ctx.fillStyle = og
+    ctx.beginPath()
+    ctx.arc(orbX, orbY, 14, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+    ctx.fillStyle = '#8efac2'
+    ctx.strokeStyle = '#0e422c'
+    ctx.lineWidth = 1.8
+    ctx.beginPath()
+    ctx.arc(orbX, orbY, 5.2, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+
+    ctx.restore()
+  }
+
   private drawEnemy(ctx: CanvasRenderingContext2D, enemy: EnemyState, state: GameState, opts: SyncOptions2D): void {
     const k = this.enemyKinematics.get(enemy.id)
     const isBoss = enemy.kind === 'boss'
-    const baseSize = ENEMY_VISUAL_SIZE[enemy.kind] * (enemy.elite ? 1.24 : 1)
+    const miniScale = enemy.isMini ? 0.66 : 1
+    const baseSize = ENEMY_VISUAL_SIZE[enemy.kind] * (enemy.elite ? 1.24 : 1) * miniScale
     const walkPhase = k?.walkPhase ?? enemy.id
     const hitRatio = k ? clamp(k.hitLife / 0.14, 0, 1) : 0
     const facingX = k
@@ -2019,6 +2974,12 @@ export class BattleRenderer2D {
         ? (k.targetFacing >= 0 ? 0.16 : -0.16)
         : k.facingScale
       : 1
+    const affixes = enemy.affixes
+    const hasSwift = Boolean(affixes?.includes('swift'))
+    const hasSplitter = Boolean(affixes?.includes('splitter'))
+    const hasShielded = Boolean(affixes?.includes('shielded'))
+    const enemyShield = enemy.shield ?? 0
+    const enemyMaxShield = enemy.maxShield ?? 0
 
     let hop = 0
     let scaleX = 1
@@ -2034,8 +2995,8 @@ export class BattleRenderer2D {
         if (enemy.enraged) {
           tilt = Math.sin(state.time * 28) * 0.035
         }
-      } else if (enemy.kind === 'shooter' || enemy.kind === 'sorcerer') {
-        hop = 10 + Math.sin(state.time * 4.5 + enemy.id) * 5
+      } else if (enemy.kind === 'shooter' || enemy.kind === 'sorcerer' || enemy.kind === 'healer') {
+        hop = 9 + Math.sin(state.time * 4.5 + enemy.id) * 5
         tilt = Math.sin(state.time * 3.1 + enemy.id) * 0.06
       } else if (enemy.dashTime > 0) {
         hop = 6
@@ -2043,9 +3004,16 @@ export class BattleRenderer2D {
         scaleY = 0.84
         tilt = facingX >= 0 ? 0.16 : -0.16
       } else if ((enemy.telegraph ?? 0) > 0) {
-        scaleX = 0.9
-        scaleY = 1.12
-        tilt = Math.sin(state.time * 36) * 0.06
+        if (enemy.kind === 'bomber') {
+          const swell = 1 + Math.sin(state.time * 34) * 0.13
+          scaleX = swell
+          scaleY = swell * 0.96
+          tilt = Math.sin(state.time * 42) * 0.09
+        } else {
+          scaleX = 0.9
+          scaleY = 1.12
+          tilt = Math.sin(state.time * 36) * 0.06
+        }
       } else {
         hop = Math.abs(Math.sin(walkPhase)) * (enemy.kind === 'boar' ? 5 : 8)
         const sq = Math.cos(walkPhase * 2) * 0.048
@@ -2057,6 +3025,60 @@ export class BattleRenderer2D {
         scaleX *= 1 + hitRatio * 0.14
         scaleY *= 1 - hitRatio * 0.12
       }
+    }
+
+    // Healer ambient emerald ground ring
+    if (enemy.kind === 'healer') {
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.translate(enemy.x, enemy.y + 2)
+      ctx.scale(1, 0.56)
+      ctx.rotate(opts.reducedMotion ? 0 : -state.time * 2.1 + enemy.id)
+      ctx.strokeStyle = 'rgba(72, 245, 174, 0.58)'
+      ctx.lineWidth = 2.6
+      ctx.setLineDash([10, 8])
+      ctx.beginPath()
+      ctx.arc(0, 0, baseSize * 0.52, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // Swift affix wispy afterimage streaks & cyan chevron ring
+    if (hasSwift) {
+      const spd = Math.hypot(enemy.vx, enemy.vy)
+      if (!opts.reducedMotion && spd > 10) {
+        const nx = enemy.vx / spd
+        const ny = enemy.vy / spd
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        for (let i = 1; i <= 2; i += 1) {
+          ctx.fillStyle = `rgba(102, 242, 255, ${(0.28 / i).toFixed(3)})`
+          ctx.beginPath()
+          ctx.ellipse(
+            enemy.x - nx * i * 16,
+            enemy.y - hop - baseSize * 0.4 - ny * i * 10,
+            baseSize * (0.28 - i * 0.04),
+            baseSize * (0.24 - i * 0.03),
+            0,
+            0,
+            Math.PI * 2,
+          )
+          ctx.fill()
+        }
+        ctx.restore()
+      }
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.translate(enemy.x, enemy.y + 2)
+      ctx.scale(1, 0.56)
+      ctx.rotate(opts.reducedMotion ? 0 : state.time * 5.2)
+      ctx.strokeStyle = 'rgba(92, 242, 255, 0.85)'
+      ctx.lineWidth = 2.6
+      ctx.setLineDash([8, 10])
+      ctx.beginPath()
+      ctx.arc(0, 0, baseSize * 0.54, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.restore()
     }
 
     // Elite golden halo ring beneath feet
@@ -2087,39 +3109,120 @@ export class BattleRenderer2D {
     const shadowRy = isBoss ? 28 : baseSize * 0.15
     this.drawContactShadow(ctx, enemy.x, enemy.y + 2, shadowRx, shadowRy, hop, isBoss ? 0.54 : 0.4)
 
-    // Enemy / Boss Sprite
-    const sprite = this.getSprite(ENEMY_SPRITES[enemy.kind])
+    // Back orbiting spirit orbs for splitter elites
+    if (hasSplitter) {
+      const ang = (opts.reducedMotion ? 0 : state.time * 3.8) + enemy.id
+      for (let i = 0; i < 2; i += 1) {
+        const oa = ang + i * Math.PI
+        if (Math.sin(oa) >= 0) continue
+        const ox = enemy.x + Math.cos(oa) * baseSize * 0.48
+        const oy = enemy.y - hop - baseSize * 0.46 + Math.sin(oa) * 14
+        ctx.save()
+        ctx.fillStyle = i === 0 ? '#e868ff' : '#58ebb0'
+        ctx.strokeStyle = '#1c1824'
+        ctx.lineWidth = 1.8
+        ctx.beginPath()
+        ctx.arc(ox, oy, 7.2, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+
+    // Enemy / Boss Sprite OR Custom Inked Chibi Vector (bomber / healer)
     ctx.save()
     ctx.translate(enemy.x, enemy.y - hop)
     ctx.rotate(tilt)
     ctx.scale(facingX * scaleX, scaleY)
-    if (sprite.loaded) {
-      const anchorY = isBoss ? 0.92 : 0.9
-      ctx.drawImage(sprite.img, -baseSize * 0.5, -baseSize * anchorY, baseSize, baseSize)
-      if (hitRatio > 0.02) {
-        this.drawTintedSprite(
-          ctx,
-          sprite.img,
-          hitRatio > 0.45 ? '#fff8f0' : '#ff8a75',
-          -baseSize * 0.5,
-          -baseSize * anchorY,
-          baseSize,
-          baseSize,
-          hitRatio * 0.85,
-        )
-      }
+    if (enemy.kind === 'bomber') {
+      this.drawBomberMushroom(ctx, baseSize, state.time, hitRatio, (enemy.telegraph ?? 0) > 0, opts.reducedMotion)
+    } else if (enemy.kind === 'healer') {
+      this.drawHealerPriest(ctx, baseSize, state.time, enemy.id, hitRatio, opts.reducedMotion)
     } else {
-      ctx.fillStyle = hitRatio > 0.2 ? '#ffffff' : ENEMY_FALLBACK_COLOR[enemy.kind]
-      ctx.beginPath()
-      ctx.arc(0, -baseSize * 0.42, baseSize * 0.34, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.strokeStyle = '#1b1414'
-      ctx.lineWidth = 3
-      ctx.stroke()
+      const spriteKey = ENEMY_SPRITES[enemy.kind]
+      const sprite = spriteKey ? this.getSprite(spriteKey) : null
+      if (sprite && sprite.loaded) {
+        const anchorY = isBoss ? 0.92 : 0.9
+        ctx.drawImage(sprite.img, -baseSize * 0.5, -baseSize * anchorY, baseSize, baseSize)
+        if (hitRatio > 0.02) {
+          this.drawTintedSprite(
+            ctx,
+            sprite.img,
+            hitRatio > 0.45 ? '#fff8f0' : '#ff8a75',
+            -baseSize * 0.5,
+            -baseSize * anchorY,
+            baseSize,
+            baseSize,
+            hitRatio * 0.85,
+          )
+        }
+      } else {
+        ctx.fillStyle = hitRatio > 0.2 ? '#ffffff' : ENEMY_FALLBACK_COLOR[enemy.kind]
+        ctx.beginPath()
+        ctx.arc(0, -baseSize * 0.42, baseSize * 0.34, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = '#1b1414'
+        ctx.lineWidth = 3
+        ctx.stroke()
+      }
     }
     ctx.restore()
 
+    // Front orbiting spirit orbs for splitter elites
+    if (hasSplitter) {
+      const ang = (opts.reducedMotion ? 0 : state.time * 3.8) + enemy.id
+      for (let i = 0; i < 2; i += 1) {
+        const oa = ang + i * Math.PI
+        if (Math.sin(oa) < 0) continue
+        const ox = enemy.x + Math.cos(oa) * baseSize * 0.48
+        const oy = enemy.y - hop - baseSize * 0.46 + Math.sin(oa) * 14
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.fillStyle = i === 0 ? 'rgba(240, 108, 255, 0.48)' : 'rgba(96, 245, 174, 0.48)'
+        ctx.beginPath()
+        ctx.arc(ox, oy, 13, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+        ctx.save()
+        ctx.fillStyle = i === 0 ? '#f278ff' : '#6cf5b4'
+        ctx.strokeStyle = '#1c1824'
+        ctx.lineWidth = 1.8
+        ctx.beginPath()
+        ctx.arc(ox, oy, 7.2, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+
+    // Shielded affix hexagonal translucent cyan-gold barrier
+    if (hasShielded && enemyShield > 0) {
+      const hr = baseSize * 0.56
+      const pulse = opts.reducedMotion ? 1 : 0.96 + Math.sin(state.time * 5 + enemy.id) * 0.04
+      ctx.save()
+      ctx.translate(enemy.x, enemy.y - hop - baseSize * 0.44)
+      ctx.beginPath()
+      for (let i = 0; i < 6; i += 1) {
+        const a = (i / 6) * Math.PI * 2 - Math.PI * 0.5
+        const hx = Math.cos(a) * hr * pulse
+        const hy = Math.sin(a) * hr * pulse
+        if (i === 0) ctx.moveTo(hx, hy)
+        else ctx.lineTo(hx, hy)
+      }
+      ctx.closePath()
+      ctx.fillStyle = 'rgba(92, 232, 255, 0.16)'
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(132, 246, 255, 0.85)'
+      ctx.lineWidth = 2.6
+      ctx.stroke()
+      ctx.strokeStyle = 'rgba(255, 224, 112, 0.58)'
+      ctx.lineWidth = 1.4
+      ctx.stroke()
+      ctx.restore()
+    }
+
     // Elite Crown Sparkle above head
+    const showBars = !isBoss && (enemy.hp < enemy.maxHp || enemyShield > 0)
     if (enemy.elite) {
       const crownY = enemy.y - baseSize * 0.98 - hop + (opts.reducedMotion ? 0 : Math.sin(state.time * 5 + enemy.id) * 3)
       ctx.save()
@@ -2139,7 +3242,6 @@ export class BattleRenderer2D {
       ctx.fill()
       ctx.stroke()
 
-      // Shimmering star glint
       if (!opts.reducedMotion) {
         const spark = 0.55 + Math.sin(state.time * 9 + enemy.id) * 0.45
         ctx.globalCompositeOperation = 'lighter'
@@ -2149,10 +3251,38 @@ export class BattleRenderer2D {
         ctx.fill()
       }
       ctx.restore()
+
+      // Tiny clean affix tag pills above crown
+      if (affixes && affixes.length > 0) {
+        const pillW = 30
+        const pillH = 15
+        const gap = 4
+        const totalW = affixes.length * pillW + (affixes.length - 1) * gap
+        let startX = enemy.x - totalW * 0.5
+        const shieldBarOffset = enemyShield > 0 && enemyMaxShield > 0 ? 8 : 0
+        const pillY = crownY - (showBars ? 28 + shieldBarOffset : 22)
+        ctx.save()
+        ctx.font = '700 10px sans-serif'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        for (const af of affixes) {
+          const meta = AFFIX_BADGE_META[af]
+          ctx.fillStyle = meta.bg
+          fillRoundedRect(ctx, startX, pillY, pillW, pillH, 5)
+          ctx.fill()
+          ctx.strokeStyle = meta.border
+          ctx.lineWidth = 1.2
+          ctx.stroke()
+          ctx.fillStyle = meta.color
+          ctx.fillText(meta.label, startX + pillW * 0.5, pillY + pillH * 0.52)
+          startX += pillW + gap
+        }
+        ctx.restore()
+      }
     }
 
-    // Crisp Rounded HP Bar for damaged non-boss enemies
-    if (!isBoss && enemy.hp < enemy.maxHp) {
+    // Crisp Rounded HP Bar (+ Mini Cyan Shield Bar directly above HP bar when shielded > 0)
+    if (showBars) {
       const ratio = clamp(enemy.hp / Math.max(1, enemy.maxHp), 0, 1)
       const barW = enemy.elite ? 58 : 42
       const barH = enemy.elite ? 7 : 5.5
@@ -2181,65 +3311,603 @@ export class BattleRenderer2D {
         ctx.fillStyle = grad
         fillRoundedRect(ctx, bx, by, fillW, barH, 2.5)
         ctx.fill()
-
-        // Crisp top specular highlight
         ctx.fillStyle = 'rgba(255, 255, 255, 0.34)'
         ctx.fillRect(bx + 1, by + 0.8, Math.max(0, fillW - 2), 1.4)
+      }
+
+      if (enemyShield > 0 && enemyMaxShield > 0) {
+        const sRatio = clamp(enemyShield / enemyMaxShield, 0, 1)
+        const sH = 4
+        const sy = by - sH - 3
+        ctx.fillStyle = 'rgba(8, 24, 32, 0.9)'
+        fillRoundedRect(ctx, bx - 1, sy - 1, barW + 2, sH + 2, 3)
+        ctx.fill()
+        ctx.fillStyle = '#5eeeff'
+        fillRoundedRect(ctx, bx, sy, Math.max(2.5, barW * sRatio), sH, 2)
+        ctx.fill()
       }
       ctx.restore()
     }
   }
 
   private drawDrop(ctx: CanvasRenderingContext2D, drop: DropState, time: number, reducedMotion: boolean): void {
-    const hop = reducedMotion ? 5 : 6 + Math.sin(time * 4.4 + drop.id * 1.3) * 4.2
+    const isSpecial = drop.kind === 'magnet' || drop.kind === 'thunder'
+    const hop = reducedMotion ? 5 : (isSpecial ? 9 : 6) + Math.sin(time * (isSpecial ? 5.2 : 4.4) + drop.id * 1.3) * 4.2
     const glowColor =
       drop.kind === 'xp'
         ? 'rgba(116, 245, 146, 0.42)'
         : drop.kind === 'coin'
           ? 'rgba(255, 214, 78, 0.44)'
-          : 'rgba(255, 146, 168, 0.46)'
+          : drop.kind === 'magnet'
+            ? 'rgba(72, 245, 228, 0.56)'
+            : drop.kind === 'thunder'
+              ? 'rgba(255, 212, 72, 0.58)'
+              : 'rgba(255, 146, 168, 0.46)'
     const fallbackColor = drop.kind === 'xp' ? '#7ef58a' : drop.kind === 'coin' ? '#ffd24c' : '#ff9296'
 
-    this.drawContactShadow(ctx, drop.x, drop.y + 2, 13, 6, hop, 0.36)
+    this.drawContactShadow(ctx, drop.x, drop.y + 2, isSpecial ? 16 : 13, isSpecial ? 7.5 : 6, hop, 0.38)
+
+    // Special talisman concentric pulse rings (Magnet attraction waves / Thunder electric ring)
+    if (drop.kind === 'magnet') {
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      for (let i = 0; i < 2; i += 1) {
+        const phase = reducedMotion ? 0.4 + i * 0.35 : (time * 1.4 + i * 0.5 + drop.id * 0.1) % 1
+        ctx.strokeStyle = `rgba(92, 250, 232, ${((1 - phase) * 0.72).toFixed(3)})`
+        ctx.lineWidth = 2.2
+        ctx.beginPath()
+        ctx.arc(drop.x, drop.y - hop - 8, 12 + phase * 24, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+      ctx.restore()
+    } else if (drop.kind === 'thunder') {
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      const crackleR = 24 + (reducedMotion ? 0 : Math.sin(time * 16 + drop.id) * 4)
+      ctx.strokeStyle = 'rgba(214, 142, 255, 0.65)'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      for (let i = 0; i < 6; i += 1) {
+        const a = (i / 6) * Math.PI * 2 + (reducedMotion ? 0 : time * 3.8)
+        const rIn = crackleR * 0.68
+        const rOut = crackleR * 1.02
+        ctx.moveTo(drop.x + Math.cos(a) * rIn, drop.y - hop - 8 + Math.sin(a) * rIn)
+        ctx.lineTo(drop.x + Math.cos(a + 0.14) * rOut, drop.y - hop - 8 + Math.sin(a + 0.14) * rOut)
+      }
+      ctx.stroke()
+      ctx.restore()
+    }
 
     // Soft additive ground glow
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
-    const g = ctx.createRadialGradient(drop.x, drop.y - hop - 8, 2, drop.x, drop.y - hop - 8, 24)
+    const glowR = isSpecial ? 32 : 24
+    const g = ctx.createRadialGradient(drop.x, drop.y - hop - 8, 2, drop.x, drop.y - hop - 8, glowR)
     g.addColorStop(0, glowColor)
     g.addColorStop(1, 'rgba(0, 0, 0, 0)')
     ctx.fillStyle = g
     ctx.beginPath()
-    ctx.arc(drop.x, drop.y - hop - 8, 24, 0, Math.PI * 2)
+    ctx.arc(drop.x, drop.y - hop - 8, glowR, 0, Math.PI * 2)
     ctx.fill()
     ctx.restore()
 
-    const sprite = this.getSprite(DROP_SPRITES[drop.kind])
-    const size = drop.kind === 'heal' ? 34 : 30
-    const pulse = reducedMotion ? 1 : 1 + Math.sin(time * 5.2 + drop.id) * 0.05
+    const pulse = reducedMotion ? 1 : 1 + Math.sin(time * 5.2 + drop.id) * 0.06
     ctx.save()
     ctx.translate(drop.x, drop.y - hop - 8)
     ctx.scale(pulse, pulse)
-    if (sprite.loaded) {
-      ctx.drawImage(sprite.img, -size * 0.5, -size * 0.5, size, size)
-    } else {
-      ctx.fillStyle = fallbackColor
+
+    if (drop.kind === 'magnet') {
+      // Inked cyan-jade horseshoe/spiral talisman scroll (no text!)
+      ctx.fillStyle = '#0f3c38'
+      ctx.strokeStyle = '#6df5df'
+      ctx.lineWidth = 2.2
+      fillRoundedRect(ctx, -13, -15, 26, 30, 6)
+      ctx.fill()
+      ctx.stroke()
+
+      // Glossy horseshoe magnet arc inside scroll
+      ctx.strokeStyle = '#48f2e8'
+      ctx.lineWidth = 5.5
+      ctx.lineCap = 'butt'
       ctx.beginPath()
-      ctx.arc(0, 0, 10, 0, Math.PI * 2)
+      ctx.arc(0, -1, 7.5, 0, Math.PI, false)
+      ctx.stroke()
+      ctx.strokeStyle = '#1b8ea6'
+      ctx.lineWidth = 2.2
+      ctx.stroke()
+      // Pole tips
+      ctx.fillStyle = '#fff2be'
+      ctx.fillRect(-9.5, -8, 4.8, 7)
+      ctx.fillRect(4.7, -8, 4.8, 7)
+      // Crimson top knot
+      ctx.fillStyle = '#e84848'
+      ctx.beginPath()
+      ctx.arc(0, -15, 3, 0, Math.PI * 2)
+      ctx.fill()
+    } else if (drop.kind === 'thunder') {
+      // Inked golden-violet lightning talisman with pure bolt glyph (no text/letters!)
+      const bg = ctx.createLinearGradient(0, -16, 0, 16)
+      bg.addColorStop(0, '#5a2ca8')
+      bg.addColorStop(1, '#261448')
+      ctx.fillStyle = bg
+      ctx.strokeStyle = '#ffd84d'
+      ctx.lineWidth = 2.4
+      fillRoundedRect(ctx, -13, -16, 26, 32, 5)
+      ctx.fill()
+      ctx.stroke()
+
+      // Stylized golden-white lightning bolt glyph
+      ctx.fillStyle = '#ffe46b'
+      ctx.strokeStyle = '#fffef0'
+      ctx.lineWidth = 1.2
+      ctx.beginPath()
+      ctx.moveTo(2, -11)
+      ctx.lineTo(-6, 1)
+      ctx.lineTo(0, 1)
+      ctx.lineTo(-3, 11)
+      ctx.lineTo(6.5, -2)
+      ctx.lineTo(0.5, -2)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      // Top gold tassel loop
+      ctx.fillStyle = '#ffd84d'
+      ctx.beginPath()
+      ctx.arc(0, -16, 2.8, 0, Math.PI * 2)
+      ctx.fill()
+    } else {
+      const spriteKey = DROP_SPRITES[drop.kind]
+      const sprite = spriteKey ? this.getSprite(spriteKey) : null
+      const size = drop.kind === 'heal' ? 34 : 30
+      if (sprite && sprite.loaded) {
+        ctx.drawImage(sprite.img, -size * 0.5, -size * 0.5, size, size)
+      } else {
+        ctx.fillStyle = fallbackColor
+        ctx.beginPath()
+        ctx.arc(0, 0, 10, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+    ctx.restore()
+  }
+
+  private drawArenaProp(ctx: CanvasRenderingContext2D, prop: ArenaPropState, time: number, reducedMotion: boolean): void {
+    const hpRatio = clamp(prop.hp / Math.max(1, prop.maxHp), 0, 1)
+    const damaged = hpRatio < 0.65
+    const heavyDamaged = hpRatio < 0.35
+    const flash = clamp(prop.hitFlash / 0.14, 0, 1)
+    const wobble = reducedMotion
+      ? 0
+      : Math.sin(time * 2.2 + prop.id * 1.9) * 0.024 + (flash > 0 ? Math.sin(time * 65) * 0.1 * flash : 0)
+
+    if (prop.kind === 'wine-jar') {
+      this.drawContactShadow(ctx, prop.x, prop.y + 3, 24, 11, 0, 0.44)
+      ctx.save()
+      ctx.translate(prop.x, prop.y)
+      ctx.rotate(wobble)
+      if (flash > 0) ctx.scale(1 + flash * 0.1, 1 - flash * 0.08)
+
+      // Glazed celadon-jade amphora belly
+      const jarGrad = ctx.createRadialGradient(-8, -28, 3, 0, -20, 28)
+      jarGrad.addColorStop(0, '#78d4b4')
+      jarGrad.addColorStop(0.55, '#3b967c')
+      jarGrad.addColorStop(1, '#1e5c4e')
+      ctx.fillStyle = jarGrad
+      ctx.strokeStyle = '#142a22'
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      ctx.moveTo(-12, -2)
+      ctx.bezierCurveTo(-24, -10, -24, -30, -11, -38)
+      ctx.lineTo(-10, -45)
+      ctx.lineTo(10, -45)
+      ctx.lineTo(11, -38)
+      ctx.bezierCurveTo(24, -30, 24, -10, 12, -2)
+      ctx.quadraticCurveTo(0, 3, -12, -2)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+
+      // Crimson-gold ceremonial silk ribbon band
+      ctx.fillStyle = '#d9483a'
+      ctx.beginPath()
+      ctx.moveTo(-19, -21)
+      ctx.quadraticCurveTo(0, -16, 19, -21)
+      ctx.lineTo(18, -14)
+      ctx.quadraticCurveTo(0, -9, -18, -14)
+      ctx.closePath()
+      ctx.fill()
+      ctx.strokeStyle = '#f5d066'
+      ctx.lineWidth = 1.6
+      ctx.stroke()
+
+      // Hanging bow tails
+      ctx.fillStyle = '#e85a48'
+      ctx.beginPath()
+      ctx.moveTo(0, -13)
+      ctx.lineTo(-6, -4)
+      ctx.lineTo(-2, -3)
+      ctx.lineTo(1, -11)
+      ctx.lineTo(5, -3)
+      ctx.lineTo(8, -5)
+      ctx.closePath()
+      ctx.fill()
+
+      // Center diamond jade seal (no text)
+      ctx.fillStyle = '#ffe896'
+      ctx.strokeStyle = '#4f2a0e'
+      ctx.lineWidth = 1.4
+      ctx.beginPath()
+      ctx.moveTo(0, -23)
+      ctx.lineTo(5.5, -17.5)
+      ctx.lineTo(0, -12)
+      ctx.lineTo(-5.5, -17.5)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+
+      // Lip & bamboo cork stopper
+      ctx.fillStyle = '#52b898'
+      ctx.strokeStyle = '#142a22'
+      ctx.lineWidth = 2.6
+      fillRoundedRect(ctx, -13, -49, 26, 6.5, 3)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#c89b52'
+      fillRoundedRect(ctx, -7, -56, 14, 9, 2.5)
+      ctx.fill()
+      ctx.stroke()
+
+      // Crisp curved glossy highlight on upper left shoulder
+      ctx.strokeStyle = 'rgba(232, 255, 245, 0.56)'
+      ctx.lineWidth = 3.2
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.arc(-6, -24, 11, Math.PI * 1.05, Math.PI * 1.42)
+      ctx.stroke()
+
+      // Crack fracture lines when HP < 65%
+      if (damaged) {
+        ctx.strokeStyle = '#101f18'
+        ctx.lineWidth = 2.1
+        ctx.beginPath()
+        ctx.moveTo(-8, -32)
+        ctx.lineTo(-3, -24)
+        ctx.lineTo(-7, -15)
+        ctx.moveTo(-3, -24)
+        ctx.lineTo(4, -21)
+        if (heavyDamaged) {
+          ctx.moveTo(9, -30)
+          ctx.lineTo(6, -18)
+          ctx.lineTo(12, -10)
+        }
+        ctx.stroke()
+      }
+
+      if (flash > 0.04) {
+        ctx.globalAlpha = flash * 0.65
+        ctx.fillStyle = '#fffce8'
+        ctx.beginPath()
+        ctx.ellipse(0, -24, 21, 24, 0, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
+      return
+    }
+
+    // 'spirit-lantern' (聚灵石灯笼)
+    const glowFlicker = reducedMotion ? 1 : 0.88 + Math.sin(time * 5.6 + prop.id * 1.7) * 0.12
+    this.drawContactShadow(ctx, prop.x, prop.y + 3, 22, 10, 0, 0.44)
+
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    const gp = ctx.createRadialGradient(prop.x, prop.y - 24, 4, prop.x, prop.y - 24, 58 * glowFlicker)
+    gp.addColorStop(0, `rgba(116, 248, 255, ${(0.38 * glowFlicker).toFixed(3)})`)
+    gp.addColorStop(0.55, `rgba(52, 208, 212, ${(0.14 * glowFlicker).toFixed(3)})`)
+    gp.addColorStop(1, 'rgba(32, 156, 178, 0)')
+    ctx.fillStyle = gp
+    ctx.beginPath()
+    ctx.arc(prop.x, prop.y - 24, 58 * glowFlicker, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+
+    ctx.save()
+    ctx.translate(prop.x, prop.y)
+    if (flash > 0) ctx.rotate(Math.sin(time * 68) * 0.08 * flash)
+
+    // Stepped mossy granite base & pillar
+    ctx.fillStyle = '#6f857b'
+    ctx.strokeStyle = '#182822'
+    ctx.lineWidth = 2.8
+    fillRoundedRect(ctx, -18, -9, 36, 10, 3)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#5f746b'
+    fillRoundedRect(ctx, -10, -21, 20, 13, 2)
+    ctx.fill()
+    ctx.stroke()
+
+    // Moss patch accent
+    ctx.fillStyle = '#5cb868'
+    ctx.beginPath()
+    ctx.ellipse(-10, -8, 6, 3.2, 0.1, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Firebox shrine chamber
+    ctx.fillStyle = '#203c3a'
+    fillRoundedRect(ctx, -12, -39, 24, 19, 3)
+    ctx.fill()
+    ctx.strokeStyle = '#182822'
+    ctx.lineWidth = 2.6
+    ctx.stroke()
+
+    // Glowing floating cyan-jade rune core inside window
+    const coreBob = reducedMotion ? 0 : Math.sin(time * 4.8 + prop.id) * 1.8
+    ctx.fillStyle = '#6cf8ff'
+    ctx.beginPath()
+    ctx.moveTo(0, -37 + coreBob)
+    ctx.lineTo(6.5, -29.5 + coreBob)
+    ctx.lineTo(0, -22 + coreBob)
+    ctx.lineTo(-6.5, -29.5 + coreBob)
+    ctx.closePath()
+    ctx.fill()
+    ctx.fillStyle = '#ffffff'
+    ctx.beginPath()
+    ctx.arc(0, -29.5 + coreBob, 2.8, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Curved upturned stone pagoda roof + lotus finial
+    ctx.fillStyle = '#7e948a'
+    ctx.strokeStyle = '#182822'
+    ctx.lineWidth = 2.8
+    ctx.beginPath()
+    ctx.moveTo(-24, -39)
+    ctx.quadraticCurveTo(-12, -52, 0, -54)
+    ctx.quadraticCurveTo(12, -52, 24, -39)
+    ctx.quadraticCurveTo(0, -35, -24, -39)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#8ef8e8'
+    ctx.beginPath()
+    ctx.arc(0, -56, 3.8, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+
+    if (damaged) {
+      ctx.strokeStyle = '#101d18'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(-11, -46)
+      ctx.lineTo(-4, -39)
+      ctx.moveTo(6, -20)
+      ctx.lineTo(2, -11)
+      if (heavyDamaged) {
+        ctx.moveTo(10, -47)
+        ctx.lineTo(6, -38)
+        ctx.moveTo(-8, -16)
+        ctx.lineTo(-2, -9)
+      }
+      ctx.stroke()
+    }
+
+    if (flash > 0.04) {
+      ctx.globalAlpha = flash * 0.62
+      ctx.fillStyle = '#e8ffff'
+      fillRoundedRect(ctx, -20, -54, 40, 52, 8)
+      ctx.fill()
+    }
+    ctx.restore()
+
+    // 2 tiny orbiting fireflies
+    if (!reducedMotion) {
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      for (let i = 0; i < 2; i += 1) {
+        const a = time * 3.1 + prop.id * 1.4 + i * Math.PI
+        const fx = prop.x + Math.cos(a) * 26
+        const fy = prop.y - 30 + Math.sin(a * 1.5) * 10
+        ctx.fillStyle = i === 0 ? 'rgba(118, 250, 255, 0.9)' : 'rgba(255, 240, 148, 0.9)'
+        ctx.beginPath()
+        ctx.arc(fx, fy, 3.2, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
+    }
+  }
+
+  private drawChest(ctx: CanvasRenderingContext2D, chest: ChestState, time: number, reducedMotion: boolean): void {
+    // Bounce-in drop animation based on chest.age
+    let dropY = 0
+    let sx = 1
+    let sy = 1
+    if (!reducedMotion && chest.age < 0.56) {
+      const a = chest.age
+      if (a < 0.22) {
+        const t = a / 0.22
+        dropY = -140 * (1 - t * t)
+        sx = 0.88 + t * 0.1
+        sy = 1.16 - t * 0.12
+      } else if (a < 0.34) {
+        const t = (a - 0.22) / 0.12
+        const s = Math.sin(t * Math.PI)
+        dropY = 0
+        sx = 1 + s * 0.22
+        sy = 1 - s * 0.2
+      } else {
+        const t = (a - 0.34) / 0.22
+        dropY = -Math.sin(t * Math.PI) * 26
+        sx = 1 - Math.sin(t * Math.PI) * 0.06
+        sy = 1 + Math.sin(t * Math.PI) * 0.08
+      }
+    }
+
+    const pulse = reducedMotion ? 1 : 0.9 + Math.sin(time * 4.6 + chest.id) * 0.1
+    const blinkLow = chest.life < 4 && !reducedMotion && Math.sin(time * 18) < -0.3
+
+    // Vertical soft golden sunbeam beacon shaft rising skyward
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    const beamW = 68 * pulse
+    const beamGrad = ctx.createLinearGradient(chest.x - beamW * 0.5, chest.y, chest.x + beamW * 0.5, chest.y)
+    beamGrad.addColorStop(0, 'rgba(255, 214, 78, 0)')
+    beamGrad.addColorStop(0.5, `rgba(255, 232, 134, ${(blinkLow ? 0.12 : 0.28).toFixed(3)})`)
+    beamGrad.addColorStop(1, 'rgba(255, 214, 78, 0)')
+    ctx.fillStyle = beamGrad
+    ctx.fillRect(chest.x - beamW * 0.5, chest.y - 420, beamW, 424)
+    ctx.restore()
+
+    // Pulsing ground halo ring
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.translate(chest.x, chest.y + 3)
+    ctx.scale(1, 0.56)
+    const hg = ctx.createRadialGradient(0, 0, 8, 0, 0, 56 * pulse)
+    hg.addColorStop(0, 'rgba(255, 224, 96, 0.52)')
+    hg.addColorStop(0.6, 'rgba(102, 245, 178, 0.24)')
+    hg.addColorStop(1, 'rgba(255, 198, 48, 0)')
+    ctx.fillStyle = hg
+    ctx.beginPath()
+    ctx.arc(0, 0, 56 * pulse, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255, 230, 118, 0.85)'
+    ctx.lineWidth = 2.6
+    ctx.beginPath()
+    ctx.arc(0, 0, 38 * pulse, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+
+    this.drawContactShadow(ctx, chest.x, chest.y + 3, 28, 13, Math.max(0, -dropY * 0.3), 0.48)
+
+    // Gilded-jade bamboo treasure chest body
+    ctx.save()
+    ctx.translate(chest.x, chest.y + dropY)
+    ctx.scale(sx, sy)
+    if (blinkLow) ctx.globalAlpha = 0.72
+
+    // Lower chest box (rich jade lacquer)
+    const boxGrad = ctx.createLinearGradient(0, -24, 0, 0)
+    boxGrad.addColorStop(0, '#248262')
+    boxGrad.addColorStop(1, '#114534')
+    ctx.fillStyle = boxGrad
+    ctx.strokeStyle = '#24170a'
+    ctx.lineWidth = 3
+    fillRoundedRect(ctx, -24, -22, 48, 22, 4)
+    ctx.fill()
+    ctx.stroke()
+
+    // Gold vertical straps on lower box
+    ctx.fillStyle = '#f2c64b'
+    ctx.fillRect(-17, -22, 6, 22)
+    ctx.fillRect(11, -22, 6, 22)
+
+    // Curved arched bamboo-ribbed lid
+    const lidGrad = ctx.createLinearGradient(0, -40, 0, -20)
+    lidGrad.addColorStop(0, '#38a87e')
+    lidGrad.addColorStop(0.65, '#1e6e52')
+    lidGrad.addColorStop(1, '#114834')
+    ctx.fillStyle = lidGrad
+    ctx.strokeStyle = '#24170a'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(-25, -20)
+    ctx.quadraticCurveTo(-24, -39, 0, -41)
+    ctx.quadraticCurveTo(24, -39, 25, -20)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+
+    // Gold lid bands + glossy bevel rim
+    ctx.fillStyle = '#ffd65c'
+    ctx.fillRect(-17.5, -38, 6.5, 19)
+    ctx.fillRect(11, -38, 6.5, 19)
+    ctx.fillStyle = '#ffe684'
+    ctx.fillRect(-25, -23, 50, 4.5)
+    ctx.strokeStyle = '#5e3908'
+    ctx.lineWidth = 1.4
+    ctx.strokeRect(-25, -23, 50, 4.5)
+
+    // Center ornate brass lock clasp with jade cabochon gem
+    ctx.fillStyle = '#f5cb4e'
+    ctx.strokeStyle = '#4f2c08'
+    ctx.lineWidth = 1.8
+    fillRoundedRect(ctx, -6, -26, 12, 12, 3)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#6cf8d8'
+    ctx.beginPath()
+    ctx.arc(0, -20, 3.2, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Lid specular sheen
+    ctx.strokeStyle = 'rgba(232, 255, 240, 0.5)'
+    ctx.lineWidth = 2.6
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(-12, -33)
+    ctx.quadraticCurveTo(0, -37, 10, -33)
+    ctx.stroke()
+    ctx.restore()
+
+    // 4 spinning golden diamond sparkles orbiting the chest
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    for (let i = 0; i < 4; i += 1) {
+      const ang = (reducedMotion ? 0 : time * 2.8) + (i * Math.PI) / 2
+      const ox = chest.x + Math.cos(ang) * 34
+      const oy = chest.y + dropY - 22 + Math.sin(ang * 2) * 10
+      const sz = reducedMotion ? 5.5 : 4.5 + Math.sin(time * 7 + i * 1.9) * 2
+      ctx.fillStyle = i % 2 === 0 ? '#fff5b8' : '#7ef8c4'
+      ctx.beginPath()
+      ctx.moveTo(ox, oy - sz * 1.4)
+      ctx.lineTo(ox + sz * 0.75, oy)
+      ctx.lineTo(ox, oy + sz * 1.4)
+      ctx.lineTo(ox - sz * 0.75, oy)
+      ctx.closePath()
       ctx.fill()
     }
     ctx.restore()
   }
 
-  private drawTurret(ctx: CanvasRenderingContext2D, turret: TurretState, time: number): void {
+  private drawTurret(ctx: CanvasRenderingContext2D, turret: TurretState, time: number, evolved: boolean, reducedMotion: boolean): void {
     this.drawContactShadow(ctx, turret.x, turret.y + 4, 24, 11, 0, 0.42)
+
+    // Evolved Crossbow Turret (诸葛连珠神机): rotating golden rune ring pedestal!
+    if (evolved) {
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.translate(turret.x, turret.y + 4)
+      ctx.scale(1, 0.58)
+      const g = ctx.createRadialGradient(0, 0, 6, 0, 0, 42)
+      g.addColorStop(0, 'rgba(255, 224, 96, 0.44)')
+      g.addColorStop(1, 'rgba(255, 196, 48, 0)')
+      ctx.fillStyle = g
+      ctx.beginPath()
+      ctx.arc(0, 0, 42, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.rotate(reducedMotion ? 0 : time * 2.4 + turret.id)
+      ctx.strokeStyle = 'rgba(255, 218, 92, 0.92)'
+      ctx.lineWidth = 2.8
+      ctx.setLineDash([8, 6])
+      ctx.beginPath()
+      ctx.arc(0, 0, 34, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.fillStyle = '#82f8ff'
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i / 4) * Math.PI * 2
+        ctx.beginPath()
+        ctx.arc(Math.cos(a) * 34, Math.sin(a) * 34, 3.6, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
+    }
 
     // Subtle remaining life ring underneath
     const lifeRatio = clamp(turret.life / 12, 0, 1)
     ctx.save()
     ctx.translate(turret.x, turret.y + 4)
     ctx.scale(1, 0.58)
-    ctx.strokeStyle = 'rgba(104, 232, 168, 0.6)'
+    ctx.strokeStyle = evolved ? 'rgba(116, 248, 255, 0.78)' : 'rgba(104, 232, 168, 0.6)'
     ctx.lineWidth = 3
     ctx.beginPath()
     ctx.arc(0, 0, 26, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * lifeRatio)
@@ -2247,7 +3915,7 @@ export class BattleRenderer2D {
     ctx.restore()
 
     const sprite = this.getSprite('weapons/bamboo-crossbow-turret.png')
-    const size = 56
+    const size = evolved ? 62 : 56
     const flipX = Math.cos(turret.angle) < 0 ? -1 : 1
     const bob = Math.sin(time * 4 + turret.id) * 1.2
     ctx.save()
@@ -2256,7 +3924,7 @@ export class BattleRenderer2D {
     if (sprite.loaded) {
       ctx.drawImage(sprite.img, -size * 0.5, -size * 0.5, size, size)
     } else {
-      ctx.fillStyle = '#6ec274'
+      ctx.fillStyle = evolved ? '#ffd85c' : '#6ec274'
       ctx.fillRect(-14, -14, 28, 28)
     }
     ctx.restore()
@@ -2300,21 +3968,26 @@ export class BattleRenderer2D {
   }
 
   private drawMeleeSlashRibbon(ctx: CanvasRenderingContext2D, atk: AttackState): void {
-    const maxLife = atk.kind === 'whirlwind' || atk.kind === 'dragon-staff' ? 0.24 : 0.18
+    const isTigerFists = atk.kind === 'tiger-fists'
+    const maxLife = isTigerFists ? 0.26 : atk.kind === 'whirlwind' || atk.kind === 'dragon-staff' ? 0.24 : 0.18
     const lifeRatio = clamp(atk.life / maxLife, 0, 1)
     if (lifeRatio <= 0.01) return
 
     const arcSpan = Math.min(Math.PI * 1.98, Math.max(0.78, atk.arc * 2))
     const startAng = atk.angle - arcSpan * 0.5
-    const swingExpand = 0.88 + (1 - lifeRatio) * 0.17
-    const outerBase = Math.max(46, atk.radius) * swingExpand
-    const thickness = outerBase * (atk.kind === 'fists' ? 0.38 : 0.44)
+    const swingExpand = isTigerFists ? 0.82 + (1 - lifeRatio) * 0.34 : 0.88 + (1 - lifeRatio) * 0.17
+    const outerBase = Math.max(isTigerFists ? 68 : 46, atk.radius) * swingExpand
+    const thickness = outerBase * (isTigerFists ? 0.5 : atk.kind === 'fists' ? 0.38 : 0.44)
     const segments = 24
 
     let glowColor = '#66eb8c'
     let midColor = '#a6ff9e'
     let coreColor = '#ffffff'
-    if (atk.kind === 'dragon-staff' || atk.kind === 'whirlwind' || atk.critical) {
+    if (isTigerFists) {
+      glowColor = '#ff9d1a'
+      midColor = '#ffe468'
+      coreColor = '#ffffff'
+    } else if (atk.kind === 'dragon-staff' || atk.kind === 'whirlwind' || atk.critical) {
       glowColor = '#ffbe38'
       midColor = '#ffe46b'
       coreColor = '#fffef0'
@@ -2357,58 +4030,118 @@ export class BattleRenderer2D {
     }
 
     // Layer 1: Wide luminous outer bloom
-    ctx.globalAlpha = lifeRatio * 0.42
+    ctx.globalAlpha = lifeRatio * (isTigerFists ? 0.56 : 0.42)
     ctx.fillStyle = glowColor
-    traceCrescent(1.22, 4)
+    traceCrescent(isTigerFists ? 1.38 : 1.22, isTigerFists ? 8 : 4)
     ctx.fill()
 
     // Layer 2: Crisp saturated calligraphic body
-    ctx.globalAlpha = lifeRatio * 0.84
+    ctx.globalAlpha = lifeRatio * (isTigerFists ? 0.92 : 0.84)
     ctx.fillStyle = midColor
     traceCrescent(0.84, 0)
     ctx.fill()
 
     // Layer 3: White-hot razor-sharp cutting edge along outer crescent
-    ctx.globalAlpha = lifeRatio * 0.96
+    ctx.globalAlpha = lifeRatio * 0.98
     ctx.fillStyle = coreColor
     traceCrescent(0.28, 1)
     ctx.fill()
 
+    // Extra blazing golden inner shockwave arc for evolved Tiger Fists (伏虎金罡拳)!
+    if (isTigerFists) {
+      ctx.globalAlpha = lifeRatio * 0.82
+      ctx.strokeStyle = '#ffcf48'
+      ctx.lineWidth = 4.5 * lifeRatio + 1.5
+      ctx.beginPath()
+      ctx.arc(0, 0, outerBase * 0.72, startAng + 0.12, startAng + arcSpan - 0.12)
+      ctx.stroke()
+    }
+
     ctx.restore()
   }
 
-  private drawOrbitingBlades(ctx: CanvasRenderingContext2D, state: GameState): void {
+  private drawOrbitingBlades(ctx: CanvasRenderingContext2D, state: GameState, reducedMotion: boolean): void {
     const bladeLevel = state.weaponLevels['spinning-bamboo-blade'] ?? 0
     if (bladeLevel <= 0) return
-    const bladeCount = bladeLevel >= 5 ? 3 : bladeLevel >= 3 ? 2 : 1
-    const radius = 58 + bladeLevel * 5
+    const evolved = Boolean(state.evolvedWeapons?.['spinning-bamboo-blade'])
+    const bladeCount = evolved ? 5 : bladeLevel >= 5 ? 3 : bladeLevel >= 3 ? 2 : 1
+    const radius = (evolved ? 72 : 58) + bladeLevel * 5
     const sprite = this.getSprite('weapons/spinning-bamboo-blade.png')
     const px = state.player.x
     const py = state.player.y - 24
 
+    // Evolved Wind-Lightning Formation (万竹风雷阵): swirling wind ring + crackling cyan-gold energy arcs linking all 5 blades!
+    if (evolved) {
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.strokeStyle = 'rgba(116, 250, 206, 0.28)'
+      ctx.lineWidth = 10
+      ctx.beginPath()
+      ctx.arc(px, py, radius, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.strokeStyle = 'rgba(255, 224, 102, 0.52)'
+      ctx.lineWidth = 2.4
+      ctx.setLineDash([18, 14])
+      ctx.lineDashOffset = reducedMotion ? 0 : -state.time * 90
+      ctx.beginPath()
+      ctx.arc(px, py, radius + 6, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.setLineDash([])
+
+      // Crackling pentagram arcs between adjacent blades
+      for (let i = 0; i < bladeCount; i += 1) {
+        const a1 = state.time * 5.8 + (i * Math.PI * 2) / bladeCount
+        const a2 = state.time * 5.8 + ((i + 1) * Math.PI * 2) / bladeCount
+        const x1 = px + Math.cos(a1) * radius
+        const y1 = py + Math.sin(a1) * radius
+        const x2 = px + Math.cos(a2) * radius
+        const y2 = py + Math.sin(a2) * radius
+        const mx = (x1 + x2) * 0.5 + (reducedMotion ? 0 : Math.sin(state.time * 28 + i * 2.3) * 8)
+        const my = (y1 + y2) * 0.5 + (reducedMotion ? 0 : Math.cos(state.time * 26 + i * 1.9) * 8)
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(110, 248, 255, 0.72)' : 'rgba(255, 228, 102, 0.72)'
+        ctx.lineWidth = 2.4
+        ctx.beginPath()
+        ctx.moveTo(x1, y1)
+        ctx.lineTo(mx, my)
+        ctx.lineTo(x2, y2)
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+
     for (let i = 0; i < bladeCount; i += 1) {
-      const ang = state.time * 5.4 + (i * Math.PI * 2) / bladeCount
+      const ang = state.time * (evolved ? 5.8 : 5.4) + (i * Math.PI * 2) / bladeCount
       const bx = px + Math.cos(ang) * radius
       const by = py + Math.sin(ang) * radius
 
-      // Luminous jade motion arc trailing behind each spinning blade
+      // Luminous jade/gold motion arc trailing behind each spinning blade
       ctx.save()
       ctx.globalCompositeOperation = 'lighter'
-      ctx.strokeStyle = 'rgba(130, 245, 146, 0.56)'
-      ctx.lineWidth = 6
+      ctx.strokeStyle = evolved ? 'rgba(255, 224, 96, 0.72)' : 'rgba(130, 245, 146, 0.56)'
+      ctx.lineWidth = evolved ? 7.5 : 6
       ctx.lineCap = 'round'
       ctx.beginPath()
       ctx.arc(px, py, radius, ang - 0.72, ang - 0.06)
       ctx.stroke()
+      if (evolved) {
+        const bg = ctx.createRadialGradient(bx, by, 2, bx, by, 26)
+        bg.addColorStop(0, 'rgba(255, 242, 168, 0.55)')
+        bg.addColorStop(1, 'rgba(102, 248, 188, 0)')
+        ctx.fillStyle = bg
+        ctx.beginPath()
+        ctx.arc(bx, by, 26, 0, Math.PI * 2)
+        ctx.fill()
+      }
       ctx.restore()
 
       ctx.save()
       ctx.translate(bx, by)
       ctx.rotate(ang + state.time * 14)
+      const sz = evolved ? 48 : 44
       if (sprite.loaded) {
-        ctx.drawImage(sprite.img, -22, -22, 44, 44)
+        ctx.drawImage(sprite.img, -sz * 0.5, -sz * 0.5, sz, sz)
       } else {
-        ctx.fillStyle = '#8ef588'
+        ctx.fillStyle = evolved ? '#ffe46b' : '#8ef588'
         ctx.fillRect(-16, -4, 32, 8)
       }
       ctx.restore()
@@ -2423,28 +4156,57 @@ export class BattleRenderer2D {
     const px = proj.x
     const py = proj.y - 22
 
+    const isThunderRocket = proj.kind === 'thunder-firecracker'
+    const isPierceBolt = proj.kind === 'pierce-bolt'
+
     ctx.save()
     // Glowing tapered motion trail behind projectile
-    const trailLen = proj.kind === 'bolt' ? 42 : proj.kind === 'leaf' ? 36 : 26
+    const trailLen = isPierceBolt ? 76 : isThunderRocket ? 52 : proj.kind === 'bolt' ? 42 : proj.kind === 'leaf' ? 36 : 26
     const trailGrad = ctx.createLinearGradient(px, py, px - nx * trailLen, py - ny * trailLen)
-    const glowHex = proj.critical
-      ? 'rgba(255, 224, 102, 0.86)'
-      : proj.kind === 'firecracker'
-        ? 'rgba(255, 104, 62, 0.84)'
-        : proj.kind === 'bolt'
-          ? 'rgba(255, 214, 102, 0.85)'
-          : 'rgba(102, 245, 166, 0.85)'
+    const glowHex = isPierceBolt
+      ? 'rgba(108, 248, 255, 0.94)'
+      : isThunderRocket
+        ? 'rgba(255, 198, 62, 0.92)'
+        : proj.critical
+          ? 'rgba(255, 224, 102, 0.86)'
+          : proj.kind === 'firecracker'
+            ? 'rgba(255, 104, 62, 0.84)'
+            : proj.kind === 'bolt'
+              ? 'rgba(255, 214, 102, 0.85)'
+              : 'rgba(102, 245, 166, 0.85)'
     trailGrad.addColorStop(0, glowHex)
     trailGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
 
     ctx.globalCompositeOperation = 'lighter'
     ctx.strokeStyle = trailGrad
-    ctx.lineWidth = proj.critical ? 8 : 6
+    ctx.lineWidth = isPierceBolt ? 9 : isThunderRocket ? 11 : proj.critical ? 8 : 6
     ctx.lineCap = 'round'
     ctx.beginPath()
     ctx.moveTo(px, py)
     ctx.lineTo(px - nx * trailLen, py - ny * trailLen)
     ctx.stroke()
+
+    // Laser-sharp inner core streak for evolved piercing crossbow bolt
+    if (isPierceBolt) {
+      ctx.strokeStyle = 'rgba(255, 248, 196, 0.92)'
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      ctx.moveTo(px, py)
+      ctx.lineTo(px - nx * trailLen * 0.85, py - ny * trailLen * 0.85)
+      ctx.stroke()
+    } else if (isThunderRocket) {
+      // Jagged violet-gold electric spark trail behind thunder rocket
+      ctx.strokeStyle = 'rgba(182, 246, 255, 0.88)'
+      ctx.lineWidth = 2.4
+      ctx.beginPath()
+      ctx.moveTo(px, py)
+      for (let i = 1; i <= 3; i += 1) {
+        const back = i * 14
+        const perp = Math.sin(state.time * 48 + proj.id * 3 + i * 2.1) * 7
+        ctx.lineTo(px - nx * back - ny * perp, py - ny * back + nx * perp)
+      }
+      ctx.stroke()
+    }
     ctx.restore()
 
     ctx.save()
@@ -2465,6 +4227,25 @@ export class BattleRenderer2D {
         ctx.ellipse(0, 0, 12, 5, 0, 0, Math.PI * 2)
         ctx.fill()
       }
+    } else if (isThunderRocket) {
+      // Blazing golden-crimson thunder rocket (九天惊雷炮)
+      ctx.rotate(ang)
+      ctx.fillStyle = '#c8262e'
+      ctx.strokeStyle = '#ffe066'
+      ctx.lineWidth = 2.6
+      fillRoundedRect(ctx, -15, -7.5, 28, 15, 5)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#ffd84d'
+      ctx.fillRect(-6, -7, 4.5, 14)
+      ctx.fillRect(3, -7, 4.5, 14)
+      ctx.beginPath()
+      ctx.moveTo(13, -6)
+      ctx.lineTo(22, 0)
+      ctx.lineTo(13, 6)
+      ctx.closePath()
+      ctx.fillStyle = '#fff5b8'
+      ctx.fill()
     } else if (proj.kind === 'firecracker') {
       ctx.rotate(ang + state.time * 12)
       ctx.fillStyle = '#e83e2e'
@@ -2476,6 +4257,27 @@ export class BattleRenderer2D {
       ctx.fillStyle = '#fff5b8'
       ctx.beginPath()
       ctx.arc(-11, 0, 3.8, 0, Math.PI * 2)
+      ctx.fill()
+    } else if (isPierceBolt) {
+      // Bright cyan-gold elongated piercing bolt (诸葛连珠神机)
+      ctx.rotate(ang)
+      ctx.fillStyle = '#72f8ff'
+      ctx.strokeStyle = '#ffe478'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(22, 0)
+      ctx.lineTo(-14, -5.5)
+      ctx.lineTo(-8, 0)
+      ctx.lineTo(-14, 5.5)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#ffffff'
+      ctx.beginPath()
+      ctx.moveTo(18, 0)
+      ctx.lineTo(-4, -2)
+      ctx.lineTo(-4, 2)
+      ctx.closePath()
       ctx.fill()
     } else {
       // Crossbow bolt
@@ -2576,6 +4378,7 @@ export class BattleRenderer2D {
         const prog = clamp(1 - eff.life / maxL, 0, 1)
         const r = Math.max(24, eff.value) * (0.45 + prog * 0.65)
         const alpha = 1 - prog
+        const isThunderBlast = eff.kind === 'firecracker-blast' && Boolean(state.evolvedWeapons?.['firecracker-launcher'])
         ctx.save()
         ctx.globalCompositeOperation = 'lighter'
         const g = ctx.createRadialGradient(eff.x, eff.y, 4, eff.x, eff.y, r)
@@ -2583,6 +4386,11 @@ export class BattleRenderer2D {
           g.addColorStop(0, `rgba(255, 244, 178, ${(alpha * 0.72).toFixed(3)})`)
           g.addColorStop(0.55, `rgba(255, 166, 48, ${(alpha * 0.44).toFixed(3)})`)
           g.addColorStop(1, 'rgba(255, 92, 24, 0)')
+        } else if (isThunderBlast) {
+          g.addColorStop(0, `rgba(255, 252, 214, ${(alpha * 0.88).toFixed(3)})`)
+          g.addColorStop(0.45, `rgba(255, 168, 42, ${(alpha * 0.62).toFixed(3)})`)
+          g.addColorStop(0.78, `rgba(134, 218, 255, ${(alpha * 0.4).toFixed(3)})`)
+          g.addColorStop(1, 'rgba(130, 82, 255, 0)')
         } else {
           g.addColorStop(0, `rgba(255, 236, 152, ${(alpha * 0.75).toFixed(3)})`)
           g.addColorStop(0.5, `rgba(255, 92, 46, ${(alpha * 0.5).toFixed(3)})`)
@@ -2592,6 +4400,23 @@ export class BattleRenderer2D {
         ctx.beginPath()
         ctx.arc(eff.x, eff.y, r, 0, Math.PI * 2)
         ctx.fill()
+        if (isThunderBlast) {
+          ctx.strokeStyle = `rgba(164, 244, 255, ${(alpha * 0.92).toFixed(3)})`
+          ctx.lineWidth = 4.2 * alpha + 1.2
+          ctx.beginPath()
+          ctx.arc(eff.x, eff.y, r * 0.94, 0, Math.PI * 2)
+          ctx.stroke()
+          ctx.strokeStyle = `rgba(255, 236, 128, ${(alpha * 0.85).toFixed(3)})`
+          ctx.lineWidth = 2.6 * alpha + 0.8
+          ctx.beginPath()
+          for (let i = 0; i < 6; i += 1) {
+            const a = eff.id * 0.7 + (i * Math.PI) / 3
+            ctx.moveTo(eff.x + Math.cos(a) * r * 0.28, eff.y + Math.sin(a) * r * 0.28)
+            ctx.lineTo(eff.x + Math.cos(a + 0.16) * r * 0.62, eff.y + Math.sin(a + 0.16) * r * 0.62)
+            ctx.lineTo(eff.x + Math.cos(a - 0.06) * r * 1.05, eff.y + Math.sin(a - 0.06) * r * 1.05)
+          }
+          ctx.stroke()
+        }
         ctx.restore()
       } else if (eff.kind === 'taiji-wave' || eff.kind === 'boss-summon' || eff.kind === 'dash-burst') {
         const maxL = eff.kind === 'boss-summon' ? 0.7 : 0.4
@@ -2619,6 +4444,211 @@ export class BattleRenderer2D {
         ctx.lineWidth = 3
         ctx.beginPath()
         ctx.arc(0, 0, 16 + (1 - ratio) * 14, eff.angle - 0.7, eff.angle + 0.7)
+        ctx.stroke()
+        ctx.restore()
+      } else if (eff.kind === 'player-hit') {
+        // Directional crisp crimson hurt arc pointing straight toward attacker angle!
+        const ratio = clamp(eff.life / 0.45, 0, 1)
+        const rad = 58 + (1 - ratio) * 12
+        ctx.save()
+        ctx.translate(state.player.x, state.player.y - 24)
+        ctx.globalAlpha = ratio * 0.94
+        ctx.strokeStyle = '#ff2e48'
+        ctx.lineWidth = 7 * ratio + 2.5
+        ctx.lineCap = 'round'
+        ctx.beginPath()
+        ctx.arc(0, 0, rad, eff.angle - 0.72, eff.angle + 0.72)
+        ctx.stroke()
+        ctx.strokeStyle = '#ffe0e4'
+        ctx.lineWidth = 2.5 * ratio
+        ctx.beginPath()
+        ctx.arc(0, 0, rad + 1, eff.angle - 0.56, eff.angle + 0.56)
+        ctx.stroke()
+        // Sharp directional chevron pointer toward attacker
+        const tipX = Math.cos(eff.angle) * (rad + 14)
+        const tipY = Math.sin(eff.angle) * (rad + 14)
+        const sideL = eff.angle - 0.16
+        const sideR = eff.angle + 0.16
+        ctx.fillStyle = '#ff384e'
+        ctx.beginPath()
+        ctx.moveTo(tipX, tipY)
+        ctx.lineTo(Math.cos(sideL) * (rad + 2), Math.sin(sideL) * (rad + 2))
+        ctx.lineTo(Math.cos(sideR) * (rad + 2), Math.sin(sideR) * (rad + 2))
+        ctx.closePath()
+        ctx.fill()
+        ctx.restore()
+      } else if (eff.kind === 'thunder-smite') {
+        // Vertical jagged lightning bolt descending from sky onto struck enemy!
+        const ratio = clamp(eff.life / 0.45, 0, 1)
+        const topY = eff.y - 520
+        const segs = 9
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+
+        const buildBolt = () => {
+          ctx.beginPath()
+          ctx.moveTo(eff.x, topY)
+          for (let i = 1; i < segs; i += 1) {
+            const t = i / segs
+            const jx = eff.x + Math.sin(eff.id * 5.7 + i * 3.1 + Math.floor(state.time * 24)) * (26 - t * 8)
+            const jy = lerp(topY, eff.y - 12, t)
+            ctx.lineTo(jx, jy)
+          }
+          ctx.lineTo(eff.x, eff.y - 8)
+        }
+
+        ctx.strokeStyle = `rgba(110, 232, 255, ${(ratio * 0.92).toFixed(3)})`
+        ctx.lineWidth = 10 * ratio + 3
+        ctx.lineJoin = 'round'
+        buildBolt()
+        ctx.stroke()
+
+        ctx.strokeStyle = `rgba(255, 248, 210, ${ratio.toFixed(3)})`
+        ctx.lineWidth = 4 * ratio + 1
+        buildBolt()
+        ctx.stroke()
+
+        // Forked micro-branches
+        ctx.strokeStyle = `rgba(164, 246, 255, ${(ratio * 0.72).toFixed(3)})`
+        ctx.lineWidth = 2.4 * ratio + 0.8
+        ctx.beginPath()
+        ctx.moveTo(eff.x + 8, eff.y - 240)
+        ctx.lineTo(eff.x + 42, eff.y - 175)
+        ctx.lineTo(eff.x + 56, eff.y - 128)
+        ctx.moveTo(eff.x - 10, eff.y - 165)
+        ctx.lineTo(eff.x - 44, eff.y - 108)
+        ctx.stroke()
+
+        // Impact ground flare
+        const ig = ctx.createRadialGradient(eff.x, eff.y - 6, 4, eff.x, eff.y - 6, 56)
+        ig.addColorStop(0, `rgba(255, 252, 218, ${(ratio * 0.9).toFixed(3)})`)
+        ig.addColorStop(0.5, `rgba(116, 234, 255, ${(ratio * 0.55).toFixed(3)})`)
+        ig.addColorStop(1, 'rgba(92, 180, 255, 0)')
+        ctx.fillStyle = ig
+        ctx.beginPath()
+        ctx.arc(eff.x, eff.y - 6, 56, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+      } else if (eff.kind === 'heal-pulse') {
+        // Expanding soothing jade ring + rising `+` healing runes!
+        const prog = clamp(1 - eff.life / 0.56, 0, 1)
+        const alpha = 1 - prog
+        const r = Math.max(40, eff.value || 120) * (0.28 + prog * 0.76)
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.translate(eff.x, eff.y)
+        ctx.scale(1, 0.72)
+        ctx.strokeStyle = `rgba(92, 250, 168, ${(alpha * 0.88).toFixed(3)})`
+        ctx.lineWidth = 5 * alpha + 1.5
+        ctx.beginPath()
+        ctx.arc(0, 0, r, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.restore()
+
+        ctx.save()
+        ctx.fillStyle = '#92ffb8'
+        ctx.globalAlpha = alpha * 0.95
+        for (let i = 0; i < 6; i += 1) {
+          const a = (i / 6) * Math.PI * 2 + eff.id * 0.4
+          const rx = eff.x + Math.cos(a) * r * 0.58
+          const ry = eff.y - 12 - prog * 46 + Math.sin(a) * r * 0.36
+          const ps = 6 * (0.7 + alpha * 0.4)
+          ctx.fillRect(rx - ps * 0.25, ry - ps, ps * 0.5, ps * 2)
+          ctx.fillRect(rx - ps, ry - ps * 0.25, ps * 2, ps * 0.5)
+        }
+        ctx.restore()
+      } else if (eff.kind === 'poison-boom') {
+        const prog = clamp(1 - eff.life / 0.44, 0, 1)
+        const alpha = 1 - prog
+        const r = Math.max(48, eff.value || 110) * (0.38 + prog * 0.68)
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        const g = ctx.createRadialGradient(eff.x, eff.y, 4, eff.x, eff.y, r)
+        g.addColorStop(0, `rgba(255, 168, 240, ${(alpha * 0.8).toFixed(3)})`)
+        g.addColorStop(0.55, `rgba(196, 36, 152, ${(alpha * 0.56).toFixed(3)})`)
+        g.addColorStop(1, 'rgba(112, 16, 108, 0)')
+        ctx.fillStyle = g
+        ctx.beginPath()
+        ctx.arc(eff.x, eff.y, r, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = `rgba(255, 92, 188, ${(alpha * 0.92).toFixed(3)})`
+        ctx.lineWidth = 4.5 * alpha + 1.2
+        ctx.beginPath()
+        ctx.arc(eff.x, eff.y, r * 0.95, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.restore()
+      } else if (eff.kind === 'prop-break') {
+        const prog = clamp(1 - eff.life / 0.36, 0, 1)
+        const alpha = 1 - prog
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.strokeStyle = `rgba(136, 248, 212, ${(alpha * 0.85).toFixed(3)})`
+        ctx.lineWidth = 4 * alpha + 1
+        ctx.beginPath()
+        ctx.arc(eff.x, eff.y, 16 + prog * 54, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.restore()
+      } else if (eff.kind === 'enemy-split') {
+        const prog = clamp(1 - eff.life / 0.38, 0, 1)
+        const alpha = 1 - prog
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        for (let i = -1; i <= 1; i += 2) {
+          ctx.strokeStyle = i < 0 ? `rgba(242, 118, 255, ${alpha.toFixed(3)})` : `rgba(102, 248, 178, ${alpha.toFixed(3)})`
+          ctx.lineWidth = 3.5 * alpha + 1
+          ctx.beginPath()
+          ctx.arc(eff.x + i * prog * 28, eff.y - 18, 12 + prog * 22, 0, Math.PI * 2)
+          ctx.stroke()
+        }
+        ctx.restore()
+      } else if (eff.kind === 'chest-drop') {
+        const prog = clamp(1 - eff.life / 0.5, 0, 1)
+        const alpha = 1 - prog
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.strokeStyle = `rgba(255, 224, 96, ${(alpha * 0.92).toFixed(3)})`
+        ctx.lineWidth = 5 * alpha + 1.5
+        ctx.beginPath()
+        ctx.arc(eff.x, eff.y, 14 + prog * 68, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.restore()
+      } else if (eff.kind === 'evolved-crit') {
+        const ratio = clamp(eff.life / 0.34, 0, 1)
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.translate(eff.x, eff.y - 24)
+        ctx.rotate(eff.angle)
+        ctx.fillStyle = `rgba(255, 232, 108, ${(ratio * 0.88).toFixed(3)})`
+        const len = 42 + (1 - ratio) * 32
+        ctx.beginPath()
+        ctx.moveTo(len, 0)
+        ctx.lineTo(0, 9 * ratio)
+        ctx.lineTo(-len * 0.65, 0)
+        ctx.lineTo(0, -9 * ratio)
+        ctx.closePath()
+        ctx.fill()
+        ctx.restore()
+      } else if (eff.kind === 'magnet-burst') {
+        const prog = clamp(1 - eff.life / 0.58, 0, 1)
+        const alpha = 1 - prog
+        const r = lerp(240, 26, prog)
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.strokeStyle = `rgba(92, 248, 232, ${(alpha * 0.9).toFixed(3)})`
+        ctx.lineWidth = 5.5 * alpha + 1.5
+        ctx.beginPath()
+        ctx.arc(eff.x, eff.y, r, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.restore()
+      } else if (eff.kind === 'weapon-evolve') {
+        const prog = clamp(1 - eff.life / 0.72, 0, 1)
+        const alpha = 1 - prog
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.strokeStyle = `rgba(255, 224, 96, ${(alpha * 0.95).toFixed(3)})`
+        ctx.lineWidth = 8 * alpha + 2
+        ctx.beginPath()
+        ctx.arc(eff.x, eff.y - 16, 22 + prog * 116, 0, Math.PI * 2)
         ctx.stroke()
         ctx.restore()
       }
@@ -2656,6 +4686,14 @@ export class BattleRenderer2D {
         ctx.beginPath()
         ctx.ellipse(0, 0, sz * 1.25, sz * 0.45, 0, 0, Math.PI * 2)
         ctx.fill()
+      } else if (p.shape === 'ink') {
+        // Calligraphic tapered ink droplet
+        ctx.beginPath()
+        ctx.moveTo(sz * 1.25, 0)
+        ctx.quadraticCurveTo(0, -sz * 0.65, -sz * 0.85, 0)
+        ctx.quadraticCurveTo(0, sz * 0.65, sz * 1.25, 0)
+        ctx.closePath()
+        ctx.fill()
       } else {
         ctx.beginPath()
         ctx.moveTo(0, -sz * 1.2)
@@ -2670,25 +4708,47 @@ export class BattleRenderer2D {
   }
 
   private drawLevelUpPillar(ctx: CanvasRenderingContext2D): void {
-    if (this.levelUpPillarLife <= 0) return
-    const ratio = clamp(this.levelUpPillarLife / 0.68, 0, 1)
-    const beamW = (52 + (1 - ratio) * 44) * 2
-    ctx.save()
-    ctx.globalCompositeOperation = 'lighter'
-    const g = ctx.createLinearGradient(
-      this.levelUpPillarX - beamW * 0.5,
-      this.levelUpPillarY,
-      this.levelUpPillarX + beamW * 0.5,
-      this.levelUpPillarY,
-    )
-    g.addColorStop(0, 'rgba(255, 224, 112, 0)')
-    g.addColorStop(0.3, `rgba(134, 245, 176, ${(ratio * 0.32).toFixed(3)})`)
-    g.addColorStop(0.5, `rgba(255, 246, 186, ${(ratio * 0.62).toFixed(3)})`)
-    g.addColorStop(0.7, `rgba(134, 245, 176, ${(ratio * 0.32).toFixed(3)})`)
-    g.addColorStop(1, 'rgba(255, 224, 112, 0)')
-    ctx.fillStyle = g
-    ctx.fillRect(this.levelUpPillarX - beamW * 0.5, this.levelUpPillarY - 620, beamW, 635)
-    ctx.restore()
+    if (this.levelUpPillarLife > 0) {
+      const ratio = clamp(this.levelUpPillarLife / 0.68, 0, 1)
+      const beamW = (52 + (1 - ratio) * 44) * 2
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      const g = ctx.createLinearGradient(
+        this.levelUpPillarX - beamW * 0.5,
+        this.levelUpPillarY,
+        this.levelUpPillarX + beamW * 0.5,
+        this.levelUpPillarY,
+      )
+      g.addColorStop(0, 'rgba(255, 224, 112, 0)')
+      g.addColorStop(0.3, `rgba(134, 245, 176, ${(ratio * 0.32).toFixed(3)})`)
+      g.addColorStop(0.5, `rgba(255, 246, 186, ${(ratio * 0.62).toFixed(3)})`)
+      g.addColorStop(0.7, `rgba(134, 245, 176, ${(ratio * 0.32).toFixed(3)})`)
+      g.addColorStop(1, 'rgba(255, 224, 112, 0)')
+      ctx.fillStyle = g
+      ctx.fillRect(this.levelUpPillarX - beamW * 0.5, this.levelUpPillarY - 620, beamW, 635)
+      ctx.restore()
+    }
+
+    if (this.evolutionAuraLife > 0) {
+      const ratio = clamp(this.evolutionAuraLife / 0.95, 0, 1)
+      const beamW = (68 + (1 - ratio) * 62) * 2
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      const g = ctx.createLinearGradient(
+        this.evolutionAuraX - beamW * 0.5,
+        this.evolutionAuraY,
+        this.evolutionAuraX + beamW * 0.5,
+        this.evolutionAuraY,
+      )
+      g.addColorStop(0, 'rgba(255, 198, 48, 0)')
+      g.addColorStop(0.28, `rgba(255, 218, 86, ${(ratio * 0.42).toFixed(3)})`)
+      g.addColorStop(0.5, `rgba(255, 252, 224, ${(ratio * 0.78).toFixed(3)})`)
+      g.addColorStop(0.72, `rgba(116, 248, 196, ${(ratio * 0.42).toFixed(3)})`)
+      g.addColorStop(1, 'rgba(255, 198, 48, 0)')
+      ctx.fillStyle = g
+      ctx.fillRect(this.evolutionAuraX - beamW * 0.5, this.evolutionAuraY - 680, beamW, 700)
+      ctx.restore()
+    }
   }
 
   private drawAmbientNature(ctx: CanvasRenderingContext2D, time: number, reducedMotion: boolean): void {
@@ -2730,7 +4790,13 @@ export class BattleRenderer2D {
     ctx.restore()
   }
 
-  private drawAtmosphereOverlay(ctx: CanvasRenderingContext2D, feverActive: boolean, time: number, reducedMotion: boolean): void {
+  private drawAtmosphereOverlay(
+    ctx: CanvasRenderingContext2D,
+    feverActive: boolean,
+    lowHp: boolean,
+    time: number,
+    reducedMotion: boolean,
+  ): void {
     const a = this.atmosphere
     ctx.save()
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
@@ -2773,21 +4839,76 @@ export class BattleRenderer2D {
     ctx.fillStyle = vig
     ctx.fillRect(0, 0, this.viewW, this.viewH)
 
-    // Subtle golden edge pulse during Momentum Fever Mode!
+    // Fever Dynamic Atmosphere: warm golden contrast lift + rising ember motes!
     if (feverActive) {
-      const fPulse = reducedMotion ? 0.16 : 0.14 + Math.sin(time * 7.5) * 0.05
+      const fPulse = reducedMotion ? 0.2 : 0.18 + Math.sin(time * 7.5) * 0.055
       ctx.globalCompositeOperation = 'lighter'
+      // Subtle center-lift warmth
+      ctx.fillStyle = 'rgba(255, 198, 72, 0.055)'
+      ctx.fillRect(0, 0, this.viewW, this.viewH)
+
       const fg = ctx.createRadialGradient(
         this.viewW * 0.5,
         this.viewH * 0.5,
-        Math.min(this.viewW, this.viewH) * 0.36,
+        Math.min(this.viewW, this.viewH) * 0.32,
         this.viewW * 0.5,
         this.viewH * 0.5,
         Math.max(this.viewW, this.viewH) * 0.68,
       )
       fg.addColorStop(0, 'rgba(255, 210, 72, 0)')
-      fg.addColorStop(1, `rgba(255, 202, 66, ${fPulse.toFixed(3)})`)
+      fg.addColorStop(1, `rgba(255, 196, 56, ${fPulse.toFixed(3)})`)
       ctx.fillStyle = fg
+      ctx.fillRect(0, 0, this.viewW, this.viewH)
+
+      if (!reducedMotion) {
+        for (const m of this.feverMotes) {
+          const yProgress = (m.yNorm - time * m.speed) % 1
+          const fy = (yProgress < 0 ? yProgress + 1 : yProgress) * this.viewH
+          const fx = m.xNorm * this.viewW + Math.sin(time * 2.4 + m.phase) * 18
+          const alpha = Math.sin((fy / this.viewH) * Math.PI) * 0.62
+          if (alpha <= 0.02) continue
+          ctx.globalAlpha = alpha
+          ctx.fillStyle = m.color
+          ctx.beginPath()
+          ctx.arc(fx, fy, m.size, 0, Math.PI * 2)
+          ctx.fill()
+        }
+        ctx.globalAlpha = 1
+      }
+      ctx.globalCompositeOperation = 'source-over'
+    }
+
+    // Low-HP Rhythmic Heartbeat Crimson Edge Vignette (respects reducedMotion)
+    if (lowHp) {
+      let beat = 0.24
+      if (!reducedMotion) {
+        const cycle = (time * 1.15) % 1
+        const lub = cycle < 0.14 ? Math.sin((cycle / 0.14) * Math.PI) : 0
+        const dub = cycle > 0.2 && cycle < 0.34 ? Math.sin(((cycle - 0.2) / 0.14) * Math.PI) * 0.65 : 0
+        beat = 0.16 + Math.max(lub, dub) * 0.24
+      }
+      const hpVig = ctx.createRadialGradient(
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.min(this.viewW, this.viewH) * 0.28,
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.max(this.viewW, this.viewH) * 0.68,
+      )
+      hpVig.addColorStop(0, 'rgba(200, 16, 28, 0)')
+      hpVig.addColorStop(1, `rgba(210, 22, 34, ${beat.toFixed(3)})`)
+      ctx.fillStyle = hpVig
+      ctx.fillRect(0, 0, this.viewW, this.viewH)
+    }
+
+    // Screen-space luminous white-gold Thunder Flash overlay
+    if (this.thunderFlashLife > 0) {
+      const ratio = clamp(this.thunderFlashLife / 0.28, 0, 1)
+      const peakAlpha = reducedMotion ? 0.12 : 0.36
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.fillStyle = `rgba(232, 248, 255, ${(ratio * ratio * peakAlpha).toFixed(3)})`
+      ctx.fillRect(0, 0, this.viewW, this.viewH)
+      ctx.fillStyle = `rgba(255, 228, 128, ${(ratio * peakAlpha * 0.45).toFixed(3)})`
       ctx.fillRect(0, 0, this.viewW, this.viewH)
     }
 
@@ -2801,7 +4922,7 @@ export class BattleRenderer2D {
         ft.age += safeDt
         ft.wx += ft.vx * safeDt
         ft.wy += ft.vy * safeDt
-        ft.vy += 220 * safeDt
+        ft.vy += (ft.tier === 'heal' ? 110 : 220) * safeDt
       }
       if (ft.age >= ft.maxAge) {
         ft.el.remove()
@@ -2811,10 +4932,11 @@ export class BattleRenderer2D {
       const px = this.worldToScreenX(ft.wx)
       const py = this.worldToScreenY(ft.wy)
       const alpha = clamp((1 - ft.age / ft.maxAge) * 2.2, 0, 1)
+      const peakScale = ft.tier === 'evolved' ? 1.42 : ft.tier === 'thunder' ? 1.32 : ft.isCrit ? 1.24 : 1.12
       const pop =
         ft.age < 0.08
-          ? 0.7 + (ft.age / 0.08) * (ft.isCrit ? 0.54 : 0.42)
-          : Math.max(1, (ft.isCrit ? 1.24 : 1.12) - (ft.age - 0.08) * 0.62)
+          ? 0.7 + (ft.age / 0.08) * (peakScale - 0.7)
+          : Math.max(1, peakScale - (ft.age - 0.08) * 0.62)
       ft.el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%) scale(${pop.toFixed(2)})`
       ft.el.style.opacity = alpha.toFixed(2)
     }
@@ -2859,11 +4981,18 @@ export class BattleRenderer2D {
     for (const turret of state.turrets) {
       this.renderQueue.push({ kind: 'turret', y: turret.y, turret })
     }
+    for (const prop of state.props ?? []) {
+      this.renderQueue.push({ kind: 'prop', y: prop.y, prop })
+    }
+    for (const chest of state.chests ?? []) {
+      this.renderQueue.push({ kind: 'chest', y: chest.y, chest })
+    }
     for (const lantern of LANTERN_POSITIONS) {
       this.renderQueue.push({ kind: 'lantern', y: lantern.y, lantern })
     }
     this.renderQueue.sort((a, b) => a.y - b.y)
 
+    const turretEvolved = Boolean(state.evolvedWeapons?.['bamboo-crossbow-turret'])
     for (const item of this.renderQueue) {
       switch (item.kind) {
         case 'hero':
@@ -2876,7 +5005,13 @@ export class BattleRenderer2D {
           this.drawDrop(ctx, item.drop, state.time, opts.reducedMotion)
           break
         case 'turret':
-          this.drawTurret(ctx, item.turret, state.time)
+          this.drawTurret(ctx, item.turret, state.time, turretEvolved, opts.reducedMotion)
+          break
+        case 'prop':
+          this.drawArenaProp(ctx, item.prop, state.time, opts.reducedMotion)
+          break
+        case 'chest':
+          this.drawChest(ctx, item.chest, state.time, opts.reducedMotion)
           break
         case 'lantern':
           this.drawLantern(ctx, item.lantern, state.time, opts.reducedMotion)
@@ -2888,7 +5023,7 @@ export class BattleRenderer2D {
     for (const atk of state.attacks) {
       this.drawMeleeSlashRibbon(ctx, atk)
     }
-    this.drawOrbitingBlades(ctx, state)
+    this.drawOrbitingBlades(ctx, state, opts.reducedMotion)
     for (const proj of state.playerProjectiles) {
       this.drawPlayerProjectile(ctx, proj, state)
     }
@@ -2903,8 +5038,8 @@ export class BattleRenderer2D {
 
     ctx.restore()
 
-    // 8. Screen-space dynamic wave atmospheric tint + Fever radiance overlay
-    this.drawAtmosphereOverlay(ctx, Boolean(opts.feverActive), state.time, opts.reducedMotion)
+    // 8. Screen-space dynamic wave atmospheric tint + Fever radiance + Low-HP heartbeat + Thunder flash
+    this.drawAtmosphereOverlay(ctx, Boolean(opts.feverActive), Boolean(opts.lowHp), state.time, opts.reducedMotion)
 
     // 9. Retina-crisp DOM floating damage numbers projected from world coordinates
     this.updateFloatingTexts(safeDt, opts.battleActive)
