@@ -35,6 +35,9 @@ export interface EnemyRig {
   affixSplitterOrbs?: THREE.Group
   bossAnticipationRing?: THREE.Mesh
   bomberCapMat?: THREE.MeshStandardMaterial
+  sackPivot?: THREE.Object3D
+  treasureAuraRing?: THREE.Mesh
+  whiskerPivots?: THREE.Object3D[]
   materials: THREE.MeshStandardMaterial[]
   baseEmissive: Array<{ hex: number; intensity: number }>
   hitTintActive: boolean
@@ -362,6 +365,9 @@ export function buildEnemyRig(
   let affixSplitterOrbs: THREE.Group | undefined
   let bossAnticipationRing: THREE.Mesh | undefined
   let bomberCapMat: THREE.MeshStandardMaterial | undefined
+  let sackPivot: THREE.Object3D | undefined
+  let treasureAuraRing: THREE.Mesh | undefined
+  let whiskerPivots: THREE.Object3D[] | undefined
   const resolvedBossVariant: BossVariant | undefined = kind === 'boss' ? (bossVariant ?? 'bamboo-giant') : undefined
 
   const addMat: AddMatFn = (params) => {
@@ -383,9 +389,11 @@ export function buildEnemyRig(
           ? 2.2
           : kind === 'thunder-puppet' || kind === 'storm-crane'
             ? 1.95
-            : kind === 'bomber' || kind === 'healer' || kind === 'wisp-lantern' || kind === 'blood-crow'
-              ? 1.72
-              : 1.62
+            : kind === 'treasure-goblin'
+              ? 1.88
+              : kind === 'bomber' || kind === 'healer' || kind === 'wisp-lantern' || kind === 'blood-crow'
+                ? 1.72
+                : 1.62
   const contactShadow = new THREE.Mesh(
     new THREE.PlaneGeometry(shadowSize, shadowSize),
     new THREE.MeshBasicMaterial({
@@ -2237,6 +2245,375 @@ export function buildEnemyRig(
     }
     bodyPivot.add(orbOrbit)
     orbitGroup = orbOrbit
+  } else if (kind === 'treasure-goblin') {
+    // 聚宝灵鼠 — Plump Golden-Tan Spirit Mouse in Festive Crimson-Gold Mandarin Cap Carrying a HUGE Overflowing Treasure Sack!
+    const furMat = addMat({
+      color: 0xe8b45c,
+      roughness: 0.46,
+      metalness: 0.06,
+      rimColor: 0xfff0aa,
+      rimStrength: 0.54,
+    })
+    const bellyMat = addMat({
+      color: 0xfff1cf,
+      roughness: 0.54,
+      rimColor: 0xfff8e0,
+      rimStrength: 0.34,
+    })
+    const pinkEarMat = addMat({
+      color: 0xff8ea6,
+      emissive: 0x6b1e34,
+      emissiveIntensity: 0.2,
+      roughness: 0.42,
+    })
+    const rubyEyeMat = addMat({
+      color: 0xff4632,
+      emissive: 0xff9218,
+      emissiveIntensity: 1.85,
+      roughness: 0.1,
+      rimColor: 0xfff5c0,
+      rimStrength: 0.65,
+    })
+    const eyeSparkMat = addMat({
+      color: 0xffffff,
+      emissive: 0xfff8dc,
+      emissiveIntensity: 1.4,
+      roughness: 0.08,
+    })
+    const crimsonCapMat = addMat({
+      color: 0xd92226,
+      emissive: 0x610b0e,
+      emissiveIntensity: 0.34,
+      roughness: 0.32,
+      metalness: 0.16,
+      rimColor: 0xffa88a,
+      rimStrength: 0.46,
+    })
+    const imperialGoldMat = addMat({
+      color: 0xffd646,
+      emissive: 0x9e6608,
+      emissiveIntensity: 0.65,
+      roughness: 0.16,
+      metalness: 0.88,
+      rimColor: 0xfff9c4,
+      rimStrength: 0.68,
+    })
+    const copperCoinMat = addMat({
+      color: 0xf4a036,
+      emissive: 0x8a4208,
+      emissiveIntensity: 0.52,
+      roughness: 0.22,
+      metalness: 0.84,
+      rimColor: 0xffe69c,
+      rimStrength: 0.52,
+    })
+    const sackMat = addMat({
+      color: 0xab6b26,
+      emissive: 0x422206,
+      emissiveIntensity: 0.28,
+      roughness: 0.58,
+      metalness: 0.08,
+      rimColor: 0xffda84,
+      rimStrength: 0.46,
+    })
+    const ropeMat = addMat({
+      color: 0xe63628,
+      emissive: 0x5c100a,
+      emissiveIntensity: 0.28,
+      roughness: 0.42,
+    })
+    const whiskerMat = addMat({
+      color: 0x2c1d14,
+      roughness: 0.52,
+    })
+    const pawMat = addMat({
+      color: 0xf2b59c,
+      roughness: 0.48,
+    })
+
+    // Pulsing Golden Spotlight Aura Ring on the ground underneath it (impossible to miss in combat!)
+    const auraRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffdc48,
+      transparent: true,
+      opacity: 0.86,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const auraRing = new THREE.Mesh(new THREE.RingGeometry(1.06, 1.38, 36), auraRingMat)
+    auraRing.rotation.x = -Math.PI / 2
+    auraRing.position.y = 0.056
+
+    const auraInnerPool = new THREE.Mesh(
+      new THREE.CircleGeometry(1.08, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xffc030,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    auraInnerPool.position.z = -0.004
+    auraRing.add(auraInnerPool)
+
+    const glintMat = new THREE.MeshBasicMaterial({
+      color: 0xfff4a8,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const glintGeo = new THREE.CircleGeometry(0.16, 4)
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i / 4) * Math.PI * 2
+      const diamond = new THREE.Mesh(glintGeo, glintMat)
+      diamond.position.set(Math.cos(a) * 1.32, Math.sin(a) * 1.32, 0.008)
+      diamond.rotation.z = a
+      auraRing.add(diamond)
+    }
+    root.add(auraRing)
+    treasureAuraRing = auraRing
+
+    // Plump round golden-tan spirit mouse torso + cream belly + crimson festive vest sash
+    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.45, 18, 14), furMat)
+    torso.scale.set(1.08, 0.94, 1.12)
+    torso.position.set(0, 0.54, 0.14)
+    torso.castShadow = true
+    bodyPivot.add(torso)
+
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 12), bellyMat)
+    belly.scale.set(1.0, 0.9, 0.88)
+    belly.position.set(0, 0.48, 0.34)
+    bodyPivot.add(belly)
+
+    // Crossed golden-leather treasure-sack straps across chest
+    for (const dir of [-1, 1]) {
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.58, 0.08), ropeMat)
+      strap.position.set(dir * 0.24, 0.64, 0.44)
+      strap.rotation.z = dir * 0.36
+      strap.rotation.x = 0.28
+      bodyPivot.add(strap)
+    }
+
+    // Chubby expressive mouse head, cute tapered snout, rosy nose & smiling bucktooth!
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.37, 18, 14), furMat)
+    head.scale.set(1.08, 0.92, 1.06)
+    head.position.set(0, 0.92, 0.5)
+    head.castShadow = true
+    bodyPivot.add(head)
+
+    const muzzle = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.3, 10), bellyMat)
+    muzzle.rotation.x = Math.PI * 0.5
+    muzzle.position.set(0, 0.84, 0.86)
+    bodyPivot.add(muzzle)
+
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), pinkEarMat)
+    nose.position.set(0, 0.86, 1.01)
+    bodyPivot.add(nose)
+
+    const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.085, 0.035), eyeSparkMat)
+    tooth.position.set(0, 0.74, 0.89)
+    bodyPivot.add(tooth)
+
+    // Round pink-lined mouse ears + sparkling ruby-gold eyes + twitching whiskers!
+    whiskerPivots = []
+    const outerEarGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.06, 16)
+    outerEarGeo.rotateX(Math.PI / 2)
+    const innerEarGeo = new THREE.CylinderGeometry(0.145, 0.145, 0.068, 14)
+    innerEarGeo.rotateX(Math.PI / 2)
+    const eyeGeo = new THREE.SphereGeometry(0.082, 12, 10)
+    const sparkGeo = new THREE.SphereGeometry(0.028, 8, 6)
+    const whiskerGeo = new THREE.CylinderGeometry(0.011, 0.008, 0.36, 5)
+    whiskerGeo.rotateZ(Math.PI / 2)
+
+    for (const dir of [-1, 1]) {
+      const earGroup = new THREE.Group()
+      earGroup.position.set(dir * 0.35, 1.18, 0.44)
+      earGroup.rotation.set(-0.18, dir * 0.34, -dir * 0.22)
+      const outerEar = new THREE.Mesh(outerEarGeo, furMat)
+      outerEar.castShadow = true
+      const innerEar = new THREE.Mesh(innerEarGeo, pinkEarMat)
+      innerEar.position.z = 0.012
+      earGroup.add(outerEar, innerEar)
+      bodyPivot.add(earGroup)
+
+      // Sparkling ruby-gold eyes with crisp white catchlights
+      const eye = new THREE.Mesh(eyeGeo, rubyEyeMat)
+      eye.position.set(dir * 0.17, 0.96, 0.8)
+      bodyPivot.add(eye)
+      const catchlight = new THREE.Mesh(sparkGeo, eyeSparkMat)
+      catchlight.position.set(dir * 0.145, 0.995, 0.865)
+      bodyPivot.add(catchlight)
+
+      // Twitching cheek whiskers (3 delicate strands per side!)
+      const wPivot = new THREE.Group()
+      wPivot.position.set(dir * 0.14, 0.84, 0.9)
+      for (let w = -1; w <= 1; w += 1) {
+        const strand = new THREE.Mesh(whiskerGeo, whiskerMat)
+        strand.position.set(dir * 0.17, w * 0.04, -0.02)
+        strand.rotation.z = dir * w * 0.22
+        strand.rotation.y = -dir * 0.18
+        wPivot.add(strand)
+      }
+      bodyPivot.add(wPivot)
+      whiskerPivots.push(wPivot)
+    }
+
+    // Festive Crimson Brocade Mandarin Cap (`瓜皮帽`) with Gold Rim & Crown Button Finial!
+    const capGroup = new THREE.Group()
+    capGroup.position.set(0, 1.15, 0.49)
+    capGroup.rotation.x = -0.1
+    const capDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      crimsonCapMat,
+    )
+    capDome.scale.set(1.06, 0.86, 1.06)
+    capDome.castShadow = true
+    const capRim = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.055, 8, 22), imperialGoldMat)
+    capRim.rotation.x = Math.PI / 2
+    capRim.position.y = 0.015
+    const capFrontCrest = new THREE.Mesh(new THREE.OctahedronGeometry(0.072, 0), imperialGoldMat)
+    capFrontCrest.position.set(0, 0.06, 0.31)
+    capFrontCrest.scale.set(1.15, 1.15, 0.55)
+    const capFinial = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), imperialGoldMat)
+    capFinial.position.y = 0.27
+    const capTassel = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.26, 6), ropeMat)
+    capTassel.position.set(0, 0.12, -0.3)
+    capTassel.rotation.x = -0.65
+    capGroup.add(capDome, capRim, capFrontCrest, capFinial, capTassel)
+    bodyPivot.add(capGroup)
+
+    // HUGE Overflowing Golden-Brown Treasure Sack strapped to its back (`sackPivot`!)
+    const sp = new THREE.Group()
+    sp.position.set(0, 0.94, -0.34)
+    sp.rotation.x = -0.2
+    bodyPivot.add(sp)
+    sackPivot = sp
+
+    const sackBody = new THREE.Mesh(new THREE.SphereGeometry(0.68, 18, 14), sackMat)
+    sackBody.scale.set(1.08, 1.02, 1.14)
+    sackBody.castShadow = true
+    sp.add(sackBody)
+
+    // Gold brocade fortune emblem patch on the back of the bulging sack
+    const fortuneDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.04, 14), imperialGoldMat)
+    fortuneDisc.rotation.x = Math.PI / 2
+    fortuneDisc.position.set(0, -0.02, -0.74)
+    sp.add(fortuneDisc)
+
+    // Crimson drawstring collar + flared tied pouch neck
+    const sackRope = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.065, 8, 18), ropeMat)
+    sackRope.rotation.x = Math.PI / 2
+    sackRope.position.y = 0.56
+    sp.add(sackRope)
+
+    const pouchNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.26, 0.3, 14, 1, true), sackMat)
+    pouchNeck.position.y = 0.7
+    pouchNeck.material.side = THREE.DoubleSide
+    sp.add(pouchNeck)
+
+    // Gleaming Golden Ingots (`yuanbao` / 金元宝) bursting out the top of the treasure sack!
+    const buildYuanbao = (): THREE.Group => {
+      const yg = new THREE.Group()
+      // Boat-shaped flared gold cradle
+      const boat = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.14, 0.13, 10), imperialGoldMat)
+      boat.scale.set(1.38, 1.0, 0.78)
+      boat.castShadow = true
+      // Center raised imperial gold oval dome
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), imperialGoldMat)
+      dome.scale.set(1.18, 0.85, 0.85)
+      dome.position.y = 0.08
+      // Upturned boat wing tips
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.16, 6), imperialGoldMat)
+        wing.position.set(side * 0.26, 0.08, 0)
+        wing.rotation.z = -side * 0.58
+        yg.add(wing)
+      }
+      yg.add(boat, dome)
+      return yg
+    }
+
+    const ingotTransforms: Array<[number, number, number, number, number, number]> = [
+      [0, 0.88, 0.02, 0.12, 0.25, -0.1],
+      [-0.22, 0.78, -0.1, -0.22, 0.9, 0.28],
+      [0.24, 0.79, 0.06, 0.18, -0.75, -0.32],
+    ]
+    for (const [ix, iy, iz, rx, ry, rz] of ingotTransforms) {
+      const ingot = buildYuanbao()
+      ingot.position.set(ix, iy, iz)
+      ingot.rotation.set(rx, ry, rz)
+      sp.add(ingot)
+    }
+
+    // Bright Copper & Gold Coins overflowing out of the pouch mouth!
+    const coinGeo = new THREE.CylinderGeometry(0.115, 0.115, 0.032, 12)
+    const coinHoleGeo = new THREE.BoxGeometry(0.055, 0.038, 0.055)
+    const coinDefs: Array<[number, number, number, number, number, boolean]> = [
+      [-0.32, 0.76, 0.16, 0.4, 0.5, true],
+      [0.32, 0.74, -0.14, -0.35, 0.8, false],
+      [0.06, 0.82, 0.26, 0.55, 0.2, true],
+      [-0.14, 0.85, -0.26, -0.45, 0.3, false],
+      [0.18, 0.94, -0.16, 0.28, -0.5, true],
+      [-0.28, 0.91, -0.02, -0.32, 0.65, false],
+      [0.35, 0.84, 0.14, 0.62, -0.3, true],
+      [-0.08, 0.98, 0.14, 0.2, 0.4, false],
+      [0.08, 0.72, -0.34, -0.5, 0.15, true],
+    ]
+    for (const [cx, cy, cz, rx, rz, isCopper] of coinDefs) {
+      const coin = new THREE.Mesh(coinGeo, isCopper ? copperCoinMat : imperialGoldMat)
+      coin.position.set(cx, cy, cz)
+      coin.rotation.set(rx, 0, rz)
+      const hole = new THREE.Mesh(coinHoleGeo, whiskerMat)
+      coin.add(hole)
+      sp.add(coin)
+    }
+
+    // Orbiting golden treasure glint sparkles hovering over the bursting sack!
+    const sparkleOrbit = new THREE.Group()
+    sparkleOrbit.position.set(0, 1.92, -0.28)
+    const glintOctGeo = new THREE.OctahedronGeometry(0.1, 0)
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i / 4) * Math.PI * 2
+      const spk = new THREE.Mesh(glintOctGeo, i % 2 === 0 ? imperialGoldMat : eyeSparkMat)
+      spk.position.set(Math.cos(a) * 0.68, Math.sin(i * 1.7) * 0.16, Math.sin(a) * 0.68)
+      spk.scale.set(0.85, 1.45, 0.85)
+      sparkleOrbit.add(spk)
+    }
+    bodyPivot.add(sparkleOrbit)
+    orbitGroup = sparkleOrbit
+
+    // Nimble curled pink-tan mouse tail peeking out below the giant sack
+    const tp = new THREE.Group()
+    tp.position.set(0, 0.44, -0.38)
+    bodyPivot.add(tp)
+    const tailSeg1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.36, 5, 8), pawMat)
+    tailSeg1.rotation.x = -0.95
+    tailSeg1.position.set(0, 0.04, -0.22)
+    const tailSeg2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.3, 5, 8), pinkEarMat)
+    tailSeg2.rotation.x = -0.45
+    tailSeg2.position.set(0, 0.18, -0.46)
+    tp.add(tailSeg1, tailSeg2)
+    tailPivot = tp
+
+    // 4 quick stubby scurrying paws
+    const legGeo = new THREE.CapsuleGeometry(0.09, 0.22, 6, 8)
+    const legCoords: Array<[number, number]> = [
+      [-0.25, 0.34],
+      [0.25, 0.34],
+      [-0.26, -0.06],
+      [0.26, -0.06],
+    ]
+    for (const [lx, lz] of legCoords) {
+      const leg = new THREE.Mesh(legGeo, pawMat)
+      leg.position.set(lx, 0.2, lz)
+      leg.castShadow = true
+      bodyPivot.add(leg)
+      limbs.push(leg)
+    }
   } else {
     // =========================================================================
     // MONUMENTAL HIGH-INTIMIDATION 3D BOSS OVERLORDS (Wave 20: 1.38x–1.45x; Wave 10 Mid-Boss: 0.78x)
@@ -3328,6 +3705,9 @@ export function buildEnemyRig(
     affixSplitterOrbs,
     bossAnticipationRing,
     bomberCapMat,
+    sackPivot,
+    treasureAuraRing,
+    whiskerPivots,
     materials,
     baseEmissive,
     hitTintActive: false,
@@ -3660,6 +4040,42 @@ export function animateEnemyRig(
     rig.limbs.forEach((l, i) => {
       l.rotation.z = Math.sin(time * 4.5 + i + phaseOffset) * 0.14 * m
     })
+  } else if (rig.kind === 'treasure-goblin') {
+    // Frantic rapid scurrying + excited sack-bounce + twitching whiskers + pulsing golden spotlight aura!
+    const scurryFreq = reducedMotion ? 8.5 : 22.0
+    const s = Math.sin(time * scurryFreq + phaseOffset)
+    const hop = Math.abs(s)
+    rig.bodyPivot.position.y = hop * 0.22 * m
+    rig.bodyPivot.rotation.z = s * 0.14 * m
+    rig.bodyPivot.rotation.x = (0.18 + hop * 0.09) * m
+    rig.limbs.forEach((limb, idx) => {
+      limb.rotation.x = (idx % 2 === 0 ? s : -s) * 1.05 * m
+    })
+    if (rig.sackPivot) {
+      const sackBounce = Math.abs(Math.sin(time * scurryFreq - 0.65 + phaseOffset))
+      rig.sackPivot.position.y = 0.94 + sackBounce * 0.18 * m
+      rig.sackPivot.rotation.z = Math.sin(time * (scurryFreq * 0.5) + phaseOffset) * 0.16 * m
+      rig.sackPivot.rotation.x = -0.2 + Math.sin(time * scurryFreq - 0.5 + phaseOffset) * 0.1 * m
+      const sq = 1 + sackBounce * 0.08 * m
+      rig.sackPivot.scale.set(1 + (1 - sackBounce) * 0.07 * m, sq, 1 + (1 - sackBounce) * 0.06 * m)
+    }
+    if (rig.whiskerPivots) {
+      const twitch = Math.sin(time * (reducedMotion ? 9 : 28) + phaseOffset) * 0.18 * m
+      rig.whiskerPivots.forEach((wp, idx) => {
+        wp.rotation.y = (idx === 0 ? 1 : -1) * twitch
+        wp.rotation.z = (idx === 0 ? -1 : 1) * twitch * 0.55
+      })
+    }
+    if (rig.tailPivot) {
+      rig.tailPivot.rotation.y = Math.sin(time * 18 + phaseOffset) * 0.58 * m
+    }
+    if (rig.treasureAuraRing) {
+      rig.treasureAuraRing.rotation.z += safeDt * (reducedMotion ? 0.6 : 2.35)
+      const auraPulse = 1 + Math.sin(time * 7.2 + phaseOffset) * 0.11 * m
+      rig.treasureAuraRing.scale.setScalar(auraPulse)
+      const auraMat = rig.treasureAuraRing.material as THREE.MeshBasicMaterial
+      auraMat.opacity = 0.72 + Math.sin(time * 7.2 + phaseOffset) * 0.22
+    }
   } else {
     const freq = rig.kind === 'chaser' || rig.kind === 'assassin' ? 12.0 : rig.kind === 'boar' ? 8.2 : 9.4
     const s = Math.sin(time * freq + phaseOffset)

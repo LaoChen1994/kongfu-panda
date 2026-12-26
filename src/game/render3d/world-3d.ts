@@ -23,6 +23,8 @@ export interface MapTheme3D {
   fireflyColor: number
   fireflySecondary: number
   leafColors: readonly [number, number, number]
+  mistColor: number
+  godRayColor: number
 }
 
 export const MAP_THEMES: Record<MapId, MapTheme3D> = {
@@ -47,6 +49,8 @@ export const MAP_THEMES: Record<MapId, MapTheme3D> = {
     fireflyColor: 0x9ef7a8,
     fireflySecondary: 0xffe484,
     leafColors: [0x8ee072, 0x60b45a, 0xe2cf78],
+    mistColor: 0xdcf5e2,
+    godRayColor: 0xfff0be,
   },
   'misty-marsh': {
     sun: 0x9ed8ff,
@@ -69,6 +73,8 @@ export const MAP_THEMES: Record<MapId, MapTheme3D> = {
     fireflyColor: 0x8cf4ff,
     fireflySecondary: 0xc2d8ff,
     leafColors: [0x6be8f5, 0x489eb8, 0xa8e6ff],
+    mistColor: 0x5ec8e8,
+    godRayColor: 0x8ef2ff,
   },
   'crimson-altar': {
     sun: 0xffa670,
@@ -91,6 +97,8 @@ export const MAP_THEMES: Record<MapId, MapTheme3D> = {
     fireflyColor: 0xff944d,
     fireflySecondary: 0xffd266,
     leafColors: [0xff8c48, 0xd4422a, 0xffc864],
+    mistColor: 0xe67c54,
+    godRayColor: 0xffa85e,
   },
   'cloud-summit': {
     sun: 0xe6ecff,
@@ -113,6 +121,8 @@ export const MAP_THEMES: Record<MapId, MapTheme3D> = {
     fireflyColor: 0xa6d8ff,
     fireflySecondary: 0xd4a8ff,
     leafColors: [0x9eb8ff, 0x8c78f5, 0xe8f0ff],
+    mistColor: 0xd4d8ff,
+    godRayColor: 0xc4d4ff,
   },
 }
 
@@ -159,6 +169,117 @@ function seededRng(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
+}
+
+/** Procedural soft radial-cloud horizontal mountain mist texture (`山岚雾带`) with zero hard quad edges */
+function createMountainMistTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = 512
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')!
+  ctx.clearRect(0, 0, 512, 256)
+
+  const puffs: Array<[number, number, number, number, number]> = [
+    [110, 140, 105, 58, 0.42],
+    [195, 118, 128, 72, 0.52],
+    [275, 134, 140, 76, 0.55],
+    [358, 122, 118, 66, 0.46],
+    [418, 146, 86, 52, 0.34],
+    [152, 156, 98, 46, 0.36],
+    [245, 154, 120, 54, 0.44],
+    [325, 158, 104, 48, 0.36],
+  ]
+
+  for (const [cx, cy, rx, ry, alpha] of puffs) {
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.scale(1, ry / rx)
+    const g = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx)
+    g.addColorStop(0, `rgba(255, 255, 255, ${alpha})`)
+    g.addColorStop(0.45, `rgba(255, 255, 255, ${(alpha * 0.55).toFixed(3)})`)
+    g.addColorStop(0.78, `rgba(255, 255, 255, ${(alpha * 0.16).toFixed(3)})`)
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)')
+    ctx.fillStyle = g
+    ctx.beginPath()
+    ctx.arc(0, 0, rx, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  // Smooth horizontal & vertical edge feather mask so mist bands melt cleanly into the bamboo forest
+  ctx.globalCompositeOperation = 'destination-in'
+  const hMask = ctx.createLinearGradient(0, 0, 512, 0)
+  hMask.addColorStop(0, 'rgba(0, 0, 0, 0)')
+  hMask.addColorStop(0.18, 'rgba(255, 255, 255, 0.92)')
+  hMask.addColorStop(0.5, 'rgba(255, 255, 255, 1)')
+  hMask.addColorStop(0.82, 'rgba(255, 255, 255, 0.92)')
+  hMask.addColorStop(1, 'rgba(0, 0, 0, 0)')
+  ctx.fillStyle = hMask
+  ctx.fillRect(0, 0, 512, 256)
+
+  const vMask = ctx.createLinearGradient(0, 0, 0, 256)
+  vMask.addColorStop(0, 'rgba(0, 0, 0, 0)')
+  vMask.addColorStop(0.28, 'rgba(255, 255, 255, 0.86)')
+  vMask.addColorStop(0.62, 'rgba(255, 255, 255, 1)')
+  vMask.addColorStop(1, 'rgba(0, 0, 0, 0)')
+  ctx.fillStyle = vMask
+  ctx.fillRect(0, 0, 512, 256)
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  return tex
+}
+
+/** Procedural soft volumetric diagonal sunbeam / stormlight god-ray texture (`丁达尔神光柱`) */
+function createGodRayTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')!
+  ctx.clearRect(0, 0, 128, 256)
+
+  // Soft vertical beam falloff (gentle fade-in from canopy above -> soft glow -> feathered dissolve near ground)
+  const vGrad = ctx.createLinearGradient(0, 0, 0, 256)
+  vGrad.addColorStop(0, 'rgba(255, 255, 255, 0)')
+  vGrad.addColorStop(0.18, 'rgba(255, 255, 255, 0.72)')
+  vGrad.addColorStop(0.48, 'rgba(255, 255, 255, 0.92)')
+  vGrad.addColorStop(0.78, 'rgba(255, 255, 255, 0.36)')
+  vGrad.addColorStop(1, 'rgba(255, 255, 255, 0)')
+  ctx.fillStyle = vGrad
+  ctx.fillRect(0, 0, 128, 256)
+
+  // Subtle multi-filament Tyndall light streaks inside the shaft
+  ctx.globalCompositeOperation = 'source-atop'
+  const streaks: Array<[number, number, number]> = [
+    [38, 18, 0.36],
+    [64, 24, 0.55],
+    [88, 16, 0.32],
+  ]
+  for (const [sx, halfW, alpha] of streaks) {
+    const sGrad = ctx.createLinearGradient(sx - halfW, 0, sx + halfW, 0)
+    sGrad.addColorStop(0, 'rgba(255, 255, 255, 0)')
+    sGrad.addColorStop(0.5, `rgba(255, 255, 255, ${alpha})`)
+    sGrad.addColorStop(1, 'rgba(255, 255, 255, 0)')
+    ctx.fillStyle = sGrad
+    ctx.fillRect(sx - halfW, 0, halfW * 2, 256)
+  }
+
+  // Smooth bell-curve horizontal mask for silky edge-free volumetric shafts
+  ctx.globalCompositeOperation = 'destination-in'
+  const hMask = ctx.createLinearGradient(0, 0, 128, 0)
+  hMask.addColorStop(0, 'rgba(0, 0, 0, 0)')
+  hMask.addColorStop(0.24, 'rgba(255, 255, 255, 0.45)')
+  hMask.addColorStop(0.5, 'rgba(255, 255, 255, 1)')
+  hMask.addColorStop(0.76, 'rgba(255, 255, 255, 0.45)')
+  hMask.addColorStop(1, 'rgba(0, 0, 0, 0)')
+  ctx.fillStyle = hMask
+  ctx.fillRect(0, 0, 128, 256)
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  return tex
 }
 
 export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): SanctuaryWorld {
@@ -592,6 +713,142 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
     fireflyMeta.push({ baseScale, baseColor: new THREE.Color(baseHex) })
   }
 
+  // 5b. 4 Drifting Low-Lying Translucent Perimeter Mountain-Mist Bands (`山岚雾带`) around outer bamboo treeline
+  const mistTex = createMountainMistTexture()
+  const mistBands: Array<{
+    mesh: THREE.Mesh
+    mat: THREE.MeshBasicMaterial
+    baseX: number
+    baseY: number
+    baseZ: number
+    driftAxis: 'x' | 'z'
+    driftAmp: number
+    driftSpeed: number
+    baseOpacity: number
+    phase: number
+  }> = []
+  const mistSpecs: Array<{
+    x: number
+    y: number
+    z: number
+    w: number
+    h: number
+    rx: number
+    ry: number
+    axis: 'x' | 'z'
+    amp: number
+    speed: number
+    opacity: number
+    phase: number
+  }> = [
+    // North bamboo treeline low mist ribbon
+    { x: -4, y: 1.35, z: zMin - 5.2, w: 62, h: 7.4, rx: -0.22, ry: 0.04, axis: 'x', amp: 5.5, speed: 0.14, opacity: 0.21, phase: 0.2 },
+    // Deep North horizon cloudbank ribbon
+    { x: 6, y: 1.75, z: zMin - 13.8, w: 76, h: 9.2, rx: -0.16, ry: -0.03, axis: 'x', amp: 7.2, speed: -0.11, opacity: 0.23, phase: 1.9 },
+    // West treeline flanking mist
+    { x: xMin - 5.4, y: 1.05, z: -2.5, w: 46, h: 6.4, rx: -0.18, ry: Math.PI * 0.42, axis: 'z', amp: 4.4, speed: 0.13, opacity: 0.18, phase: 3.4 },
+    // East treeline flanking mist
+    { x: xMax + 5.4, y: 0.85, z: -1.0, w: 46, h: 6.2, rx: -0.18, ry: -Math.PI * 0.42, axis: 'z', amp: 4.4, speed: -0.12, opacity: 0.19, phase: 5.1 },
+  ]
+  for (const spec of mistSpecs) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: mistTex,
+      color: MAP_THEMES['jade-grove'].mistColor,
+      transparent: true,
+      opacity: spec.opacity,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      fog: true,
+    })
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(spec.w, spec.h), mat)
+    mesh.position.set(spec.x, spec.y, spec.z)
+    mesh.rotation.set(spec.rx, spec.ry, 0)
+    mesh.renderOrder = 3
+    group.add(mesh)
+    mistBands.push({
+      mesh,
+      mat,
+      baseX: spec.x,
+      baseY: spec.y,
+      baseZ: spec.z,
+      driftAxis: spec.axis,
+      driftAmp: spec.amp,
+      driftSpeed: spec.speed,
+      baseOpacity: spec.opacity,
+      phase: spec.phase,
+    })
+  }
+
+  // 5c. 3 Subtle Diagonal Volumetric Sunbeam / Stormlight God-Ray Shafts (`丁达尔神光柱`)
+  const godRayTex = createGodRayTexture()
+  const godRays: Array<{
+    group: THREE.Group
+    mats: THREE.MeshBasicMaterial[]
+    baseX: number
+    baseY: number
+    baseZ: number
+    baseOpacity: number
+    phase: number
+  }> = []
+  const godRaySpecs: Array<{
+    x: number
+    y: number
+    z: number
+    w: number
+    h: number
+    rx: number
+    ry: number
+    rz: number
+    opacity: number
+    phase: number
+  }> = [
+    // NW bamboo clearing sunbeam shaft slanting down-right across upper-left sanctuary
+    { x: -19.5, y: 10.6, z: -15.2, w: 9.6, h: 28, rx: 0.14, ry: 0.24, rz: -0.44, opacity: 0.095, phase: 0.4 },
+    // North-center canopy gap shaft framing upper courtyard depth
+    { x: 1.8, y: 11.4, z: -18.4, w: 11.2, h: 30, rx: 0.16, ry: 0.06, rz: -0.42, opacity: 0.082, phase: 2.3 },
+    // NE shrine corner volumetric shaft
+    { x: 22.0, y: 10.4, z: -13.6, w: 9.2, h: 27, rx: 0.12, ry: -0.18, rz: -0.46, opacity: 0.09, phase: 4.5 },
+  ]
+  const rayGeo = new THREE.PlaneGeometry(1, 1)
+  for (const spec of godRaySpecs) {
+    const shaftGroup = new THREE.Group()
+    shaftGroup.position.set(spec.x, spec.y, spec.z)
+    shaftGroup.rotation.set(spec.rx, spec.ry, spec.rz)
+
+    const matA = new THREE.MeshBasicMaterial({
+      map: godRayTex,
+      color: MAP_THEMES['jade-grove'].godRayColor,
+      transparent: true,
+      opacity: spec.opacity,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      fog: false,
+    })
+    const planeA = new THREE.Mesh(rayGeo, matA)
+    planeA.scale.set(spec.w, spec.h, 1)
+    planeA.renderOrder = 4
+
+    const matB = matA.clone()
+    matB.opacity = spec.opacity * 0.65
+    const planeB = new THREE.Mesh(rayGeo, matB)
+    planeB.scale.set(spec.w * 0.85, spec.h, 1)
+    planeB.rotation.y = Math.PI * 0.34
+    planeB.renderOrder = 4
+
+    shaftGroup.add(planeA, planeB)
+    group.add(shaftGroup)
+    godRays.push({
+      group: shaftGroup,
+      mats: [matA, matB],
+      baseX: spec.x,
+      baseY: spec.y,
+      baseZ: spec.z,
+      baseOpacity: spec.opacity,
+      phase: spec.phase,
+    })
+  }
+
   // Active biome base lighting colors + wave/Fever targets (zero per-frame allocations)
   const baseSunColor = new THREE.Color(MAP_THEMES['jade-grove'].sun)
   const baseHemiSkyColor = new THREE.Color(MAP_THEMES['jade-grove'].hemiSky)
@@ -667,6 +924,12 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
       const hex = i % 3 === 0 ? theme.fireflySecondary : theme.fireflyColor
       fireflyMeta[i].baseColor.setHex(hex)
       ;(fireflies[i].sprite.material as THREE.SpriteMaterial).color.setHex(hex)
+    }
+    for (const band of mistBands) {
+      band.mat.color.setHex(theme.mistColor)
+    }
+    for (const ray of godRays) {
+      for (const m of ray.mats) m.color.setHex(theme.godRayColor)
     }
 
     if (scene.fog instanceof THREE.FogExp2) {
@@ -814,6 +1077,36 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
       mat.opacity = Math.min(1, 0.34 + 0.48 * pulse + feverBlend * 0.24)
       ff.sprite.scale.setScalar(meta.baseScale * (1 + feverBlend * 0.34 + pulse * feverBlend * 0.16))
     }
+
+    // Drifting low-lying perimeter mountain-mist bands (`山岚雾带`)
+    for (const band of mistBands) {
+      if (reducedMotion) {
+        band.mesh.position.set(band.baseX, band.baseY, band.baseZ)
+        band.mat.opacity = band.baseOpacity
+      } else {
+        const drift = Math.sin(time * band.driftSpeed + band.phase) * band.driftAmp
+        const lift = Math.sin(time * 0.32 + band.phase * 1.4) * 0.18
+        band.mesh.position.set(
+          band.driftAxis === 'x' ? band.baseX + drift : band.baseX,
+          Math.max(0.6, Math.min(1.85, band.baseY + lift)),
+          band.driftAxis === 'z' ? band.baseZ + drift : band.baseZ,
+        )
+        const breath = 0.88 + 0.14 * Math.sin(time * 0.45 + band.phase)
+        band.mat.opacity = Math.max(0.15, Math.min(0.24, band.baseOpacity * breath))
+      }
+    }
+
+    // Diagonal volumetric sunbeam / stormlight god-ray shafts (`丁达尔神光柱`, hidden under reducedMotion)
+    for (const ray of godRays) {
+      ray.group.visible = !reducedMotion
+      if (reducedMotion) continue
+      ray.group.position.x = ray.baseX + Math.sin(time * 0.24 + ray.phase) * 1.05
+      ray.group.position.y = ray.baseY + Math.cos(time * 0.2 + ray.phase) * 0.35
+      const shimmer = 0.84 + 0.16 * Math.sin(time * 0.72 + ray.phase)
+      const op = Math.max(0.068, Math.min(0.115, ray.baseOpacity * shimmer * (1 + feverBlend * 0.16)))
+      ray.mats[0].opacity = op
+      ray.mats[1].opacity = op * 0.62
+    }
   }
 
   const dispose = () => {
@@ -840,6 +1133,8 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
       }
     })
     groundTex.dispose()
+    mistTex.dispose()
+    godRayTex.dispose()
     scene.remove(group)
     scene.remove(hemiLight)
     scene.remove(sunLight)

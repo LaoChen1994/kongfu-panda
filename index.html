@@ -25,6 +25,7 @@
         <div class="controls" aria-label="操作说明">
           <span><kbd>WASD</kbd> 移动</span>
           <span><kbd>SPACE</kbd> 闪避</span>
+          <span><kbd>Q</kbd> 奥义</span>
           <span><kbd>ESC</kbd> 暂停</span>
         </div>
       </header>
@@ -256,6 +257,7 @@
                   <div class="pause-keybinds" aria-label="操作键位">
                     <span><kbd>WASD</kbd> 移动</span>
                     <span><kbd>SPACE</kbd> 无敌闪避</span>
+                    <span><kbd>Q</kbd> 宗师奥义</span>
                     <span><kbd>1-4</kbd> 快捷选卡</span>
                     <span><kbd>ESC</kbd> 暂停</span>
                   </div>
@@ -323,6 +325,7 @@
             </div>
             <div id="choice-cards" class="choice-cards"></div>
             <button id="refresh-upgrades" class="refresh-upgrades" type="button" hidden>免费刷新强化</button>
+            <div id="shop-synergy-bar" class="shop-synergy-bar" aria-label="宗派羁绊" hidden></div>
             <div id="shop-tabs" class="shop-tabs" role="tablist" aria-label="商城页面" hidden>
               <button type="button" role="tab" aria-selected="true" aria-controls="shop-market" data-shop-tab="market">商品</button>
               <button type="button" role="tab" aria-selected="false" aria-controls="shop-summary" data-shop-tab="summary">属性</button>
@@ -466,6 +469,8 @@
           </section>
         </div>
 
+        <div id="radar-layer" class="radar-layer" aria-hidden="true"></div>
+        <div id="dodge-vignette" class="dodge-vignette" aria-hidden="true"></div>
         <div id="hurt-vignette" class="hurt-vignette"></div>
         <div id="reward-toast" class="reward-toast" role="status" hidden></div>
         <div id="bounty-card" class="bounty-card" hidden>
@@ -543,9 +548,18 @@
         </div>
 
         <div class="bottom-action-dock" aria-label="神兵与行囊">
+          <div id="hud-synergy-strip" class="hud-synergy-strip" aria-label="已激活宗派羁绊" hidden></div>
           <div id="weapon-strip" class="weapon-strip">
             <span class="weapon-slot is-signature"><img id="weapon-image" src="/assets/weapons/bamboo-staff.png" alt="青竹杖" /><span><b id="weapon-name">青竹杖</b><small id="weapon-copy">Lv.1</small></span></span>
           </div>
+          <button id="ult-hud-btn" class="ult-hud-btn" type="button" style="--ult-pct: 0%; --ult-accent: #fbbf24" aria-label="宗师奥义">
+            <span class="ult-ring" aria-hidden="true"></span>
+            <span class="ult-core">
+              <b id="ult-pct-text" class="ult-pct-text">0%</b>
+              <small id="ult-name" class="ult-name">万竹天龙破</small>
+            </span>
+            <kbd class="ult-kbd">Q</kbd>
+          </button>
           <aside class="build-panel" aria-label="当前构筑">
             <div id="build-tags"><span>初入竹林</span></div>
             <div id="item-icons" class="item-icons"></div>

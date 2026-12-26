@@ -1,13 +1,15 @@
 import { characters, type CharacterId } from './game/content/characters.js'
-import { enemyDefinitions, mapEnemyDefinitions, regularEnemyIds, specialEnemyDefinitions, specialEnemyIds, injurySources, type EliteAffix, type EnemyKind, type MapEnemyKind, type RegularEnemyKind, type SpecialEnemyKind } from './game/content/enemies.js'
+import { bonusEnemyDefinitions, enemyDefinitions, mapEnemyDefinitions, regularEnemyIds, specialEnemyDefinitions, specialEnemyIds, injurySources, type EliteAffix, type EnemyKind, type MapEnemyKind, type RegularEnemyKind, type SpecialEnemyKind } from './game/content/enemies.js'
 import { items, type ItemId } from './game/content/items.js'
 import { BOSS_ROTATION, getMapDefinition, type BossVariant } from './game/content/maps.js'
+import { evaluateSchoolSynergies } from './game/content/synergies.js'
 import { upgrades, type UpgradeId } from './game/content/upgrades.js'
 import { weapons, weaponEvolutions, signatureWeapons, weaponIds, isWeaponId, isSignatureWeaponId, type ShopProductId, type WeaponId, type SignatureWeaponId } from './game/content/weapons.js'
 import type { ArenaPropState, ChestOpenResult, ChestReward, DamageSource, EnemyState, EvolutionEvent, GameState, PlayerInput, PlayerProjectileState, StageRunConfig } from './game/simulation/state.js'
 
 const getEnemyDef = (kind: Exclude<EnemyKind, 'boss'>) => {
   if (kind === 'bomber' || kind === 'healer') return specialEnemyDefinitions[kind]
+  if (kind === 'treasure-goblin') return { ...bonusEnemyDefinitions[kind], unlockWave: 2, threat: 0 }
   if (kind in mapEnemyDefinitions) return mapEnemyDefinitions[kind as MapEnemyKind]
   return enemyDefinitions[kind as RegularEnemyKind]
 }
@@ -329,6 +331,159 @@ export const triggerFeverShockwave = (
   return struck
 }
 
+export const triggerHeroUltimate = (state: GameState): boolean => {
+  if (!state.v4 || state.gameOver || state.victory || state.pendingUpgrade || state.shopOpen) return false
+  if (state.v4.ultGauge < 100 || state.v4.ultCooldown > 0) return false
+
+  state.v4.ultGauge = 0
+  state.v4.ultCooldown = 1.2
+  state.v4.ultActiveTimer = 1.6
+  state.v4.ultCasts += 1
+  state.player.hitCooldown = Math.max(state.player.hitCooldown, 1.4)
+
+  const px = state.player.x
+  const py = state.player.y
+
+  if (state.characterId === 'shanlan') {
+    const rawDmg = Math.round((88 + state.player.level * 12) * state.player.damage * state.player.meleeDamage)
+    for (const enemy of state.enemies) {
+      if (enemy.hp <= 0) continue
+      const dx = enemy.x - px
+      const dy = enemy.y - py
+      const dist = Math.hypot(dx, dy)
+      if (dist > 340) continue
+      const dmg = enemy.kind === 'boss' ? Math.max(1, Math.min(rawDmg, Math.round(enemy.maxHp * 0.16))) : rawDmg
+      dealEnemyDamage(state, enemy, dmg, px, py, 'hero-ultimate', true)
+      if (enemy.kind !== 'boss') {
+        const safeDist = Math.max(0.001, dist)
+        const nx = dist > 0.001 ? dx / safeDist : state.player.facingX || 1
+        const ny = dist > 0.001 ? dy / safeDist : state.player.facingY || 0
+        enemy.x = Math.min(1550, Math.max(50, enemy.x + nx * 185))
+        enemy.y = Math.min(950, Math.max(75, enemy.y + ny * 185))
+      }
+    }
+    state.enemyProjectiles = state.enemyProjectiles.filter((proj) => Math.hypot(proj.x - px, proj.y - py) > 350)
+    state.effects.push({ id: state.nextId++, kind: 'ult-shanlan', x: px, y: py, value: 340, life: 0.9, angle: 0 })
+    return true
+  }
+
+  if (state.characterId === 'qingtuan') {
+    const leafDmg = Math.round((34 + state.player.level * 5) * state.player.damage * state.player.rangedDamage)
+    const leafSpeed = 560
+    const aliveTargets = state.enemies
+      .filter((enemy) => enemy.hp > 0)
+      .sort((a, b) => Math.hypot(a.x - px, a.y - py) - Math.hypot(b.x - px, b.y - py))
+    const angles: number[] = []
+    if (aliveTargets.length > 0) {
+      for (let i = 0; i < 16; i += 1) {
+        angles.push((i * Math.PI * 2) / 16)
+      }
+      for (let i = 0; i < 8; i += 1) {
+        const target = aliveTargets[i % aliveTargets.length]
+        const spread = Math.floor(i / aliveTargets.length) * 0.09 * (i % 2 === 0 ? 1 : -1)
+        angles.push(Math.atan2(target.y - py, target.x - px) + spread)
+      }
+    } else {
+      for (let i = 0; i < 24; i += 1) {
+        angles.push((i * Math.PI * 2) / 24)
+      }
+    }
+    for (const angle of angles) {
+      state.playerProjectiles.push({
+        id: state.nextId++,
+        kind: 'leaf',
+        x: px,
+        y: py,
+        vx: Math.cos(angle) * leafSpeed,
+        vy: Math.sin(angle) * leafSpeed,
+        damage: leafDmg,
+        critical: true,
+        blastRadius: 0,
+        travel: 0,
+        pierces: 4,
+        splitOnEnd: false,
+        hitIds: [],
+      })
+    }
+    state.enemyProjectiles = state.enemyProjectiles.filter((proj) => Math.hypot(proj.x - px, proj.y - py) > 280)
+    state.effects.push({ id: state.nextId++, kind: 'ult-qingtuan', x: px, y: py, value: 280, life: 0.9, angle: 0 })
+    return true
+  }
+
+  // shimo: 太极镇岳金钟
+  const grant = Math.round(state.player.maxHp * 0.65) + 26
+  state.player.shield = Math.max(state.player.shield, grant)
+  state.player.shieldMax = Math.max(state.player.shieldMax, state.player.shield)
+  state.enemyProjectiles = state.enemyProjectiles.filter((proj) => Math.hypot(proj.x - px, proj.y - py) > 420)
+  state.groundZones.push({
+    id: state.nextId++,
+    kind: 'mountain',
+    x: px,
+    y: py,
+    radius: 260,
+    life: 4.5,
+    duration: 4.5,
+    tickCooldown: 0,
+    damage: Math.round(24 + state.player.level * 4),
+  })
+  const shimoRawDmg = Math.round((78 + state.player.level * 11) * state.player.damage)
+  for (const enemy of state.enemies) {
+    if (enemy.hp <= 0) continue
+    const dx = enemy.x - px
+    const dy = enemy.y - py
+    const dist = Math.hypot(dx, dy)
+    if (dist > 360) continue
+    const dmg = enemy.kind === 'boss' ? Math.max(1, Math.min(shimoRawDmg, Math.round(enemy.maxHp * 0.16))) : shimoRawDmg
+    dealEnemyDamage(state, enemy, dmg, px, py, 'hero-ultimate', true)
+    if (enemy.kind !== 'boss') {
+      const safeDist = Math.max(0.001, dist)
+      const nx = dist > 0.001 ? dx / safeDist : state.player.facingX || 1
+      const ny = dist > 0.001 ? dy / safeDist : state.player.facingY || 0
+      enemy.x = Math.min(1550, Math.max(50, enemy.x + nx * 160))
+      enemy.y = Math.min(950, Math.max(75, enemy.y + ny * 160))
+    }
+  }
+  state.effects.push({ id: state.nextId++, kind: 'ult-shimo', x: px, y: py, value: 360, life: 0.9, angle: 0 })
+  return true
+}
+
+export const spawnTreasureGoblin = (state: GameState, pos?: { x: number; y: number }): EnemyState | null => {
+  if (state.gameOver || state.victory || state.enemies.length >= 80) return null
+  let x: number
+  let y: number
+  if (pos) {
+    x = Math.min(1520, Math.max(80, pos.x))
+    y = Math.min(920, Math.max(100, pos.y))
+  } else {
+    const angle = random(state) * Math.PI * 2
+    x = Math.min(1520, Math.max(80, state.player.x + Math.cos(angle) * 440))
+    y = Math.min(920, Math.max(100, state.player.y + Math.sin(angle) * 440))
+  }
+  const dx = x - state.player.x
+  const dy = y - state.player.y
+  const dist = Math.max(0.001, Math.hypot(dx, dy))
+  const hp = Math.round(bonusEnemyDefinitions['treasure-goblin'].baseHp * getEnemyHpScale(state))
+  const goblin: EnemyState = {
+    id: state.nextId++,
+    kind: 'treasure-goblin',
+    x,
+    y,
+    hp,
+    maxHp: hp,
+    cooldown: 0.55,
+    dashTime: 0,
+    vx: dx / dist,
+    vy: dy / dist,
+    facingX: dx / dist,
+    facingY: dy / dist,
+    escapeTimer: 14,
+  }
+  state.enemies.push(goblin)
+  if (state.v4) state.v4.goblinCoinTimer = 0.55
+  state.effects.push({ id: state.nextId++, kind: 'goblin-spawn', x, y, value: 0, life: 0.85, angle: 0 })
+  return goblin
+}
+
 const damageProp = (state: GameState, prop: ArenaPropState, rawDamage: number): void => {
   if (prop.hp <= 0) return
   prop.hp -= Math.max(1, Math.round(rawDamage))
@@ -460,12 +615,24 @@ export const createGameState = (
       enemyHpScale: stageOpts.enemyHpScale ?? mapDef.hpScale,
       enemySpeedScale: stageOpts.enemySpeedScale ?? mapDef.speedScale,
     }
+    state.v4 = {
+      ultGauge: 25,
+      ultCooldown: 0,
+      ultActiveTimer: 0,
+      ultCasts: 0,
+      perfectDodgeTimer: 0,
+      perfectDodgeSlowmo: 0,
+      perfectDodgeCount: 0,
+      goblinSpawnedWave: 0,
+      goblinCoinTimer: 0,
+      goblinsSlain: 0,
+    }
     state.waveDuration = getWaveDuration(state)
   }
   return state
 }
 
-const recalculateBuildStats = (state: GameState): void => {
+export const recalculateBuildStats = (state: GameState): void => {
   const base = characters[state.characterId].baseStats
   let maxHp = base.maxHp
   let moveSpeed = base.moveSpeed
@@ -505,6 +672,32 @@ const recalculateBuildStats = (state: GameState): void => {
     if (id === 'leaf-volley') rangedDamage *= 0.9
   }
   if (state.chosenUpgrades.includes('bamboo-unity')) damage += getBambooWeaponCount(state) * 0.05
+  if (state.stageConfig) {
+    let meleeDamage = base.meleeDamage
+    let armor = base.armor
+    let pickupRange = base.pickupRange
+    for (const id of state.ownedItems) {
+      if (id === 'martial-belt') meleeDamage += 0.1
+      if (id === 'iron-bracer') armor += 4
+      if (id === 'spirit-bamboo-tube') pickupRange += 42
+    }
+    for (const synergy of evaluateSchoolSynergies(state)) {
+      const bonus = synergy.activeBonus
+      if (!bonus) continue
+      if (bonus.attackSpeedAdd) attackSpeed += bonus.attackSpeedAdd
+      if (bonus.damageAdd) damage += bonus.damageAdd
+      if (bonus.meleeDamageAdd) meleeDamage += bonus.meleeDamageAdd
+      if (bonus.rangedDamageAdd) rangedDamage += bonus.rangedDamageAdd
+      if (bonus.critAdd) criticalChance += bonus.critAdd
+      if (bonus.armorAdd) armor += bonus.armorAdd
+      if (bonus.maxHpAdd) maxHp += bonus.maxHpAdd
+      if (bonus.moveSpeedAdd) moveSpeed += bonus.moveSpeedAdd
+      if (bonus.pickupRangeAdd) pickupRange += bonus.pickupRangeAdd
+    }
+    state.player.meleeDamage = Number(meleeDamage.toFixed(8))
+    state.player.armor = armor
+    state.player.pickupRange = pickupRange
+  }
   state.player.maxHp = Math.max(1, Math.floor(maxHp * (state.ownedItems.includes('taiji-jade') ? 0.85 : 1)))
   state.player.criticalDamage = state.ownedItems.includes('army-breaker-token') ? 1.4 : base.criticalDamage
   state.player.moveSpeed = Math.max(0.5, Number(moveSpeed.toFixed(8)))
@@ -519,7 +712,7 @@ const recalculateBuildStats = (state: GameState): void => {
   state.player.shopPriceMultiplier = Number(shopPriceMultiplier.toFixed(8))
   state.player.extraProjectiles = Math.min(2, extraProjectiles)
   state.player.projectileDamage = Math.max(0.5, Number(projectileDamage.toFixed(8)))
-  state.player.rangedDamage = rangedDamage
+  state.player.rangedDamage = state.stageConfig ? Number(rangedDamage.toFixed(8)) : rangedDamage
   state.player.damage = Number(damage.toFixed(8))
   state.player.hp = Math.min(state.player.hp, state.player.maxHp)
 }
@@ -898,6 +1091,13 @@ export const continueWave = (state: GameState): boolean => {
       })
     }
   }
+  if (state.v4) {
+    state.v4.ultCooldown = 0
+    state.v4.ultActiveTimer = 0
+    state.v4.perfectDodgeTimer = 0
+    state.v4.perfectDodgeSlowmo = 0
+    state.v4.goblinCoinTimer = 0
+  }
   applyHealing(state, Math.ceil(state.player.maxHp * (0.35 + state.player.waveHealing)))
   return true
 }
@@ -908,6 +1108,15 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
   const shieldBeforeStep = state.player.shield
   state.time += dt
   state.waveTime += dt
+  if (state.v4) {
+    state.v4.ultCooldown = Math.max(0, state.v4.ultCooldown - dt)
+    state.v4.ultActiveTimer = Math.max(0, state.v4.ultActiveTimer - dt)
+    state.v4.perfectDodgeTimer = Math.max(0, state.v4.perfectDodgeTimer - dt)
+    state.v4.perfectDodgeSlowmo = Math.max(0, state.v4.perfectDodgeSlowmo - dt)
+    if (input.ult && state.v4.ultGauge >= 100) {
+      triggerHeroUltimate(state)
+    }
+  }
   state.bossIntroTime = Math.max(0, state.bossIntroTime - dt)
   state.player.dashCooldown = Math.max(0, state.player.dashCooldown - dt)
   const previousDashTime = state.player.dashTime
@@ -1006,6 +1215,24 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     state.player.facingY = moveY
   }
   if (input.dash && state.player.dashCooldown === 0) {
+    if (state.v4) {
+      const px = state.player.x
+      const py = state.player.y
+      const nearProjectile = state.enemyProjectiles.some((proj) => Math.hypot(proj.x - px, proj.y - py) <= 88)
+      const nearEnemy = !nearProjectile && state.enemies.some((enemy) => enemy.hp > 0 && Math.hypot(enemy.x - px, enemy.y - py) <= 98)
+      const nearHazard = !nearProjectile && !nearEnemy && state.bossHazards.some((hazard) => {
+        if (hazard.life >= 0.35) return false
+        const dist = Math.hypot(px - hazard.x, py - hazard.y)
+        return hazard.kind === 'shockwave' ? Math.abs(dist - hazard.radius) <= 34 : dist <= hazard.radius
+      })
+      if (nearProjectile || nearEnemy || nearHazard) {
+        state.v4.perfectDodgeTimer = 2.2
+        state.v4.perfectDodgeSlowmo = 0.22
+        state.v4.perfectDodgeCount += 1
+        state.v4.ultGauge = Math.min(100, state.v4.ultGauge + 18)
+        state.effects.push({ id: state.nextId++, kind: 'perfect-dodge', x: px, y: py, value: 0, life: 0.6, angle: 0 })
+      }
+    }
     state.player.dashTime = 0.22
     state.player.dashCooldown = 2.5 + (state.chosenUpgrades.includes('panda-roll') ? 0.4 : 0)
     state.player.dashX = inputLength > 0 ? moveX : state.player.facingX
@@ -1013,7 +1240,8 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     state.player.dashBurstPending = state.ownedItems.includes('panda-roller') || state.chosenUpgrades.includes('panda-roll')
   }
   const slowed = state.enemyZones.some((zone) => Math.hypot(state.player.x - zone.x, state.player.y - zone.y) <= zone.radius)
-  const speed = (state.player.dashTime > 0 ? 580 : 220) * state.player.moveSpeed * (slowed && state.player.dashTime === 0 ? 0.55 : 1)
+  const perfectDodgeSpeedMult = state.v4 && state.v4.perfectDodgeTimer > 0 ? 1.18 : 1
+  const speed = (state.player.dashTime > 0 ? 580 : 220) * state.player.moveSpeed * perfectDodgeSpeedMult * (slowed && state.player.dashTime === 0 ? 0.55 : 1)
   state.player.x = Math.min(1550 - state.corruptionInset, Math.max(50 + state.corruptionInset, state.player.x + (state.player.dashTime > 0 ? state.player.dashX : moveX) * speed * dt))
   state.player.y = Math.min(950 - state.corruptionInset, Math.max(75 + state.corruptionInset, state.player.y + (state.player.dashTime > 0 ? state.player.dashY : moveY) * speed * dt))
   if (state.player.dashTime > 0) {
@@ -1087,6 +1315,19 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     state.spawnTimer = availableKinds.length > 0 || elite ? 0.28 : 0.12
   }
 
+  if (
+    state.v4
+    && !isAnyBossWave(state)
+    && state.wave >= 2
+    && state.v4.goblinSpawnedWave !== state.wave
+    && state.waveTime >= 16
+    && (state.wave % 2 === 0 || state.wave >= 5)
+  ) {
+    if (spawnTreasureGoblin(state)) {
+      state.v4.goblinSpawnedWave = state.wave
+    }
+  }
+
   const stageSpeedMult = getEnemySpeedScale(state)
   const spawnBossMinion = (boss: EnemyState, kind: Exclude<EnemyKind, 'boss'>, angle: number): void => {
     const def = getEnemyDef(kind)
@@ -1103,6 +1344,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     })
   }
 
+  let hasEscapedGoblins = false
   for (const enemy of state.enemies) {
     const dx = state.player.x - enemy.x
     if (enemy.hp <= 0) continue
@@ -1474,6 +1716,35 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         })
         enemy.cooldown = 3.6
       }
+    } else if (enemy.kind === 'treasure-goblin') {
+      enemy.escapeTimer = (enemy.escapeTimer ?? 14) - dt
+      if (enemy.escapeTimer <= 0) {
+        state.effects.push({ id: state.nextId++, kind: 'goblin-escape', x: enemy.x, y: enemy.y, value: 0, life: 0.7, angle: 0 })
+        hasEscapedGoblins = true
+        continue
+      }
+      const awayX = -dx / distance
+      const awayY = -dy / distance
+      const curveSign = enemy.id % 2 === 0 ? 1 : -1
+      let steerX = awayX * 0.85 - awayY * 0.45 * curveSign
+      let steerY = awayY * 0.85 + awayX * 0.45 * curveSign
+      if (enemy.x < 200) steerX += (200 - enemy.x) / 90
+      if (enemy.x > 1400) steerX -= (enemy.x - 1400) / 90
+      if (enemy.y < 210) steerY += (210 - enemy.y) / 90
+      if (enemy.y > 820) steerY -= (enemy.y - 820) / 90
+      const steerMag = Math.max(0.001, Math.hypot(steerX, steerY))
+      enemy.facingX = steerX / steerMag
+      enemy.facingY = steerY / steerMag
+      const goblinSpeed = (128 + Math.min(state.wave, 20) * 1.5) * 1.22 * stageSpeedMult
+      enemy.x += enemy.facingX * goblinSpeed * dt
+      enemy.y += enemy.facingY * goblinSpeed * dt
+      if (state.v4) {
+        state.v4.goblinCoinTimer -= dt
+        if (state.v4.goblinCoinTimer <= 0) {
+          state.v4.goblinCoinTimer = 0.55
+          state.drops.push({ id: state.nextId++, kind: 'coin', x: enemy.x, y: enemy.y, value: 3 })
+        }
+      }
     }
     enemy.x = Math.min(1550, Math.max(50, enemy.x))
     enemy.y = Math.min(950, Math.max(75, enemy.y))
@@ -1501,6 +1772,9 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
       }
     }
   }
+  if (hasEscapedGoblins) {
+    state.enemies = state.enemies.filter((enemy) => !(enemy.kind === 'treasure-goblin' && (enemy.escapeTimer ?? 1) <= 0))
+  }
 
   for (const hazard of state.bossHazards) {
     hazard.life -= dt
@@ -1526,6 +1800,10 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     }
   }
 
+  const effectiveCritChance = state.v4 && state.v4.perfectDodgeTimer > 0
+    ? Math.min(1, state.player.criticalChance + 0.35)
+    : state.player.criticalChance
+
   if (state.characterId !== 'qingtuan' && state.bambooCooldown <= 0) {
     let target: EnemyState | undefined
     const growth = getWeaponGrowth(state, characters[state.characterId].weaponId, state.signatureWeaponLevel)
@@ -1539,7 +1817,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
       recordAttack(state)
       state.characterAttackCount += 1
       const angle = Math.atan2(target.y - state.player.y, target.x - state.player.x)
-      const critical = random(state) < state.player.criticalChance
+      const critical = random(state) < effectiveCritChance
       const whirlwind = state.characterId === 'shanlan' && state.characterAttackCount % 4 === 0
       const dragonStaff = state.characterId === 'shanlan' && state.signatureWeaponEvolved
       const arc = dragonStaff ? Math.PI : whirlwind ? Math.PI / 2 : state.characterId === 'shimo' ? Math.PI / 5 : Math.PI / 4
@@ -1595,7 +1873,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     for (let index = 0; index < projectileCount; index += 1) {
       state.characterAttackCount += 1
       const baseAngle = Math.atan2(target.y - state.player.y, target.x - state.player.x) + (index - (projectileCount - 1) / 2) * 0.16
-      const critical = random(state) < state.player.criticalChance
+      const critical = random(state) < effectiveCritChance
       const split = state.characterAttackCount % 6 === 0
       for (const angleOffset of split ? [-0.22, 0, 0.22] : [0]) {
         const angle = baseAngle + angleOffset
@@ -1628,7 +1906,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     if (target) {
       recordAttack(state)
       const targetAngle = Math.atan2(target.y - state.player.y, target.x - state.player.x)
-      const critical = random(state) < state.player.criticalChance
+      const critical = random(state) < effectiveCritChance
       const strikes = growth.count
       for (let strike = 0; strike < strikes; strike += 1) {
         const angle = targetAngle + (strike - (strikes - 1) / 2) * 0.18
@@ -1677,7 +1955,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     const targetAngle = Math.atan2(target.y - state.player.y, target.x - state.player.x)
     for (let index = 0; index < projectileCount; index += 1) {
       const angle = targetAngle + (index - (projectileCount - 1) / 2) * 0.18
-      const critical = random(state) < state.player.criticalChance
+      const critical = random(state) < effectiveCritChance
       state.playerProjectiles.push({
         id: state.nextId++, kind: evolved ? 'thunder-firecracker' : 'firecracker', x: state.player.x, y: state.player.y,
         vx: Math.cos(angle) * (250 + firecrackerLevel * 12), vy: Math.sin(angle) * (250 + firecrackerLevel * 12),
@@ -1982,6 +2260,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     if (enemy.hp <= 0) {
       if (enemy.kind === 'boss') {
         state.kills += 1
+        if (state.v4) state.v4.ultGauge = Math.min(100, Number((state.v4.ultGauge + 35).toFixed(4)))
         state.corruptionInset = 0
         state.enemyProjectiles = []
         state.bossHazards = []
@@ -2025,8 +2304,27 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
       }
       state.kills += 1
       state.waveKills += 1
+      if (state.v4) {
+        const gain = enemy.kind === 'treasure-goblin' ? 25 : enemy.elite ? 14 : 4.5
+        state.v4.ultGauge = Math.min(100, Number((state.v4.ultGauge + gain).toFixed(4)))
+      }
       if (state.chosenUpgrades.includes('battle-fury')) state.runStats.maxBattleFuryStacks = Math.max(state.runStats.maxBattleFuryStacks, Math.floor(state.waveKills / 50))
       state.drops.push({ id: state.nextId++, kind: 'xp', x: enemy.x, y: enemy.y, value: enemy.elite ? 10 : 4 })
+      if (enemy.kind === 'treasure-goblin') {
+        for (let idx = 0; idx < 8; idx += 1) {
+          const coinAngle = (idx * Math.PI * 2) / 8 + (random(state) - 0.5) * 0.25
+          const dist = 22 + random(state) * 28
+          const cx = Math.min(1530, Math.max(70, enemy.x + Math.cos(coinAngle) * dist))
+          const cy = Math.min(930, Math.max(95, enemy.y + Math.sin(coinAngle) * dist))
+          state.drops.push({ id: state.nextId++, kind: 'coin', x: cx, y: cy, value: 5 })
+        }
+        const chestX = Math.min(1530, Math.max(70, enemy.x))
+        const chestY = Math.min(930, Math.max(95, enemy.y))
+        state.chests.push({ id: state.nextId++, x: chestX, y: chestY, life: 32, age: 0 })
+        state.effects.push({ id: state.nextId++, kind: 'chest-drop', x: chestX, y: chestY, value: 0, life: 0.65, angle: 0 })
+        state.effects.push({ id: state.nextId++, kind: 'goblin-kill', x: enemy.x, y: enemy.y, value: 8, life: 0.85, angle: 0 })
+        if (state.v4) state.v4.goblinsSlain += 1
+      }
       if (enemy.affixes?.includes('splitter') && !enemy.isMini) {
         const miniHp = Math.max(1, Math.round(enemy.maxHp * 0.35))
         for (const offset of [-18, 18]) {
@@ -2047,7 +2345,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         state.chests.push({ id: state.nextId++, x: chestX, y: chestY, life: 28, age: 0 })
         state.effects.push({ id: state.nextId++, kind: 'chest-drop', x: chestX, y: chestY, value: 0, life: 0.65, angle: 0 })
       }
-      if (state.kills % 2 === 0) state.drops.push({ id: state.nextId++, kind: 'coin', x: enemy.x + 8, y: enemy.y, value: 2 })
+      if (enemy.kind !== 'treasure-goblin' && state.kills % 2 === 0) state.drops.push({ id: state.nextId++, kind: 'coin', x: enemy.x + 8, y: enemy.y, value: 2 })
       if (state.kills % 8 === 0) state.drops.push({ id: state.nextId++, kind: 'heal', x: enemy.x - 8, y: enemy.y, value: 10 })
       state.effects.push({ id: state.nextId++, kind: 'kill', x: enemy.x, y: enemy.y, value: 0, life: 0.36, angle: 0 })
     }

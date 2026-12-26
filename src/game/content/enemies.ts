@@ -12,7 +12,9 @@ export const mapEnemyIds = [
   'storm-crane',
 ] as const
 export type MapEnemyKind = typeof mapEnemyIds[number]
-export type EnemyKind = RegularEnemyKind | SpecialEnemyKind | MapEnemyKind | 'boss'
+export const bonusEnemyIds = ['treasure-goblin'] as const
+export type BonusEnemyKind = typeof bonusEnemyIds[number]
+export type EnemyKind = RegularEnemyKind | SpecialEnemyKind | MapEnemyKind | BonusEnemyKind | 'boss'
 
 export type EliteAffix = 'swift' | 'splitter' | 'shielded'
 export const eliteAffixLabels: Record<EliteAffix, string> = {
@@ -26,6 +28,7 @@ export const injurySources = {
   assassin: '鼬鼠突刺', sorcerer: '狐妖接触', bomber: '毒菌接触', healer: '竹灵接触',
   thornback: '豪猪刺击', 'frost-toad': '毒蟾寒咬', 'wisp-lantern': '鬼火灼烧',
   'ember-golem': '赤焰重击', 'blood-crow': '血鸦掠击', 'thunder-puppet': '雷傀剑斩', 'storm-crane': '雷鹤撞击',
+  'treasure-goblin': '灵鼠撞击',
   boss: '妖王接触',
   'elite-chaser': '赤纹竹鼠冲撞', 'enemy-shot': '妖灵弹幕', root: '巨灵根刺', shockwave: '妖王冲击波',
   lightning: '九霄落雷', magma: '熔岩爆裂',
@@ -54,4 +57,8 @@ export const mapEnemyDefinitions: Record<MapEnemyKind, { name: string; unlockWav
   'blood-crow': { name: '血翼妖鸦', unlockWave: 2, threat: 2, baseHp: 30, size: 52, trait: '成群高速包抄的迅捷暗鸦' },
   'thunder-puppet': { name: '雷纹剑傀', unlockWave: 3, threat: 4, baseHp: 58, size: 62, trait: '蓄力红线瞬步电剑突刺' },
   'storm-crane': { name: '天雷鹤灵', unlockWave: 5, threat: 4, baseHp: 46, size: 60, trait: '远程在侠客脚下召唤延迟天雷圈' },
+}
+
+export const bonusEnemyDefinitions: Record<BonusEnemyKind, { name: string; baseHp: number; size: number; trait: string }> = {
+  'treasure-goblin': { name: '聚宝灵鼠', baseHp: 135, size: 58, trait: '背负金袋狂奔并沿途洒下铜钱，限时击破必掉天机宝箱！' },
 }

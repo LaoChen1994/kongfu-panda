@@ -40,6 +40,14 @@ export type Burst3DKind =
 
 export type DamageTextTier3D = 'normal' | 'crit' | 'evolved' | 'thunder' | 'heal'
 
+export interface OffscreenIndicator3D {
+  kind: 'boss' | 'chest' | 'goblin'
+  screenX: number
+  screenY: number
+  angleRad: number
+  label: string
+}
+
 export interface SyncOptions3D {
   battleActive: boolean
   reducedMotion: boolean
@@ -93,6 +101,14 @@ interface LightningBolt3D {
   group: THREE.Group
   life: number
   maxLife: number
+}
+
+interface UltimateEffect3D {
+  kind: CharacterId
+  group: THREE.Group
+  age: number
+  maxAge: number
+  update: (u: number, dt: number, reducedMotion: boolean) => void
 }
 
 interface FloatingTextItem {
@@ -603,6 +619,10 @@ export class BattleRenderer3D {
   private fissures: GroundFissure3D[] = []
   private fissureCursor = 0
   private transientBolts: LightningBolt3D[] = []
+  private ultimateEffects: UltimateEffect3D[] = []
+  private ultZoomPunch = 0
+  private lastUltVfxMs = 0
+  private lastPerfectDodgeVfxMs = 0
   private seenSimEffectIds = new Set<number>()
 
   private impactLight: THREE.PointLight
@@ -1406,9 +1426,17 @@ export class BattleRenderer3D {
   }
 
   triggerShake(intensity: number, duration = 0.14): void {
-    this.shakeIntensity = Math.max(this.shakeIntensity, intensity)
-    this.shakeDuration = Math.max(this.shakeDuration, duration)
-    this.shakeTime = Math.max(this.shakeTime, duration)
+    // Support both world-unit intensities (0.2..1.2) and 2D pixel-unit call sites (e.g., 12..20)
+    const worldIntensity = intensity > 2.5 ? Math.min(1.25, intensity * WORLD_SCALE) : intensity
+    if (this.shakeTime <= 0) {
+      this.shakeIntensity = worldIntensity
+      this.shakeDuration = duration
+      this.shakeTime = duration
+    } else {
+      this.shakeIntensity = Math.max(this.shakeIntensity, worldIntensity)
+      this.shakeDuration = Math.max(this.shakeDuration, duration)
+      this.shakeTime = Math.max(this.shakeTime, duration)
+    }
   }
 
   spawnShockwave(wx: number, wz: number, color: number, startR: number, endR: number, duration = 0.28): void {
@@ -1809,6 +1837,615 @@ export class BattleRenderer3D {
       lifeMin: 0.45,
       lifeMax: 0.85,
     })
+  }
+
+  /**
+   * Spawns each hero's signature 3D Ultimate Spectacle VFX (`万竹天龙破` / `漫天翠雨绝杀` / `太极镇岳金钟`),
+   * managed in a clean timed spectacle pool (`ultimateEffects`) with automatic disposal inside `sync()`.
+   */
+  spawnUltimateVfx(simX: number, simY: number, heroId: CharacterId): void {
+    if (this.disposed) return
+    this.lastUltVfxMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const wx = simToWorldX(simX)
+    const wz = simToWorldZ(simY)
+
+    // Cap concurrent ultimate groups to guarantee 60fps memory & draw-call discipline
+    while (this.ultimateEffects.length >= 4) {
+      const oldest = this.ultimateEffects.shift()
+      if (oldest) {
+        this.scene.remove(oldest.group)
+        disposeObject3D(oldest.group)
+      }
+    }
+
+    if (heroId === 'shanlan') {
+      // 山岚 — 万竹天龙破: 12 towering luminous emerald-gold 3D Bamboo Dragon Spears erupting in r=6.5 ring + golden spirals!
+      const group = new THREE.Group()
+      group.position.set(wx, 0, wz)
+
+      const shaftGeo = new THREE.CylinderGeometry(0.13, 0.22, 6.2, 8)
+      shaftGeo.translate(0, 3.1, 0)
+      const tipGeo = new THREE.ConeGeometry(0.36, 1.75, 6)
+      tipGeo.translate(0, 0.875, 0)
+      const nodeGeo = new THREE.TorusGeometry(0.22, 0.048, 6, 12)
+      nodeGeo.rotateX(Math.PI / 2)
+      const sheathGeo = new THREE.CylinderGeometry(0.26, 0.4, 7.6, 8, 1, true)
+      sheathGeo.translate(0, 3.8, 0)
+
+      // Shared golden helical dragon-spiral energy trail wrapping around each bamboo spear
+      const spiralPts: THREE.Vector3[] = []
+      for (let k = 0; k <= 24; k += 1) {
+        const tNorm = k / 24
+        const ang = tNorm * Math.PI * 3.5
+        const rad = 0.42 * (1 - tNorm * 0.42)
+        spiralPts.push(new THREE.Vector3(Math.cos(ang) * rad, tNorm * 7.2, Math.sin(ang) * rad))
+      }
+      const spiralGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(spiralPts), 26, 0.042, 5, false)
+
+      const shaftMat = createFigurineMaterial({
+        color: 0x3ef290,
+        emissive: 0x16c462,
+        emissiveIntensity: 1.35,
+        roughness: 0.18,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0.96,
+        rimColor: 0xfff5a8,
+        rimStrength: 0.72,
+      })
+      const goldTipMat = createFigurineMaterial({
+        color: 0xffe060,
+        emissive: 0xd99212,
+        emissiveIntensity: 1.45,
+        roughness: 0.14,
+        metalness: 0.76,
+        transparent: true,
+        opacity: 0.98,
+        rimColor: 0xffffd8,
+        rimStrength: 0.75,
+      })
+      const sheathMat = new THREE.MeshBasicMaterial({
+        color: 0x72ffb8,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+      const spiralMat = new THREE.MeshBasicMaterial({
+        color: 0xffe872,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+      const groundArrayMat = new THREE.MeshBasicMaterial({
+        map: this.sacredHaloTex,
+        color: 0x62f7a2,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+      const groundArray = new THREE.Mesh(new THREE.PlaneGeometry(14.4, 14.4), groundArrayMat)
+      groundArray.rotation.x = -Math.PI / 2
+      groundArray.position.y = 0.08
+      group.add(groundArray)
+
+      const spears: Array<{ pivot: THREE.Group; spiral: THREE.Mesh; delay: number }> = []
+      const ringRadius = 6.5
+      for (let i = 0; i < 12; i += 1) {
+        const a = (i / 12) * Math.PI * 2
+        const slot = new THREE.Group()
+        slot.position.set(Math.cos(a) * ringRadius, 0, Math.sin(a) * ringRadius)
+        slot.rotation.y = -a + Math.PI / 2
+
+        const pivot = new THREE.Group()
+        pivot.rotation.x = 0.12
+        pivot.position.y = -6.8
+
+        const shaft = new THREE.Mesh(shaftGeo, shaftMat)
+        const tip = new THREE.Mesh(tipGeo, goldTipMat)
+        tip.position.y = 6.15
+        const sheath = new THREE.Mesh(sheathGeo, sheathMat)
+        const spiral = new THREE.Mesh(spiralGeo, spiralMat)
+        pivot.add(shaft, tip, sheath, spiral)
+
+        for (const ny of [1.4, 3.2, 5.0]) {
+          const ring = new THREE.Mesh(nodeGeo, goldTipMat)
+          ring.position.y = ny
+          pivot.add(ring)
+        }
+        slot.add(pivot)
+        group.add(slot)
+        spears.push({ pivot, spiral, delay: (i % 3) * 0.045 })
+      }
+
+      this.scene.add(group)
+      this.spawnShockwave(wx, wz, 0x58f79e, 0.8, 8.2, 0.48)
+      this.spawnShockwave(wx, wz, 0xffe066, 0.5, 6.9, 0.38)
+      this.spawnGroundFissure(wx, wz, 2.25, 0x267540, 3.0)
+      this.flashImpactLight(wx, wz, 0xffe478, 28)
+      this.triggerShake(18, 0.35)
+      this.ultZoomPunch = 1.0
+      this.triggerScreenFlash(
+        'radial-gradient(circle at 50% 50%, rgba(255, 240, 150, 0.62), rgba(92, 245, 160, 0.24) 58%, transparent 100%)',
+        0.34,
+      )
+      this.spawnParticlesPalette(wx, wz, [0x62f7a4, 0xffe468, 0xd4ffe8, 0xffffff], 30, {
+        speedMin: 3.4,
+        speedMax: 9.2,
+        vyMin: 4.5,
+        vyMax: 10.5,
+        gravity: 9.5,
+        scale: 1.4,
+        lifeMin: 0.42,
+        lifeMax: 0.78,
+      })
+
+      let secondWaveFired = false
+      this.ultimateEffects.push({
+        kind: 'shanlan',
+        group,
+        age: 0,
+        maxAge: 1.25,
+        update: (u, dt, reducedMotion) => {
+          if (!secondWaveFired && u >= 0.24) {
+            secondWaveFired = true
+            this.spawnShockwave(wx, wz, 0xffe478, 1.2, 9.4, 0.46)
+          }
+          if (!reducedMotion) groundArray.rotation.z += dt * 1.9
+          const fade = u < 0.72 ? 1 : Math.max(0, 1 - (u - 0.72) / 0.28)
+          shaftMat.opacity = 0.96 * fade
+          goldTipMat.opacity = 0.98 * fade
+          sheathMat.opacity = 0.34 * fade
+          spiralMat.opacity = 0.9 * fade
+          groundArrayMat.opacity = 0.85 * fade
+          for (const sp of spears) {
+            const localU = Math.max(0, Math.min(1, (u - sp.delay) / Math.max(0.01, 0.22)))
+            const erupt = 1 - Math.pow(1 - localU, 3)
+            const ascend = u > 0.72 ? ((u - 0.72) / 0.28) * 3.4 : 0
+            sp.pivot.position.y = -6.8 * (1 - erupt) + ascend
+            if (!reducedMotion) sp.spiral.rotation.y += dt * 9.5
+          }
+        },
+      })
+      return
+    }
+
+    if (heroId === 'qingtuan') {
+      // 青团 — 漫天翠雨绝杀: 3 layered high-speed rotating emerald-jade tempest vortex rings + 28 spiraling emerald crystal shards!
+      const group = new THREE.Group()
+      group.position.set(wx, 0, wz)
+
+      const vortexLowMat = new THREE.MeshBasicMaterial({
+        map: this.sacredHaloTex,
+        color: 0x46f7a4,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+      const vortexLow = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 7.6), vortexLowMat)
+      vortexLow.rotation.x = -Math.PI / 2
+      vortexLow.position.y = 0.42
+      group.add(vortexLow)
+
+      const vortexMidGroup = new THREE.Group()
+      vortexMidGroup.position.y = 1.65
+      vortexMidGroup.rotation.set(0.18, 0, -0.12)
+      const vortexMidMat = new THREE.MeshBasicMaterial({
+        color: 0x74ffda,
+        transparent: true,
+        opacity: 0.86,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+      const midTorus = new THREE.Mesh(new THREE.TorusGeometry(3.8, 0.14, 8, 42), vortexMidMat)
+      midTorus.rotation.x = Math.PI / 2
+      const midSwirlMat = new THREE.MeshBasicMaterial({
+        map: this.slashTex,
+        color: 0x52f7b4,
+        transparent: true,
+        opacity: 0.62,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+      const midSwirl = new THREE.Mesh(new THREE.CylinderGeometry(4.3, 2.7, 2.2, 24, 1, true), midSwirlMat)
+      vortexMidGroup.add(midTorus, midSwirl)
+      group.add(vortexMidGroup)
+
+      const vortexHighGroup = new THREE.Group()
+      vortexHighGroup.position.y = 3.05
+      vortexHighGroup.rotation.set(-0.16, 0, 0.14)
+      const vortexHighMat = new THREE.MeshBasicMaterial({
+        color: 0xb6ffd8,
+        transparent: true,
+        opacity: 0.84,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+      const highTorus = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.11, 8, 36), vortexHighMat)
+      highTorus.rotation.x = Math.PI / 2
+      vortexHighGroup.add(highTorus)
+      group.add(vortexHighGroup)
+
+      // 28 luminous emerald crystal shards spiraling outward in 3D!
+      const shardEmeraldMat = createFigurineMaterial({
+        color: 0x52ffa8,
+        emissive: 0x16d478,
+        emissiveIntensity: 1.55,
+        roughness: 0.12,
+        metalness: 0.28,
+        flatShading: true,
+        transparent: true,
+        opacity: 0.96,
+        rimColor: 0xe2fff2,
+        rimStrength: 0.72,
+      })
+      const shardCyanMat = createFigurineMaterial({
+        color: 0x7ef8ff,
+        emissive: 0x22cce0,
+        emissiveIntensity: 1.5,
+        roughness: 0.12,
+        metalness: 0.25,
+        flatShading: true,
+        transparent: true,
+        opacity: 0.96,
+        rimColor: 0xffffff,
+        rimStrength: 0.75,
+      })
+      const shards: Array<{ mesh: THREE.Mesh; baseAngle: number; startY: number; endY: number; endR: number; spinDir: number }> = []
+      for (let i = 0; i < 28; i += 1) {
+        const mesh = new THREE.Mesh(this.leafKunaiEvoGeo, i % 3 === 0 ? shardCyanMat : shardEmeraldMat)
+        mesh.userData.sharedGeo = true
+        const scale = 0.95 + (i % 4) * 0.2
+        mesh.scale.setScalar(scale)
+        const baseAngle = (i / 28) * Math.PI * 2
+        const tier = i % 3
+        const startY = 0.65 + tier * 0.95
+        const endY = startY + 0.9 + (i % 2) * 0.75
+        const endR = 6.2 + (i % 4) * 0.95
+        group.add(mesh)
+        shards.push({ mesh, baseAngle, startY, endY, endR, spinDir: i % 2 === 0 ? 1 : -1 })
+      }
+
+      this.scene.add(group)
+      this.spawnShockwave(wx, wz, 0x48f5a8, 0.6, 7.8, 0.42)
+      this.spawnShockwave(wx, wz, 0x7ef8ff, 0.4, 5.8, 0.32)
+      this.flashImpactLight(wx, wz, 0x52f7b2, 24)
+      this.triggerShake(12, 0.25)
+      this.triggerScreenFlash(
+        'radial-gradient(circle at 50% 50%, rgba(110, 255, 192, 0.52), rgba(54, 214, 158, 0.22) 60%, transparent 100%)',
+        0.28,
+      )
+      this.spawnParticlesPalette(wx, wz, [0x52ffa8, 0x7ef8ff, 0xd8ffe8, 0xffe478], 24, {
+        speedMin: 3.6,
+        speedMax: 9.0,
+        vyMin: 2.8,
+        vyMax: 7.4,
+        gravity: 6.5,
+        scale: 1.25,
+        lifeMin: 0.34,
+        lifeMax: 0.68,
+      })
+
+      this.ultimateEffects.push({
+        kind: 'qingtuan',
+        group,
+        age: 0,
+        maxAge: 1.05,
+        update: (u, dt, reducedMotion) => {
+          const ease = 1 - Math.pow(1 - u, 2.2)
+          const fade = u < 0.65 ? 1 : Math.max(0, 1 - (u - 0.65) / 0.35)
+          const spinScale = reducedMotion ? 0.25 : 1
+
+          vortexLow.scale.setScalar(0.85 + ease * 0.92)
+          vortexLow.rotation.z += dt * 12.5 * spinScale
+          vortexMidGroup.scale.setScalar(0.7 + ease * 0.95)
+          vortexMidGroup.rotation.y -= dt * 15.0 * spinScale
+          vortexHighGroup.scale.setScalar(0.65 + ease * 1.05)
+          vortexHighGroup.rotation.y += dt * 18.0 * spinScale
+
+          vortexLowMat.opacity = 0.88 * fade
+          vortexMidMat.opacity = 0.86 * fade
+          midSwirlMat.opacity = 0.62 * fade
+          vortexHighMat.opacity = 0.84 * fade
+          shardEmeraldMat.opacity = 0.96 * fade
+          shardCyanMat.opacity = 0.96 * fade
+
+          for (const sh of shards) {
+            const ang = sh.baseAngle + ease * Math.PI * 2.15 * spinScale
+            const r = 1.05 + ease * sh.endR
+            const y = sh.startY + (sh.endY - sh.startY) * ease
+            sh.mesh.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r)
+            sh.mesh.rotation.set(0.25 * sh.spinDir, -ang, ease * 6.5 * sh.spinDir * spinScale)
+          }
+        },
+      })
+      return
+    }
+
+    // 石墨 — 太极镇岳金钟: Monumental translucent 3D Golden Temple Bell (LatheGeometry + glowing Taiji band!) descending with 3 staggered seismic shockwaves!
+    const group = new THREE.Group()
+    group.position.set(wx, 0, wz)
+
+    // Authentic carved imperial bronze-gold temple bell profile (`古刹洪钟` LatheGeometry)
+    const bellProfile: THREE.Vector2[] = [
+      new THREE.Vector2(3.18, 0.0),
+      new THREE.Vector2(3.04, 0.36),
+      new THREE.Vector2(2.74, 0.92),
+      new THREE.Vector2(2.48, 1.85),
+      new THREE.Vector2(2.26, 2.95),
+      new THREE.Vector2(1.94, 3.85),
+      new THREE.Vector2(1.38, 4.46),
+      new THREE.Vector2(0.62, 4.82),
+      new THREE.Vector2(0.0, 4.96),
+    ]
+    const bellGeo = new THREE.LatheGeometry(bellProfile, 30)
+
+    const bellOuterMat = createFigurineMaterial({
+      color: 0xffd648,
+      emissive: 0xd98a12,
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
+      metalness: 0.74,
+      transparent: true,
+      opacity: 0.56,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      rimColor: 0xfff8c4,
+      rimStrength: 0.95,
+    })
+    const bellInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xffe87a,
+      transparent: true,
+      opacity: 0.26,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const bellGoldSolidMat = createFigurineMaterial({
+      color: 0xffe05c,
+      emissive: 0xb8740e,
+      emissiveIntensity: 0.95,
+      roughness: 0.22,
+      metalness: 0.85,
+      transparent: true,
+      opacity: 0.86,
+      rimColor: 0xfff6c4,
+      rimStrength: 0.65,
+    })
+    const taijiBandMat = new THREE.MeshBasicMaterial({
+      color: 0x6ef8ff,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const taijiRimMat = new THREE.MeshBasicMaterial({
+      color: 0xfff2a4,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+
+    const bellPivot = new THREE.Group()
+    bellPivot.position.y = 10.2
+
+    const bellOuter = new THREE.Mesh(bellGeo, bellOuterMat)
+    const bellInner = new THREE.Mesh(bellGeo, bellInnerMat)
+    bellInner.scale.set(0.95, 0.98, 0.95)
+    bellPivot.add(bellOuter, bellInner)
+
+    // Glowing Taiji scripture band wrapping the bell's belly + double golden trim rings
+    const taijiBand = new THREE.Mesh(new THREE.CylinderGeometry(2.44, 2.66, 0.78, 30, 1, true), taijiBandMat)
+    taijiBand.position.y = 1.68
+    bellPivot.add(taijiBand)
+
+    const bandTopRim = new THREE.Mesh(new THREE.TorusGeometry(2.46, 0.068, 8, 36), taijiRimMat)
+    bandTopRim.rotation.x = Math.PI / 2
+    bandTopRim.position.y = 2.08
+    const bandBotRim = new THREE.Mesh(new THREE.TorusGeometry(2.68, 0.068, 8, 36), taijiRimMat)
+    bandBotRim.rotation.x = Math.PI / 2
+    bandBotRim.position.y = 1.28
+    const mouthRim = new THREE.Mesh(new THREE.TorusGeometry(3.16, 0.11, 8, 36), bellGoldSolidMat)
+    mouthRim.rotation.x = Math.PI / 2
+    mouthRim.position.y = 0.06
+    bellPivot.add(bandTopRim, bandBotRim, mouthRim)
+
+    // 12 imperial bronze shoulder boss studs (`乳钉`) + twin-dragon suspension finial crown (`蒲牢钟钮`)
+    const studGeo = new THREE.SphereGeometry(0.11, 8, 6)
+    for (let i = 0; i < 12; i += 1) {
+      const a = (i / 12) * Math.PI * 2
+      const stud = new THREE.Mesh(studGeo, bellGoldSolidMat)
+      stud.position.set(Math.cos(a) * 2.18, 3.22, Math.sin(a) * 2.18)
+      bellPivot.add(stud)
+    }
+    const crownLoopA = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.11, 8, 18, Math.PI), bellGoldSolidMat)
+    crownLoopA.position.y = 4.92
+    const crownLoopB = crownLoopA.clone()
+    crownLoopB.rotation.y = Math.PI / 2
+    bellPivot.add(crownLoopA, crownLoopB)
+    group.add(bellPivot)
+
+    // Monumental glowing Taiji / Bagua ground seal disc directly beneath the Golden Bell
+    const baguaMat = new THREE.MeshBasicMaterial({
+      map: this.baguaTex,
+      color: 0xffe066,
+      transparent: true,
+      opacity: 0.86,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const baguaDisc = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 8.8), baguaMat)
+    baguaDisc.rotation.x = -Math.PI / 2
+    baguaDisc.position.y = 0.08
+    group.add(baguaDisc)
+
+    this.scene.add(group)
+    this.flashImpactLight(wx, wz, 0xffd858, 30)
+    this.triggerShake(20, 0.4)
+    this.triggerScreenFlash(
+      'radial-gradient(circle at 50% 48%, rgba(255, 224, 118, 0.58), rgba(96, 236, 255, 0.22) 58%, transparent 100%)',
+      0.36,
+    )
+    this.spawnParticlesPalette(wx, wz, [0xffe066, 0x6ef8ff, 0xffb838, 0xffffff], 30, {
+      speedMin: 2.8,
+      speedMax: 8.6,
+      vyMin: 3.4,
+      vyMax: 8.8,
+      gravity: 9.0,
+      scale: 1.38,
+      lifeMin: 0.45,
+      lifeMax: 0.85,
+    })
+
+    let wave1Fired = false
+    let wave2Fired = false
+    let wave3Fired = false
+    this.ultimateEffects.push({
+      kind: 'shimo',
+      group,
+      age: 0,
+      maxAge: 1.38,
+      update: (u, dt, reducedMotion) => {
+        if (u < 0.16) {
+          const d = u / 0.16
+          bellPivot.position.y = 10.2 * (1 - d * d * d)
+        } else {
+          const ascend = u > 0.78 ? ((u - 0.78) / 0.22) * 2.2 : 0
+          bellPivot.position.y = 0.04 + ascend
+          if (!reducedMotion && u < 0.62) {
+            const chime = Math.sin((u - 0.16) * 44) * Math.max(0, 1 - (u - 0.16) / 0.46) * 0.065
+            bellPivot.scale.set(1 + chime, 1 - chime * 0.75, 1 + chime)
+          } else {
+            bellPivot.scale.set(1, 1, 1)
+          }
+        }
+
+        // 3 staggered expanding golden-cyan seismic shockwaves!
+        if (!wave1Fired && u >= 0.16) {
+          wave1Fired = true
+          this.spawnShockwave(wx, wz, 0xffd84d, 1.2, 7.6, 0.46)
+          this.spawnGroundFissure(wx, wz, 2.5, 0x9c6b16, 3.2)
+          this.flashImpactLight(wx, wz, 0xffe478, 30)
+        }
+        if (!wave2Fired && u >= 0.34) {
+          wave2Fired = true
+          this.spawnShockwave(wx, wz, 0x62f5ff, 1.5, 9.4, 0.5)
+        }
+        if (!wave3Fired && u >= 0.52) {
+          wave3Fired = true
+          this.spawnShockwave(wx, wz, 0xffe87a, 1.8, 11.0, 0.54)
+        }
+
+        if (!reducedMotion) {
+          bellPivot.rotation.y += dt * 0.75
+          baguaDisc.rotation.z -= dt * 1.45
+        }
+        const fade = u < 0.76 ? 1 : Math.max(0, 1 - (u - 0.76) / 0.24)
+        bellOuterMat.opacity = 0.56 * fade
+        bellInnerMat.opacity = 0.26 * fade
+        bellGoldSolidMat.opacity = 0.86 * fade
+        taijiBandMat.opacity = 0.92 * fade
+        taijiRimMat.opacity = 0.88 * fade
+        baguaMat.opacity = 0.86 * fade
+      },
+    })
+  }
+
+  /** Spawns crisp concentric cyan-gold time-dilation ripple rings, cyan-white sparks, cool flash & `"身法破招!"` callout */
+  spawnPerfectDodgeVfx(simX: number, simY: number): void {
+    if (this.disposed) return
+    this.lastPerfectDodgeVfxMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const wx = simToWorldX(simX)
+    const wz = simToWorldZ(simY)
+
+    this.spawnShockwave(wx, wz, 0xd8ffff, 0.35, 3.3, 0.28)
+    this.spawnShockwave(wx, wz, 0x5ef5ff, 0.52, 5.1, 0.38)
+    this.spawnShockwave(wx, wz, 0xffe066, 0.68, 6.5, 0.48)
+    this.flashImpactLight(wx, wz, 0x76f7ff, 18)
+    this.triggerScreenFlash(
+      'radial-gradient(circle at 50% 50%, rgba(124, 245, 255, 0.38), rgba(64, 196, 255, 0.14) 60%, transparent 100%)',
+      0.24,
+    )
+    this.spawnParticlesPalette(wx, wz, [0x76f7ff, 0xe8ffff, 0xffe478, 0xffffff], 22, {
+      speedMin: 2.8,
+      speedMax: 7.4,
+      vyMin: 2.2,
+      vyMax: 6.4,
+      gravity: 5.5,
+      scale: 1.15,
+      lifeMin: 0.32,
+      lifeMax: 0.62,
+    })
+    this.spawnDamageText(simX, simY - 26, t('身法破招!'), '#8cf8ff', '#072433', 24, true, 'thunder')
+  }
+
+  /**
+   * Projects live Bosses, Treasure Goblins (`聚宝灵鼠`), and dropped Treasure Chests through the active 3D camera
+   * into viewport edge radar indicators whenever their NDC falls outside `[-0.90, 0.90]` or behind the camera (`z > 1`).
+   */
+  getOffscreenIndicators(state: GameState): OffscreenIndicator3D[] {
+    if (this.disposed) return []
+    const vw = this.container.clientWidth || 960
+    const vh = this.container.clientHeight || 540
+    const cx = vw * 0.5
+    const cy = vh * 0.5
+    const minX = 48
+    const maxX = Math.max(minX, vw - 48)
+    const minY = 82
+    const maxY = Math.max(minY, vh - 88)
+
+    const results: OffscreenIndicator3D[] = []
+    const pushTarget = (
+      kind: 'boss' | 'chest' | 'goblin',
+      simX: number,
+      simY: number,
+      wy: number,
+      label: string,
+    ): void => {
+      this.projVec.set(simToWorldX(simX), wy, simToWorldZ(simY)).project(this.camera)
+      const ndcX = this.projVec.x
+      const ndcY = this.projVec.y
+      const behind = this.projVec.z > 1
+      if (!behind && Math.abs(ndcX) <= 0.9 && Math.abs(ndcY) <= 0.9) return
+
+      let dx = ndcX * cx
+      let dy = -ndcY * cy
+      if (behind) {
+        dx = -dx
+        dy = -dy
+      }
+      if (Math.hypot(dx, dy) < 1e-4) dy = 1
+
+      const tx = dx > 0 ? (maxX - cx) / dx : dx < 0 ? (minX - cx) / dx : Infinity
+      const ty = dy > 0 ? (maxY - cy) / dy : dy < 0 ? (minY - cy) / dy : Infinity
+      const scale = Math.min(tx, ty)
+      const screenX = THREE.MathUtils.clamp(cx + dx * scale, minX, maxX)
+      const screenY = THREE.MathUtils.clamp(cy + dy * scale, minY, maxY)
+      const angleRad = Math.atan2(dy, dx)
+      results.push({ kind, screenX, screenY, angleRad, label })
+    }
+
+    for (const enemy of state.enemies) {
+      if (enemy.hp <= 0) continue
+      if (enemy.kind === 'boss') {
+        pushTarget('boss', enemy.x, enemy.y, 2.2, t(enemy.isMidBoss ? '精英首领' : '妖王'))
+      } else if (enemy.kind === 'treasure-goblin') {
+        pushTarget('goblin', enemy.x, enemy.y, 1.2, t('聚宝灵鼠'))
+      }
+    }
+    for (const chest of state.chests ?? []) {
+      if (chest.life <= 0) continue
+      pushTarget('chest', chest.x, chest.y, 1.0, t('天机宝箱'))
+    }
+    return results
   }
 
   spawnDamageText(
@@ -2444,6 +3081,12 @@ export class BattleRenderer3D {
       this.disposeBoltGroup(bolt.group)
     }
     this.transientBolts = []
+    for (const ult of this.ultimateEffects) {
+      this.scene.remove(ult.group)
+      disposeObject3D(ult.group)
+    }
+    this.ultimateEffects = []
+    this.ultZoomPunch = 0
     this.seenSimEffectIds.clear()
 
     for (const ft of this.floatingTexts) ft.el.remove()
@@ -2795,6 +3438,39 @@ export class BattleRenderer3D {
       } else if (eff.kind === 'player-hit') {
         this.hurtArcAngle = eff.angle
         this.hurtArcLife = 0.45
+      } else if (eff.kind === 'ult-shanlan' || eff.kind === 'ult-qingtuan' || eff.kind === 'ult-shimo') {
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        if (nowMs - this.lastUltVfxMs > 150) {
+          const heroId: CharacterId =
+            eff.kind === 'ult-qingtuan' ? 'qingtuan' : eff.kind === 'ult-shimo' ? 'shimo' : 'shanlan'
+          this.spawnUltimateVfx(eff.x, eff.y, heroId)
+        }
+      } else if (eff.kind === 'perfect-dodge') {
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        if (nowMs - this.lastPerfectDodgeVfxMs > 150) {
+          this.spawnPerfectDodgeVfx(eff.x, eff.y)
+        }
+      } else if (eff.kind === 'goblin-spawn') {
+        this.spawnShockwave(ex, ez, 0xffd84d, 0.5, 4.4, 0.42)
+        this.flashImpactLight(ex, ez, 0xffe066, 16)
+        this.spawnParticlesPalette(ex, ez, BOUNTY_FOUNTAIN_COLORS, 16, {
+          speedMin: 1.8,
+          speedMax: 4.8,
+          vyMin: 3.4,
+          vyMax: 7.2,
+          gravity: 9.5,
+        })
+      } else if (eff.kind === 'goblin-kill') {
+        this.spawnBountyCelebrate(eff.x, eff.y)
+      } else if (eff.kind === 'goblin-escape') {
+        this.spawnShockwave(ex, ez, 0xffb84d, 0.4, 3.2, 0.34)
+        this.spawnParticlesPalette(ex, ez, [0xffd84d, 0xd8c8a0, 0xffffff], 14, {
+          speedMin: 1.4,
+          speedMax: 3.8,
+          vyMin: 2.8,
+          vyMax: 6.2,
+          gravity: 6.0,
+        })
       }
     }
     for (const id of this.seenSimEffectIds) {
@@ -3003,6 +3679,8 @@ export class BattleRenderer3D {
       let desiredYaw: number
       if (isLineCharger && enemy.chargeAngle !== undefined && ((enemy.telegraph ?? 0) > 0 || enemy.dashTime > 0)) {
         desiredYaw = Math.atan2(Math.cos(enemy.chargeAngle), Math.sin(enemy.chargeAngle))
+      } else if (enemy.kind === 'treasure-goblin' && Math.hypot(enemy.vx, enemy.vy) > 5) {
+        desiredYaw = Math.atan2(enemy.vx, enemy.vy)
       } else {
         const dx = state.player.x - enemy.x
         const dy = state.player.y - enemy.y
@@ -3028,9 +3706,11 @@ export class BattleRenderer3D {
               enemy.kind === 'thunder-puppet' ||
               enemy.kind === 'storm-crane'
             ? 2.8
-            : enemy.isMini
-              ? 1.85
-              : 2.35
+            : enemy.kind === 'treasure-goblin'
+              ? 2.65
+              : enemy.isMini
+                ? 1.85
+                : 2.35
       if (showHp) {
         const ratio = Math.max(0.02, enemy.hp / Math.max(1, enemy.maxHp))
         entry.hpBarGroup.position.set(ex, barY, ez)
@@ -4456,6 +5136,18 @@ export class BattleRenderer3D {
         }
       })
     }
+    for (let i = this.ultimateEffects.length - 1; i >= 0; i -= 1) {
+      const ult = this.ultimateEffects[i]
+      if (opts.battleActive) ult.age += safeDt
+      if (ult.age >= ult.maxAge) {
+        this.scene.remove(ult.group)
+        disposeObject3D(ult.group)
+        this.ultimateEffects.splice(i, 1)
+        continue
+      }
+      const u = Math.max(0, Math.min(1, ult.age / Math.max(0.01, ult.maxAge)))
+      ult.update(u, safeDt, opts.reducedMotion)
+    }
     if (this.impactLightLife > 0 && opts.battleActive) {
       this.impactLightLife = Math.max(0, this.impactLightLife - safeDt)
       this.impactLight.intensity = this.impactLightMaxIntensity * (this.impactLightLife / 0.24)
@@ -4508,8 +5200,12 @@ export class BattleRenderer3D {
     }
 
     const desiredCamX = clampX + bossBiasX
-    const desiredCamY = (17.0 + feverPullY) * bossDistMul
-    const desiredCamZ = clampZ + bossBiasZ + (17.2 + feverPullZ) * bossDistMul
+    if (this.ultZoomPunch > 0 && opts.battleActive) {
+      this.ultZoomPunch = Math.max(0, this.ultZoomPunch - safeDt * 1.9)
+    }
+    const ultZoomMul = opts.reducedMotion ? 1 : 1 - Math.sin(this.ultZoomPunch * Math.PI) * 0.11
+    const desiredCamY = (17.0 + feverPullY) * bossDistMul * ultZoomMul
+    const desiredCamZ = clampZ + bossBiasZ + (17.2 + feverPullZ) * bossDistMul * ultZoomMul
     const camLerp = bossIntroActive && opts.battleActive ? Math.min(1, safeDt * 9.5) : opts.battleActive ? Math.min(1, safeDt * 7.5) : 1
     this.camPos.x += (desiredCamX - this.camPos.x) * camLerp
     this.camPos.y += (desiredCamY - this.camPos.y) * camLerp
@@ -4525,6 +5221,7 @@ export class BattleRenderer3D {
       const mag = this.shakeIntensity * (this.shakeTime / Math.max(0.01, this.shakeDuration))
       sx = (Math.random() - 0.5) * mag
       sy = (Math.random() - 0.5) * mag
+      if (this.shakeTime <= 0) this.shakeIntensity = 0
     }
     this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z)
     this.camera.lookAt(this.camTarget)
@@ -4615,6 +5312,8 @@ export class BattleRenderer3D {
     if (this.corruptionWalls) disposeObject3D(this.corruptionWalls)
     for (const bolt of this.transientBolts) this.disposeBoltGroup(bolt.group)
     this.transientBolts = []
+    for (const ult of this.ultimateEffects) disposeObject3D(ult.group)
+    this.ultimateEffects = []
     for (const ft of this.floatingTexts) ft.el.remove()
     this.floatingTexts = []
     disposeObject3D(this.heroRig.root)

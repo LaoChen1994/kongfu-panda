@@ -7184,3 +7184,586 @@ html[data-reduced-motion="true"] :is(.map-chip, .result-endless-btn) {
 html[data-reduced-motion="true"] :is(.map-chip, .result-endless-btn):is(:hover, :focus-visible, :active) {
   transform: none !important;
 }
+
+/* =========================================================
+   v4.0 — ACTIVE ULTIMATE ORB (Q), OFF-SCREEN RADAR ARROWS,
+   3-SCHOOL SET SYNERGY BADGES & PERFECT DODGE VIGNETTE
+   ========================================================= */
+
+/* 1. Active Ultimate Orb (#ult-hud-btn) right beside #weapon-strip */
+.ult-hud-btn {
+  --ult-pct: 0%;
+  --ult-accent: #fbbf24;
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 74px;
+  height: 74px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff6dc;
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.65));
+  transition: transform var(--dur-press) var(--ease-out), filter 200ms var(--ease-out);
+}
+.ult-hud-btn[hidden] { display: none !important; }
+.ult-hud-btn:focus-visible { outline: 2.5px solid var(--gold-bright); outline-offset: 3px; }
+.ult-hud-btn:active { transform: scale(0.93); }
+@media (hover: hover) and (pointer: fine) {
+  .ult-hud-btn:hover { transform: translateY(-2px) scale(1.03); }
+}
+
+.ult-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from -90deg,
+    var(--ult-accent) 0%,
+    #fff3b0 var(--ult-pct),
+    rgba(226, 188, 102, 0.18) var(--ult-pct) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 240, 194, 0.28),
+    0 0 14px color-mix(in srgb, var(--ult-accent) 28%, transparent);
+  transition: box-shadow 220ms var(--ease-out);
+}
+.ult-core {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: calc(100% - 9px);
+  height: calc(100% - 9px);
+  padding: 4px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(232, 192, 102, 0.44);
+  background:
+    radial-gradient(circle at 50% 30%, rgba(34, 72, 52, 0.94) 0%, rgba(10, 24, 18, 0.98) 76%);
+  box-shadow:
+    inset 0 2px 6px rgba(255, 246, 210, 0.14),
+    inset 0 -6px 12px rgba(0, 0, 0, 0.58);
+  text-align: center;
+  overflow: hidden;
+  transition: background 240ms var(--ease-out), border-color 240ms var(--ease-out);
+}
+.ult-pct-text {
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1.05;
+  color: #ffe9a3;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+}
+.ult-name {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  color: #cfe4d0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ult-kbd {
+  position: absolute;
+  z-index: 3;
+  bottom: -6px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 232, 168, 0.78);
+  background: linear-gradient(180deg, #2b4737, #102018);
+  color: #fff3c8;
+  font: 800 10.5px/1.25 var(--font-ui);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+/* Ready State (100%): Radiant Golden-Jade Pulse + Shimmer */
+.ult-hud-btn.is-ready {
+  animation: ult-orb-pulse 1.55s ease-in-out infinite;
+}
+.ult-hud-btn.is-ready .ult-ring {
+  background: conic-gradient(from -90deg, #4ade80 0%, var(--ult-accent) 36%, #fff6be 68%, #4ade80 100%);
+  box-shadow:
+    0 0 0 2px rgba(255, 246, 196, 0.92),
+    0 0 24px color-mix(in srgb, var(--ult-accent) 78%, #fbbf24),
+    0 0 42px rgba(74, 222, 128, 0.48);
+}
+.ult-hud-btn.is-ready .ult-ring::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 240, 174, 0.72);
+  border-right-color: transparent;
+  border-left-color: rgba(110, 244, 168, 0.75);
+  animation: ult-ring-spin 2.8s linear infinite;
+  pointer-events: none;
+}
+.ult-hud-btn.is-ready .ult-core {
+  border-color: #fff0a8;
+  background:
+    radial-gradient(circle at 50% 28%, rgba(154, 108, 26, 0.95) 0%, rgba(28, 66, 42, 0.96) 62%, rgba(12, 30, 20, 0.98) 100%);
+  box-shadow:
+    inset 0 0 18px rgba(255, 226, 118, 0.42),
+    inset 0 2px 6px rgba(255, 252, 224, 0.36);
+}
+.ult-hud-btn.is-ready .ult-pct-text {
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  color: #fffbe0;
+  text-shadow: 0 0 10px rgba(255, 224, 110, 0.9), 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+.ult-hud-btn.is-ready .ult-name {
+  color: #ffe89e;
+}
+.ult-hud-btn.is-ready .ult-kbd {
+  border-color: #fff5bf;
+  background: linear-gradient(180deg, #f8d46c, #c5821c);
+  color: #1f1203;
+  box-shadow: 0 0 12px rgba(255, 218, 96, 0.7), 0 3px 8px rgba(0, 0, 0, 0.55);
+}
+.ult-hud-btn.is-active .ult-ring {
+  box-shadow:
+    0 0 0 3px #ffffff,
+    0 0 34px color-mix(in srgb, var(--ult-accent) 95%, #ffffff);
+}
+@keyframes ult-orb-pulse {
+  0%, 100% { transform: scale(1); filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 12px rgba(251, 191, 36, 0.38)); }
+  50% { transform: scale(1.06); filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 22px rgba(251, 191, 36, 0.72)); }
+}
+@keyframes ult-ring-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 2. Compact Combat HUD Active School Synergy Strip (#hud-synergy-strip) */
+.hud-synergy-strip {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.hud-synergy-strip[hidden] { display: none !important; }
+.hud-synergy-pill {
+  --school-accent: #4ade80;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 4px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--school-accent) 72%, rgba(255, 240, 196, 0.3));
+  background: linear-gradient(160deg, rgba(16, 38, 28, 0.92), rgba(7, 17, 13, 0.95));
+  color: #f3ecd4;
+  font: 700 11px/1.2 var(--font-ui);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), 0 0 10px color-mix(in srgb, var(--school-accent) 26%, transparent);
+}
+.hud-synergy-pill.tier-2 {
+  border-color: #ffe27a;
+  background: linear-gradient(145deg, rgba(64, 46, 14, 0.94), rgba(16, 34, 24, 0.96));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5), 0 0 14px rgba(255, 212, 92, 0.42);
+}
+.hud-synergy-pill i {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--school-accent) 26%, rgba(8, 20, 15, 0.95));
+  border: 1px solid var(--school-accent);
+  color: color-mix(in srgb, var(--school-accent) 82%, #ffffff);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 900;
+}
+.hud-synergy-pill b { font-weight: 700; color: #fff4d6; }
+.hud-synergy-pill em {
+  font-style: normal;
+  font-weight: 900;
+  color: var(--school-accent);
+}
+.hud-synergy-pill.tier-2 em { color: #ffe47a; }
+
+/* 3. Off-Screen Directional Radar Layer (#radar-layer & .radar-indicator) */
+.radar-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+}
+.radar-layer[hidden] { display: none !important; }
+.radar-indicator {
+  --radar-accent: #fbbf24;
+  --radar-angle: 0rad;
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px 4px 7px;
+  border-radius: 999px;
+  border: 1.5px solid var(--radar-accent);
+  background: linear-gradient(160deg, rgba(16, 26, 22, 0.92), rgba(7, 14, 12, 0.95));
+  color: #fff6dc;
+  font: 800 12px/1.1 var(--font-ui);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.58),
+    0 0 14px color-mix(in srgb, var(--radar-accent) 46%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+.radar-indicator[hidden] { display: none !important; }
+.radar-arrow {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  transform: rotate(var(--radar-angle));
+  transform-origin: center;
+}
+.radar-arrow svg {
+  width: 14px;
+  height: 14px;
+  fill: var(--radar-accent);
+  filter: drop-shadow(0 0 5px var(--radar-accent));
+}
+.radar-label {
+  font-weight: 800;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+.radar-indicator.is-boss {
+  --radar-accent: #f87171;
+  background: linear-gradient(155deg, rgba(64, 14, 20, 0.94), rgba(24, 8, 12, 0.96));
+  color: #ffe4e6;
+  animation: radar-pulse-urgent 1.15s ease-in-out infinite;
+}
+.radar-indicator.is-chest {
+  --radar-accent: #fbbf24;
+  background: linear-gradient(155deg, rgba(56, 40, 10, 0.94), rgba(20, 16, 8, 0.96));
+  color: #fff6cf;
+}
+.radar-indicator.is-goblin {
+  --radar-accent: #fb923c;
+  background: linear-gradient(155deg, rgba(72, 34, 8, 0.95), rgba(28, 14, 6, 0.96));
+  color: #ffedd5;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.6),
+    0 0 18px rgba(251, 146, 60, 0.62),
+    inset 0 1px 0 rgba(255, 237, 213, 0.32);
+  animation: radar-pulse-urgent 0.95s ease-in-out infinite;
+}
+@keyframes radar-pulse-urgent {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.22); }
+}
+
+/* 4. Perfect Dodge Visual Vignette (Crisp Cyan-Gold Flash) */
+.dodge-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    transparent 54%,
+    rgba(56, 224, 248, 0.14) 84%,
+    rgba(251, 191, 36, 0.24) 100%
+  );
+  box-shadow:
+    inset 0 0 92px rgba(56, 224, 248, 0.62),
+    inset 0 0 175px rgba(251, 191, 36, 0.3);
+  transition: opacity 320ms var(--ease-out);
+}
+.dodge-vignette.is-active {
+  opacity: 1;
+  transition: opacity 80ms ease-out;
+}
+.hurt-vignette.perfect-dodge:not(.active) {
+  box-shadow: inset 0 0 72px rgba(72, 232, 245, 0.42);
+}
+
+/* 5. Brotato-Style 3-School Set Synergy Bar (#shop-synergy-bar) & Offer Tags */
+.shop-synergy-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+  text-align: left;
+  font-family: var(--font-ui);
+}
+.shop-synergy-bar[hidden] { display: none !important; }
+
+.school-synergy-badge {
+  --school-accent: #4ade80;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(214, 180, 96, 0.24);
+  background: linear-gradient(165deg, rgba(12, 28, 21, 0.88), rgba(6, 15, 11, 0.94));
+  box-shadow: inset 0 1px 0 rgba(255, 244, 210, 0.08);
+  transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out), background 180ms var(--ease-out);
+}
+.school-synergy-badge.tier-0 {
+  opacity: 0.84;
+}
+.school-synergy-badge.tier-1 {
+  border-color: color-mix(in srgb, var(--school-accent) 78%, #fde68a);
+  background:
+    radial-gradient(ellipse 80% 110% at 12% 50%, color-mix(in srgb, var(--school-accent) 22%, transparent), transparent 70%),
+    linear-gradient(165deg, rgba(16, 42, 30, 0.94), rgba(8, 20, 15, 0.96));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.2),
+    0 0 14px color-mix(in srgb, var(--school-accent) 28%, transparent);
+}
+.school-synergy-badge.tier-2 {
+  border-color: #ffe070;
+  background:
+    radial-gradient(ellipse 85% 120% at 15% 50%, rgba(255, 214, 92, 0.3), transparent 72%),
+    radial-gradient(ellipse 60% 100% at 88% 50%, color-mix(in srgb, var(--school-accent) 24%, transparent), transparent 75%),
+    linear-gradient(155deg, rgba(58, 42, 14, 0.95), rgba(14, 28, 20, 0.97));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 224, 0.34),
+    0 0 20px rgba(255, 212, 88, 0.38),
+    0 0 12px color-mix(in srgb, var(--school-accent) 34%, transparent);
+}
+
+.school-seal {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1.5px solid color-mix(in srgb, var(--school-accent) 68%, rgba(255, 255, 255, 0.14));
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--school-accent) 28%, rgba(16, 36, 26, 0.94)), rgba(6, 14, 11, 0.96));
+  color: color-mix(in srgb, var(--school-accent) 82%, #ffffff);
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 900;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+}
+.school-synergy-badge.tier-2 .school-seal {
+  border-color: #fff0a6;
+  background: linear-gradient(145deg, #f3c85c, #b47418);
+  color: #1c1203;
+  box-shadow: 0 0 12px rgba(255, 218, 98, 0.56);
+}
+
+.school-meta {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.school-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.school-head strong {
+  color: #fff6dc;
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.school-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(5, 14, 10, 0.78);
+  border: 1px solid color-mix(in srgb, var(--school-accent) 48%, transparent);
+  color: color-mix(in srgb, var(--school-accent) 78%, #ffffff);
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.school-synergy-badge.tier-2 .school-count {
+  border-color: #ffe27a;
+  color: #ffe89e;
+}
+.school-tier-pill {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #9cb3a1;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.school-synergy-badge.tier-1 .school-tier-pill {
+  background: color-mix(in srgb, var(--school-accent) 22%, rgba(8, 24, 16, 0.92));
+  color: color-mix(in srgb, var(--school-accent) 84%, #ffffff);
+  border: 1px solid color-mix(in srgb, var(--school-accent) 55%, transparent);
+}
+.school-synergy-badge.tier-2 .school-tier-pill {
+  background: linear-gradient(90deg, #f3c64a, #ffe88c);
+  color: #1f1302;
+  font-weight: 900;
+}
+.school-bonus {
+  display: block;
+  font-size: 11px;
+  line-height: 1.25;
+  color: #b7cbb8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.school-synergy-badge.tier-1 .school-bonus { color: #d8f8dc; font-weight: 600; }
+.school-synergy-badge.tier-2 .school-bonus { color: #ffefba; font-weight: 700; }
+.school-next {
+  display: block;
+  font-style: normal;
+  font-size: 10px;
+  line-height: 1.2;
+  color: #8ca892;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Compact School Tag Badges on Shop Offer Cards */
+.shop-card > small:first-of-type {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.school-tag {
+  --school-accent: #4ade80;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--school-accent) 82%, #ffffff);
+  background: color-mix(in srgb, var(--school-accent) 22%, rgba(5, 14, 10, 0.94));
+  color: color-mix(in srgb, var(--school-accent) 80%, #ffffff);
+  font: 900 10.5px/1 var(--font-ui);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--school-accent) 28%, transparent);
+  flex-shrink: 0;
+}
+.school-tag.is-completing {
+  background: var(--school-accent);
+  border-color: #fff8d6;
+  color: #0b1811;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--school-accent) 72%, #fde68a);
+}
+
+/* 6. Responsive Adjustments (720p Desktop, Mobile Landscape & Touch) */
+@media (max-height: 780px) and (min-width: 761px) {
+  .shop-synergy-bar { gap: 6px; margin-bottom: 6px; }
+  .school-synergy-badge { padding: 4px 8px; gap: 7px; border-radius: 9px; }
+  .school-seal { width: 26px; height: 26px; font-size: 14px; border-radius: 7px; }
+  .school-head strong { font-size: 13px; }
+  .school-bonus { font-size: 10.5px; }
+  .school-next { display: none; }
+}
+
+@media (pointer: coarse) {
+  .ult-kbd { display: none; }
+}
+
+@media (max-width: 960px) and (orientation: landscape) {
+  .ult-hud-btn {
+    width: 54px;
+    height: 54px;
+  }
+  .ult-core {
+    width: calc(100% - 7px);
+    height: calc(100% - 7px);
+    padding: 2px;
+  }
+  .ult-pct-text { font-size: 11px; }
+  .ult-hud-btn.is-ready .ult-pct-text { font-size: 9.5px; }
+  .ult-name { display: none; }
+  .ult-kbd { display: none; }
+
+  .hud-synergy-strip { bottom: calc(100% + 4px); gap: 4px; }
+  .hud-synergy-pill { padding: 1px 6px 1px 3px; font-size: 9.5px; }
+  .hud-synergy-pill i { width: 13px; height: 13px; font-size: 8.5px; }
+
+  .radar-indicator { padding: 3px 8px 3px 6px; font-size: 10.5px; gap: 4px; }
+  .radar-arrow { width: 13px; height: 13px; }
+  .radar-arrow svg { width: 11px; height: 11px; }
+
+  .shop-synergy-bar { gap: 5px; margin-bottom: 4px; }
+  .school-synergy-badge { padding: 3px 6px; gap: 5px; border-radius: 8px; }
+  .school-seal { width: 22px; height: 22px; font-size: 12px; border-radius: 6px; }
+  .school-head { gap: 4px; }
+  .school-head strong { font-size: 11px; }
+  .school-count { font-size: 9.5px; padding: 0 4px; }
+  .school-tier-pill { display: none; }
+  .school-bonus { font-size: 9.5px; }
+  .school-next { display: none; }
+}
+
+@media (max-width: 680px) {
+  .shop-synergy-bar { grid-template-columns: 1fr; gap: 5px; }
+}
+
+/* 7. Reduced-Motion Coverage for v4.0 Ultimate Orb, Radar & Vignette */
+@media (prefers-reduced-motion: reduce) {
+  .ult-hud-btn.is-ready,
+  .ult-hud-btn.is-ready .ult-ring::after,
+  .radar-indicator.is-boss,
+  .radar-indicator.is-goblin {
+    animation: none !important;
+  }
+  .ult-hud-btn:is(:hover, :active) { transform: none !important; }
+}
+html[data-reduced-motion="true"] :is(
+  .ult-hud-btn.is-ready,
+  .ult-hud-btn.is-ready .ult-ring::after,
+  .radar-indicator.is-boss,
+  .radar-indicator.is-goblin
+) {
+  animation: none !important;
+}
+html[data-reduced-motion="true"] .ult-hud-btn:is(:hover, :active) {
+  transform: none !important;
+}
