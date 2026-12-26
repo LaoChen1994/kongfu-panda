@@ -18,13 +18,13 @@ export const injurySources = {
   'bomber-blast': '毒菌自爆', 'boar-charge': '野猪冲锋',
 } as const
 
-export const enemyDefinitions: Record<RegularEnemyKind, { name: string; unlockWave: number; threat: number; baseHp: number; size: number; animation: string }> = {
-  chaser: { name: '竹鼠', unlockWave: 1, threat: 1, baseHp: 30, size: 54, animation: 'redfang-chaser' },
-  dasher: { name: '山猴', unlockWave: 2, threat: 2, baseHp: 38, size: 62, animation: 'violet-horn-dasher' },
-  shooter: { name: '毒蜂', unlockWave: 2, threat: 2, baseHp: 26, size: 58, animation: 'cyan-lantern-shooter' },
-  boar: { name: '甲壳野猪', unlockWave: 3, threat: 3, baseHp: 68, size: 68, animation: 'shellback-boar' },
-  assassin: { name: '鼬鼠刺客', unlockWave: 4, threat: 3, baseHp: 34, size: 58, animation: 'weasel-assassin' },
-  sorcerer: { name: '狐妖术士', unlockWave: 5, threat: 4, baseHp: 42, size: 62, animation: 'fox-sorcerer' },
+export const enemyDefinitions: Record<RegularEnemyKind, { name: string; unlockWave: number; threat: number; baseHp: number; size: number }> = {
+  chaser: { name: '竹鼠', unlockWave: 1, threat: 1, baseHp: 30, size: 54 },
+  dasher: { name: '山猴', unlockWave: 2, threat: 2, baseHp: 38, size: 62 },
+  shooter: { name: '毒蜂', unlockWave: 2, threat: 2, baseHp: 26, size: 58 },
+  boar: { name: '甲壳野猪', unlockWave: 3, threat: 3, baseHp: 68, size: 68 },
+  assassin: { name: '鼬鼠刺客', unlockWave: 4, threat: 3, baseHp: 34, size: 58 },
+  sorcerer: { name: '狐妖术士', unlockWave: 5, threat: 4, baseHp: 42, size: 62 },
 }
 
 export const specialEnemyDefinitions: Record<SpecialEnemyKind, { name: string; unlockWave: number; threat: number; baseHp: number; size: number }> = {

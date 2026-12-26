@@ -28,7 +28,6 @@
   "packageManager": "pnpm@10.33.4",
   "dependencies": {
     "@capacitor/core": "^7.6.11",
-    "phaser": "^4.2.1",
     "three": "^0.188.0"
   },
   "devDependencies": {
