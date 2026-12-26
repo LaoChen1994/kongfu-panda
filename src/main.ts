@@ -1,17 +1,18 @@
 import { t, locale, setLocale, resolveLocale, applyStaticTranslations } from './i18n.js'
 import './style.css'
-import { buyItem, chooseUpgrade, continueWave, createGameState, getBambooWeaponCount, getWeaponGrowth, getShopPrice, openTreasureChest, refreshShop, refreshUpgrades, sellItem, sellWeapon, stepGame, toggleShopLock, triggerFeverShockwave } from './simulation.js'
+import { buyItem, chooseUpgrade, continueWave, createGameState, enterEndlessMode, getBambooWeaponCount, getWeaponGrowth, getShopPrice, isAnyBossWave, isFinalBossWave, isMidBossWave, openTreasureChest, refreshShop, refreshUpgrades, sellItem, sellWeapon, stepGame, toggleShopLock, triggerFeverShockwave } from './simulation.js'
 import { characters, type CharacterId } from './game/content/characters.js'
 import type { ChestOpenResult, ChestReward, DamageSource, GameState } from './game/simulation/state.js'
 import { injurySources } from './game/content/enemies.js'
 import { items } from './game/content/items.js'
+import { getBossSpecByVariant, getMapDefinition, isMapId, maps, type MapId } from './game/content/maps.js'
 import { upgrades } from './game/content/upgrades.js'
 import { getWeaponSynergyHints, isSignatureWeaponId, isWeaponId, signatureWeapons, weaponEvolutions, weaponIds, weapons } from './game/content/weapons.js'
 import { getBuildSummary, getWeaponDetails } from './build-presentation.js'
 import { parseBattleRecords } from './records.js'
 import { PokiSession } from './poki.js'
 import { soundEngine } from './game/audio/sfx.js'
-import { BOSS_COPY, HERO_MOTTOS, WAVE_BANNERS, getCritCallout, getDamageTextMotion } from './game/ui/flavor.js'
+import { BOSS_COPY, HERO_MOTTOS, getCritCallout, getDamageTextMotion, getWaveBannerForWave } from './game/ui/flavor.js'
 import { BattleRenderer3D, type SyncOptions3D } from './game/render3d/battle-engine-3d.js'
 import {
   ACHIEVEMENTS,
@@ -24,6 +25,7 @@ import {
   getDojoUpgradeCost,
   getNextAffordableDojoHint,
   loadMetaSave,
+  recordClearedMap,
   recordDiscoveredEvolution,
   refundAllDojoUpgrades,
   saveMetaSave,
@@ -44,8 +46,8 @@ import {
 const LOCK_ICON_CLOSED = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'
 const LOCK_ICON_OPEN = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.6-1.7"/></svg>'
 
-const formatBountyTitle = (b: WaveBounty): string => {
-  if (b.wave >= 10) return t('激战巨灵 · 闪避 3 次')
+const formatBountyTitle = (b: WaveBounty, isBossWave = false): string => {
+  if (isBossWave && b.kind === 'dashes') return t('踏竹身法 · 闪避 {0} 次', b.target)
   switch (b.kind) {
     case 'kills': return t('竹林清剿 · 击杀 {0} 敌', b.target)
     case 'combo': return t('气势如虹 · 连击达 {0}', b.target)
@@ -105,10 +107,24 @@ const syncLanguageControlsAria = (): void => {
 setLocale(resolveLocale(savedLocale, navigator.language))
 applyStaticTranslations()
 syncLanguageControlsAria()
+const launchParams = new URLSearchParams(location.search)
+const isRunModeValue = (value: string | null | undefined): value is RunMode => (
+  value === 'standard' || value === 'frenzy' || value === 'master' || value === 'endless'
+)
+
 let selectedCharacter: CharacterId = 'shanlan'
+const qaHeroParam = launchParams.get('qa-hero')
+if (qaHeroParam === 'shanlan' || qaHeroParam === 'qingtuan' || qaHeroParam === 'shimo') {
+  selectedCharacter = qaHeroParam
+}
 let gameStarting = false
 const metaSave = loadMetaSave()
-let selectedRunMode: RunMode = metaSave.selectedMode
+let selectedRunMode: RunMode = isRunModeValue(metaSave.selectedMode) ? metaSave.selectedMode : 'standard'
+const qaModeParam = launchParams.get('qa-mode')
+if (isRunModeValue(qaModeParam)) selectedRunMode = qaModeParam
+let selectedMap: MapId = isMapId(metaSave.selectedMap) ? metaSave.selectedMap : 'jade-grove'
+const qaMapParam = launchParams.get('qa-map')
+if (isMapId(qaMapParam)) selectedMap = qaMapParam
 let battleRecords = parseBattleRecords(null)
 let recordsAvailable = true
 try {
@@ -152,9 +168,17 @@ renderCharacterRecords()
 
 const resultOverlay = document.querySelector<HTMLElement>('#result-overlay')!
 const resultRetry = document.querySelector<HTMLButtonElement>('#result-retry')!
+const resultEndlessBtn = document.querySelector<HTMLButtonElement>('#result-endless-btn')
+const hudMapBadgeEl = document.querySelector<HTMLElement>('#hud-map-badge')
+const hudMapNameEl = document.querySelector<HTMLElement>('#hud-map-name')
+const waveLabelEl = document.querySelector<HTMLElement>('#wave-label')
+const pauseMapPillEl = document.querySelector<HTMLElement>('#pause-map-pill')
+const bossNameEl = document.querySelector<HTMLElement>('#boss-name')
 document.querySelector<HTMLButtonElement>('#result-select')!.onclick = () => {
   const url = new URL(location.href)
-  for (const key of [...url.searchParams.keys()]) if (key.startsWith('playtest-')) url.searchParams.delete(key)
+  for (const key of [...url.searchParams.keys()]) {
+    if (key.startsWith('playtest-') || key.startsWith('qa-')) url.searchParams.delete(key)
+  }
   location.assign(url.href)
 }
 const loadingOverlay = document.querySelector<HTMLElement>('#loading-overlay')!
@@ -445,17 +469,74 @@ const closeCodexModal = (): void => {
   if (focusTarget && focusTarget.isConnected && !focusTarget.hidden) focusTarget.focus({ preventScroll: true })
 }
 
-const syncRunModeUI = (mode: RunMode): void => {
+const MAP_COMPACT_DIFF: Record<MapId, string> = {
+  'jade-grove': '★ 标准',
+  'misty-marsh': '★★ +30%',
+  'crimson-altar': '★★★ +60%',
+  'cloud-summit': '★★★★ +100%',
+}
+const MAP_COMPACT_TEASER: Record<MapId, string> = {
+  'jade-grove': '竹刺豪猪·腐竹巨灵',
+  'misty-marsh': '寒雾毒蟾·九尾冥狐王',
+  'crimson-altar': '赤焰傀儡·赤炎牛魔',
+  'cloud-summit': '雷纹剑傀·太古雷龙尊',
+}
+
+const syncRunModeDesc = (): void => {
+  const descEl = document.querySelector<HTMLElement>('#run-mode-desc')
+  if (!descEl) return
+  const mapDef = getMapDefinition(selectedMap)
+  const modeSpec = RUN_MODES[selectedRunMode] ?? RUN_MODES.standard
+  const bestEndless = metaSave.bestEndlessWave ?? 0
+  const endlessNote = selectedRunMode === 'endless' && bestEndless > 0
+    ? ` · ${t('最高无尽第 {0} 波', bestEndless)}`
+    : ''
+  descEl.textContent = `${t(mapDef.name)}（${t(mapDef.tagline)}）· ${t(modeSpec.desc)}${endlessNote}`
+}
+
+const syncMapSelectUI = (mapId: MapId, persist = true): void => {
+  selectedMap = mapId
+  if (persist) {
+    metaSave.selectedMap = mapId
+    saveMetaSave(metaSave)
+  }
+  const clearedSet = new Set(metaSave.clearedMaps ?? [])
+  document.querySelectorAll<HTMLButtonElement>('[data-map-id]').forEach((btn) => {
+    const id = btn.dataset.mapId
+    if (!isMapId(id)) return
+    const active = id === mapId
+    const def = maps[id]
+    btn.classList.toggle('is-active', active)
+    btn.setAttribute('aria-checked', String(active))
+    btn.style.setProperty('--map-accent', def.accent)
+    btn.title = `${t(def.name)} · ${t(def.description)}`
+    const nameEl = btn.querySelector<HTMLElement>('strong')
+    if (nameEl) nameEl.textContent = t(def.name)
+    const diffEl = btn.querySelector<HTMLElement>('.map-chip-diff')
+    if (diffEl) diffEl.textContent = t(MAP_COMPACT_DIFF[id])
+    const teaserEl = btn.querySelector<HTMLElement>('.map-chip-teaser')
+    if (teaserEl) teaserEl.textContent = t(MAP_COMPACT_TEASER[id])
+    const clearedEl = btn.querySelector<HTMLElement>('.map-cleared-badge')
+    if (clearedEl) {
+      clearedEl.hidden = !clearedSet.has(id)
+      clearedEl.textContent = t('已通关')
+    }
+  })
+  syncRunModeDesc()
+}
+
+const syncRunModeUI = (mode: RunMode, persist = true): void => {
   selectedRunMode = mode
-  metaSave.selectedMode = mode
-  saveMetaSave(metaSave)
+  if (persist) {
+    metaSave.selectedMode = mode
+    saveMetaSave(metaSave)
+  }
   document.querySelectorAll<HTMLButtonElement>('[data-run-mode]').forEach((btn) => {
     const active = btn.dataset.runMode === mode
     btn.classList.toggle('is-active', active)
     btn.setAttribute('aria-checked', String(active))
   })
-  const descEl = document.querySelector<HTMLElement>('#run-mode-desc')
-  if (descEl) descEl.textContent = t(RUN_MODES[mode].desc)
+  syncRunModeDesc()
 }
 
 document.querySelector<HTMLButtonElement>('#open-dojo-btn')?.addEventListener('click', () => {
@@ -499,18 +580,29 @@ document.querySelector<HTMLButtonElement>('#codex-close-btn')?.addEventListener(
 codexOverlay?.addEventListener('click', (e) => {
   if (e.target === codexOverlay) closeCodexModal()
 })
+document.querySelectorAll<HTMLButtonElement>('[data-map-id]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.mapId
+    if (isMapId(id)) {
+      soundEngine.unlock()
+      soundEngine.playShopLock()
+      syncMapSelectUI(id, true)
+    }
+  })
+})
 document.querySelectorAll<HTMLButtonElement>('[data-run-mode]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const m = btn.dataset.runMode
-    if (m === 'standard' || m === 'frenzy' || m === 'master') {
+    if (isRunModeValue(m)) {
       soundEngine.unlock()
       soundEngine.playShopLock()
-      syncRunModeUI(m)
+      syncRunModeUI(m, true)
     }
   })
 })
 syncMetaHeaderUI()
-syncRunModeUI(selectedRunMode)
+syncMapSelectUI(selectedMap, false)
+syncRunModeUI(selectedRunMode, false)
 
 let savedMuted: boolean | null = null
 try {
@@ -596,7 +688,8 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('[data-languag
     syncLanguageControlsAria()
     renderCharacterRecords()
     syncMetaHeaderUI()
-    syncRunModeUI(selectedRunMode)
+    syncMapSelectUI(selectedMap, false)
+    syncRunModeUI(selectedRunMode, false)
     if (dojoOverlay && !dojoOverlay.hidden) renderDojoModal()
     if (achievementsOverlay && !achievementsOverlay.hidden) renderAchievementsModal()
     if (codexOverlay && !codexOverlay.hidden) renderCodexModal(activeBattle?.getState())
@@ -691,8 +784,19 @@ const buildStatFields = [
 
 let activeBattle: BattleController3D | null = null
 
+const createStageState = (characterId: CharacterId): GameState => {
+  const mapDef = getMapDefinition(selectedMap)
+  return createGameState(crypto.getRandomValues(new Uint32Array(1))[0], characterId, {
+    mapId: mapDef.id,
+    maxWaves: mapDef.maxWaves,
+    endless: selectedRunMode === 'endless',
+    enemyHpScale: mapDef.hpScale,
+    enemySpeedScale: mapDef.speedScale,
+  })
+}
+
 class BattleController3D {
-  private state = createGameState(crypto.getRandomValues(new Uint32Array(1))[0], selectedCharacter)
+  private state = createStageState(selectedCharacter)
   private renderer3d: BattleRenderer3D
   private rafId = 0
   private lastTs = 0
@@ -706,6 +810,8 @@ class BattleController3D {
   private weaponHudMode = ''
   private buildHudMode = ''
   private onboardingMode = ''
+  private lastWaveHudKey = ''
+  private lastBossIntroKey = ''
   private loading = true
   private resultShown = false
   private evolutionShown = false
@@ -753,6 +859,7 @@ class BattleController3D {
     this.lastKnownKills = this.state.kills
     const mount = document.querySelector<HTMLElement>('#game')!
     this.renderer3d = new BattleRenderer3D(mount, assetRoot, this.state.characterId)
+    this.renderer3d.setMapTheme(this.state.stageConfig?.mapId ?? selectedMap, true)
     this.bindInputs()
     this.bindChestOverlay()
 
@@ -788,9 +895,23 @@ class BattleController3D {
     this.weaponHudMode = ''
     this.buildHudMode = ''
     this.onboardingMode = ''
+    this.lastWaveHudKey = ''
+    this.lastBossIntroKey = ''
     this.renderOnboarding()
-    if (this.paused) this.renderPauseAnalytics()
+    if (this.paused) {
+      this.syncPauseMapPill()
+      this.renderPauseAnalytics()
+    }
     if (this.chestOpen && this.chestResult) this.renderChestCeremonyContent()
+  }
+
+  private syncPauseMapPill(): void {
+    if (!pauseMapPillEl) return
+    const mapDef = getMapDefinition(this.state.stageConfig?.mapId ?? selectedMap)
+    const isEndless = Boolean(this.state.stageConfig?.endless)
+    const maxWaves = this.state.stageConfig?.maxWaves ?? 20
+    const waveLabel = isEndless ? t('无尽第 {0} 波', this.state.wave) : t('第 {0}/{1} 波', this.state.wave, maxWaves)
+    pauseMapPillEl.textContent = `${t(mapDef.name)} · ${waveLabel}`
   }
 
   private bindChestOverlay(): void {
@@ -1216,6 +1337,41 @@ class BattleController3D {
       this.momentum.maxCombo = 29
       this.momentum.bountiesCompleted = 3
     }
+    // Non-intrusive QA query params (work in dev & preview builds for automated Playwright verification)
+    const qaWaveRaw = params.get('qa-wave')
+    const qaWave = qaWaveRaw ? Math.floor(Number(qaWaveRaw)) : NaN
+    if (Number.isFinite(qaWave) && qaWave >= 2) {
+      if (qaWave >= 21 && this.state.stageConfig) {
+        this.state.stageConfig.endless = true
+      }
+      this.state.wave = qaWave - 1
+      this.state.shopOpen = true
+      this.state.pendingUpgrade = false
+      continueWave(this.state)
+      this.state.player.maxHp = Math.max(this.state.player.maxHp, 420)
+      this.state.player.hp = this.state.player.maxHp
+      this.state.player.damage = Math.max(this.state.player.damage, 2.4)
+      this.state.player.coins = Math.max(this.state.player.coins, 140)
+    }
+    if (params.get('qa-victory') === '1') {
+      const maxWaves = this.state.stageConfig?.maxWaves ?? 20
+      this.state.wave = maxWaves
+      this.state.kills = 188
+      this.state.time = 412
+      this.state.chestsOpened = 4
+      this.state.propsBroken = 14
+      this.state.player.coins = Math.max(this.state.player.coins, 160)
+      this.state.runStats.damage = {
+        'bamboo-staff': 14200,
+        'spinning-bamboo-blade': 8640,
+        'firecracker-launcher': 6120,
+        'thunder-talisman': 2100,
+      }
+      this.state.victory = true
+      this.state.gameOver = false
+      this.momentum.maxCombo = 42
+      this.momentum.bountiesCompleted = 6
+    }
   }
 
   private setMobileShopTab = (tab: 'market' | 'summary' | 'inventory'): void => {
@@ -1268,6 +1424,7 @@ class BattleController3D {
     pauseOverlay.hidden = false
     document.querySelector<HTMLElement>('#overlay-title')!.textContent = t('竹息凝神')
     document.querySelector<HTMLElement>('#overlay-copy')!.textContent = t('战斗与计时已暂停')
+    this.syncPauseMapPill()
     this.renderPauseAnalytics()
     this.renderOnboarding()
   }
@@ -1359,7 +1516,7 @@ class BattleController3D {
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.pauseBattle() })
 
     resultRetry.onclick = () => {
-      this.state = createGameState(crypto.getRandomValues(new Uint32Array(1))[0], this.state.characterId)
+      this.state = createStageState(this.state.characterId)
       applyDojoAndModeToState(this.state, metaSave, selectedRunMode)
       this.momentum = createMomentumState()
       onWaveEntered(this.momentum, this.state.wave, 0, this.state.player.coins, this.state.seed)
@@ -1373,6 +1530,8 @@ class BattleController3D {
       this.overlayMode = ''
       this.weaponHudMode = ''
       this.buildHudMode = ''
+      this.lastWaveHudKey = ''
+      this.lastBossIntroKey = ''
       this.resultShown = false
       this.evolutionShown = false
       this.evoQueue = []
@@ -1391,6 +1550,7 @@ class BattleController3D {
       activeToastTimer = 0
       if (rewardToastEl) rewardToastEl.hidden = true
       if (chestOverlay) chestOverlay.hidden = true
+      if (resultEndlessBtn) resultEndlessBtn.hidden = true
       const evoAnn = document.querySelector<HTMLElement>('#evolution-announcement')
       if (evoAnn) evoAnn.hidden = true
       this.healthTrailPct = 100
@@ -1405,6 +1565,7 @@ class BattleController3D {
       if (healthTrailEl) healthTrailEl.style.width = '100%'
       if (bossTrailEl) bossTrailEl.style.width = '100%'
       this.renderer3d.reset(this.state.characterId)
+      this.renderer3d.setMapTheme(this.state.stageConfig?.mapId ?? selectedMap, true)
       resultOverlay.hidden = true
       resultRetry.blur()
       pauseOverlay.hidden = true
@@ -1482,7 +1643,7 @@ class BattleController3D {
         pauseOverlay.hidden = !this.paused
         document.querySelector<HTMLElement>('#overlay-title')!.textContent = t('竹息凝神')
         document.querySelector<HTMLElement>('#overlay-copy')!.textContent = t('战斗与计时已暂停')
-        if (this.paused) { this.renderPauseAnalytics(); pauseContinue.focus() }
+        if (this.paused) { this.syncPauseMapPill(); this.renderPauseAnalytics(); pauseContinue.focus() }
         else { pauseContinue.blur(); this.renderOnboarding() }
       }
     })
@@ -1738,9 +1899,12 @@ class BattleController3D {
         this.openChestCeremony(openTreasureChest(this.state))
       }
 
-      // Wave transition detection -> fresh Bounty Quest!
+      // Wave transition detection -> fresh Bounty Quest & reset boss phase trackers!
       if (this.state.wave !== this.lastKnownWave) {
         this.lastKnownWave = this.state.wave
+        this.lastBossPhase = 1
+        this.lastBossEnraged = false
+        this.lastBossIntroKey = ''
         onWaveEntered(this.momentum, this.state.wave, this.state.kills, this.state.player.coins, this.state.seed)
       }
 
@@ -1801,7 +1965,7 @@ class BattleController3D {
         this.renderer3d.spawnBountyCelebrate(this.state.player.x, this.state.player.y)
         pushRewardToast({
           kicker: t('🎯 本波悬赏达成'),
-          title: formatBountyTitle(b),
+          title: formatBountyTitle(b, isAnyBossWave(this.state)),
           sub: t('即刻赏赐 +{0} 铜钱 · +{1} 灵竹', b.rewardCoins, b.rewardXp),
           tone: 'jade',
         })
@@ -1853,24 +2017,31 @@ class BattleController3D {
     )
     soundEngine.updateAmbient(dt, (battleActive || this.state.shopOpen) && !this.paused)
 
-    // Wave & Boss banners
+    // Wave & Boss banners (All 20 waves + Endless 21+)
     if (this.state.wave !== this.waveBannerWave && battleActive && !this.state.gameOver && !this.state.victory) {
       this.waveBannerWave = this.state.wave
-      const banner = WAVE_BANNERS[this.state.wave]
-      if (banner && this.state.wave < 10) this.showWaveBanner(banner.title, banner.subtitle, banner.tone, 2.8)
+      const isEndless = Boolean(this.state.stageConfig?.endless)
+      const activeMapId = this.state.stageConfig?.mapId ?? selectedMap
+      if (!isAnyBossWave(this.state)) {
+        const banner = getWaveBannerForWave(this.state.wave, isEndless, activeMapId)
+        this.showWaveBanner(banner.title, banner.subtitle, banner.tone, 2.8)
+      }
       soundEngine.playWaveStart(this.state.wave)
     }
     if (bossNow && battleActive) {
+      const mapDef = getMapDefinition(this.state.stageConfig?.mapId ?? selectedMap)
+      const bossSpec = bossNow.bossVariant ? getBossSpecByVariant(bossNow.bossVariant) : mapDef.boss
+      const bossTitle = bossNow.isMidBoss ? bossSpec.midBossTitle : bossSpec.title
       if ((bossNow.phase ?? 1) === 2 && this.lastBossPhase === 1) {
         this.lastBossPhase = 2
         soundEngine.playBossRoar()
         this.renderer3d.triggerShake(0.65, 0.24)
-        this.showWaveBanner(BOSS_COPY.title, BOSS_COPY.phase2, 'violet', 2.8)
+        this.showWaveBanner(bossTitle, bossSpec.phase2Label || BOSS_COPY.phase2, 'violet', 2.8)
       }
       if (bossNow.enraged && !this.lastBossEnraged) {
         this.lastBossEnraged = true
         soundEngine.playBossRoar()
-        this.showWaveBanner(BOSS_COPY.title, BOSS_COPY.enraged, 'crimson', 2.8)
+        this.showWaveBanner(bossTitle, bossSpec.enragedLabel || BOSS_COPY.enraged, 'crimson', 2.8)
       }
     }
     if (this.waveBannerTimer > 0 && waveBannerEl) {
@@ -2036,6 +2207,24 @@ class BattleController3D {
     if (shieldFill) shieldFill.style.width = `${this.state.player.shieldMax > 0 ? this.state.player.shield / this.state.player.shieldMax * 100 : 0}%`
     if (shieldText) shieldText.textContent = `${Math.ceil(this.state.player.shield)} / ${this.state.player.shieldMax || Math.ceil(this.state.player.maxHp * 0.08)}`
 
+    const activeMapId = this.state.stageConfig?.mapId ?? selectedMap
+    const activeMapDef = getMapDefinition(activeMapId)
+    const isEndless = Boolean(this.state.stageConfig?.endless)
+    const maxWaves = this.state.stageConfig?.maxWaves ?? 20
+    if (hudMapBadgeEl) hudMapBadgeEl.style.setProperty('--map-accent', activeMapDef.accent)
+    if (hudMapNameEl) {
+      const mapTitle = t(activeMapDef.name)
+      if (hudMapNameEl.textContent !== mapTitle) hudMapNameEl.textContent = mapTitle
+    }
+    const waveHudKey = `${locale}-${this.state.wave}-${isEndless}-${maxWaves}`
+    if (waveLabelEl && waveHudKey !== this.lastWaveHudKey) {
+      this.lastWaveHudKey = waveHudKey
+      waveLabelEl.classList.toggle('is-endless', isEndless)
+      waveLabelEl.innerHTML = isEndless
+        ? t('无尽第 {0} 波', `<b id="wave">${this.state.wave}</b>`)
+        : t('第 {0}/{1} 波', `<b id="wave">${this.state.wave}</b>`, maxWaves)
+    }
+
     const remainingSeconds = Math.max(0, Math.ceil(this.state.waveDuration - this.state.waveTime))
     const values: Record<string, string> = {
       '#character-name': t(characters[this.state.characterId].name),
@@ -2052,7 +2241,7 @@ class BattleController3D {
       if (el && el.textContent !== val) el.textContent = val
     }
     const waveTimeEl = document.querySelector<HTMLElement>('#wave-time')
-    if (waveTimeEl) waveTimeEl.classList.toggle('stats-urgent', this.state.wave < 10 && remainingSeconds > 0 && remainingSeconds <= 10 && battleActive)
+    if (waveTimeEl) waveTimeEl.classList.toggle('stats-urgent', !isAnyBossWave(this.state) && remainingSeconds > 0 && remainingSeconds <= 10 && battleActive)
 
     const weaponStrip = document.querySelector<HTMLElement>('#weapon-strip')
     const weaponHudMode = `${locale}-${this.state.characterId}-${this.state.signatureWeaponLevel}-${this.state.signatureWeaponEvolved}-${Object.entries(this.state.weaponLevels).join('-')}-${Object.entries(this.state.evolvedWeapons ?? {}).join('-')}-${this.state.player.extraProjectiles}`
@@ -2080,19 +2269,45 @@ class BattleController3D {
     const bossHealth = document.querySelector<HTMLElement>('#boss-health')
     const bossPhase = document.querySelector<HTMLElement>('#boss-phase')
     const bossAnnouncement = document.querySelector<HTMLElement>('#boss-announcement')
-    if (bossBar) bossBar.hidden = !boss || this.state.victory
+    const bossSpec = boss?.bossVariant ? getBossSpecByVariant(boss.bossVariant) : activeMapDef.boss
+    const isMidBoss = Boolean(boss?.isMidBoss) || (!boss && isMidBossWave(this.state))
+    if (bossBar) {
+      bossBar.hidden = !boss || this.state.victory
+      bossBar.dataset.bossVariant = bossSpec.variant
+      bossBar.dataset.midBoss = String(isMidBoss)
+    }
     const bossPct = boss ? Math.max(0, Math.min(100, boss.hp / boss.maxHp * 100)) : 0
     if (bossFill) bossFill.style.width = `${bossPct}%`
     if (bossPct > this.bossTrailPct || !boss) this.bossTrailPct = bossPct
     else this.bossTrailPct += (bossPct - this.bossTrailPct) * Math.min(1, dt * 2.8)
     if (bossTrailEl) bossTrailEl.style.width = `${this.bossTrailPct}%`
+    if (bossNameEl) {
+      const nextBossTitle = isMidBoss ? t(bossSpec.midBossTitle) : t(bossSpec.title)
+      if (bossNameEl.textContent !== nextBossTitle) bossNameEl.textContent = nextBossTitle
+    }
     if (bossHealth) bossHealth.textContent = boss ? `${Math.ceil(boss.hp)} / ${boss.maxHp}` : ''
-    if (bossPhase) bossPhase.textContent = boss?.enraged ? t('狂暴') : boss?.phase === 2 ? t('腐化蔓延') : t('盘根守势')
+    if (bossPhase) {
+      const phaseLabel = boss?.enraged ? t(bossSpec.enragedLabel) : boss?.phase === 2 ? t(bossSpec.phase2Label) : t(bossSpec.phase1Label)
+      if (bossPhase.textContent !== phaseLabel) bossPhase.textContent = phaseLabel
+    }
     if (bossAnnouncement) {
       const showIntro = this.state.bossIntroTime > 0
       if (showIntro && bossAnnouncement.hidden) soundEngine.playBossRoar()
       bossAnnouncement.hidden = !showIntro
-      bossAnnouncement.innerHTML = `<small>${t(BOSS_COPY.kicker)}</small><strong>${t(BOSS_COPY.title)}</strong><span>${t(BOSS_COPY.subtitle)}</span>`
+      const introKey = `${locale}-${this.state.wave}-${bossSpec.variant}-${isMidBoss}-${isEndless}`
+      if (showIntro && introKey !== this.lastBossIntroKey) {
+        this.lastBossIntroKey = introKey
+        const kickerText = isEndless
+          ? t('无尽第 {0} 波 · 妖王降临', this.state.wave)
+          : isMidBoss
+            ? t(bossSpec.midBossKicker)
+            : isFinalBossWave(this.state)
+              ? t(bossSpec.kicker)
+              : t(BOSS_COPY.kicker)
+        const titleText = isMidBoss ? t(bossSpec.midBossTitle) : t(bossSpec.title)
+        const subtitleText = isMidBoss ? t(bossSpec.midBossSubtitle) : t(bossSpec.subtitle)
+        bossAnnouncement.innerHTML = `<small>${kickerText}</small><strong>${titleText}</strong><span>${subtitleText}</span>`
+      }
     }
 
     // Drain evolutionQueue cleanly (supports signature + all 5 general weapons!)
@@ -2190,7 +2405,7 @@ class BattleController3D {
         const fillEl = document.querySelector<HTMLElement>('#bounty-fill')
         const progText = document.querySelector<HTMLElement>('#bounty-progress-text')
         const rewardEl = document.querySelector<HTMLElement>('#bounty-reward')
-        if (titleEl) titleEl.textContent = formatBountyTitle(b)
+        if (titleEl) titleEl.textContent = formatBountyTitle(b, isAnyBossWave(this.state))
         if (fillEl) fillEl.style.width = `${Math.min(100, (b.progress / Math.max(1, b.target)) * 100)}%`
         if (progText) progText.textContent = b.completed ? t('已达成') : `${b.progress} / ${b.target}`
         if (rewardEl) rewardEl.textContent = b.completed ? t('赏金已入囊！') : t('赏金：+{0} 铜钱 · +{1} 灵竹', b.rewardCoins, b.rewardXp)
@@ -2245,7 +2460,7 @@ class BattleController3D {
       weaponCount: 1 + weaponIds.filter((id) => (this.state.weaponLevels[id] ?? 0) > 0).length,
       signatureEvolved: this.state.signatureWeaponEvolved,
       wave: this.state.wave,
-      bossMet: this.state.enemies.some((e) => e.kind === 'boss') || this.state.wave >= 10,
+      bossMet: this.state.enemies.some((e) => e.kind === 'boss') || isAnyBossWave(this.state) || this.state.wave >= 10,
       victory: this.state.victory,
       chestsOpened: this.state.chestsOpened ?? 0,
       propsBroken: this.state.propsBroken ?? 0,
@@ -2279,12 +2494,17 @@ class BattleController3D {
     const totalInjury = Object.values(stats.injuries).reduce((s, v) => s + v, 0)
     const elapsed = Math.ceil(this.state.time)
     const totalDps = Math.round(totalDamage / Math.max(1, this.state.time))
+    const activeMapId = this.state.stageConfig?.mapId ?? selectedMap
+    const mapDef = getMapDefinition(activeMapId)
+    const isEndlessRun = Boolean(this.state.stageConfig?.endless)
+    const maxWaves = this.state.stageConfig?.maxWaves ?? 20
     const portrait = document.querySelector<HTMLImageElement>('#result-portrait')!
     portrait.src = `${import.meta.env.BASE_URL}${character.portrait}`
     document.querySelector<HTMLElement>('#result-title')!.textContent = this.state.victory ? t('竹林得守') : t('此战暂歇')
-    document.querySelector<HTMLElement>('#result-context')!.textContent = t('{0} · {1} · Lv.{2} · 第 {3} 波', t(character.name), t(character.role), this.state.player.level, this.state.wave)
+    const waveSummary = isEndlessRun ? t('无尽第 {0} 波', this.state.wave) : t('第 {0}/{1} 波', this.state.wave, maxWaves)
+    document.querySelector<HTMLElement>('#result-context')!.textContent = `${t(mapDef.name)} · ${t(character.name)} · Lv.${this.state.player.level} · ${waveSummary}`
     const seal = document.querySelector<HTMLElement>('#result-seal')!
-    seal.textContent = this.state.victory ? t('通关') : t('第 {0} 波', this.state.wave)
+    seal.textContent = this.state.victory ? t('通关') : waveSummary
     seal.dataset.victory = String(this.state.victory)
     document.querySelector<HTMLElement>('#result-stats')!.innerHTML = [
       [t('战斗时长'), t('{0}分{1}秒', Math.floor(elapsed / 60), elapsed % 60)],
@@ -2296,10 +2516,10 @@ class BattleController3D {
     const runMetaEl = document.querySelector<HTMLElement>('#result-run-meta')
     if (runMetaEl) {
       runMetaEl.hidden = false
-      runMetaEl.innerHTML = `<span class="result-meta-pill">📦 ${t('开启宝箱')} <b>${this.state.chestsOpened ?? 0}</b></span><span class="result-meta-pill">🏺 ${t('击碎机关')} <b>${this.state.propsBroken ?? 0}</b></span>`
+      runMetaEl.innerHTML = `<span class="result-meta-pill">🗺️ ${t(mapDef.name)}</span><span class="result-meta-pill">📦 ${t('开启宝箱')} <b>${this.state.chestsOpened ?? 0}</b></span><span class="result-meta-pill">🏺 ${t('击碎机关')} <b>${this.state.propsBroken ?? 0}</b></span>`
     }
     document.querySelector<HTMLElement>('#result-cause')!.textContent = this.state.victory
-      ? t('腐竹巨灵已败，竹林重归安宁。换一位侠客，试试另一种招式。')
+      ? t('{0}已败，{1}重归安宁！可继续挑战无尽波次，或前往更险峻的秘境。', t(mapDef.boss.title), t(mapDef.name))
       : t('最后一击：{0}。{1}', stats.lastInjury ? t(injurySources[stats.lastInjury]) : t('暂无记录'), t('被围住时及时闪避，下一局可兼顾生命与输出成长。'))
     document.querySelector<HTMLElement>('#result-damage')!.innerHTML = damageEntries.length
       ? damageEntries.map((e) => {
@@ -2333,16 +2553,23 @@ class BattleController3D {
       victory: this.state.victory,
       mode: selectedRunMode,
     })
+    const mapMultiplier = mapDef.essenceMultiplier
+    const finalEssenceTotal = Math.round(reward.total * mapMultiplier)
     if (!debugRun) {
-      metaSave.essence += reward.total
-      metaSave.totalEssenceEarned += reward.total
+      metaSave.essence += finalEssenceTotal
+      metaSave.totalEssenceEarned += finalEssenceTotal
       metaSave.totalRuns += 1
       metaSave.totalKills += this.state.kills
       metaSave.bestCombo = Math.max(metaSave.bestCombo, this.momentum.maxCombo)
       metaSave.totalChestsOpened = (metaSave.totalChestsOpened ?? 0) + (this.state.chestsOpened ?? 0)
       metaSave.totalPropsBroken = (metaSave.totalPropsBroken ?? 0) + (this.state.propsBroken ?? 0)
+      if (this.state.victory) recordClearedMap(metaSave, mapDef.id)
+      if ((this.state.victory || isEndlessRun) && this.state.wave > (metaSave.bestEndlessWave ?? 0)) {
+        metaSave.bestEndlessWave = this.state.wave
+      }
       saveMetaSave(metaSave)
       syncMetaHeaderUI()
+      syncMapSelectUI(selectedMap, false)
     }
     const essenceBox = document.querySelector<HTMLElement>('#result-essence-box')
     if (essenceBox) {
@@ -2355,7 +2582,7 @@ class BattleController3D {
       essenceBox.hidden = false
       essenceBox.innerHTML = `
         <div class="essence-reward-head">
-          <div><small>${t('{0} · 战利品结算', t(RUN_MODES[selectedRunMode].name))}</small><strong>${t('🎋 本局收获 +{0} 灵竹魄', reward.total)}</strong></div>
+          <div><small>${t(mapDef.name)} · ${t('{0} · 战利品结算', t((RUN_MODES[selectedRunMode] ?? RUN_MODES.standard).name))}</small><strong>${t('🎋 本局收获 +{0} 灵竹魄', finalEssenceTotal)}</strong></div>
           <span class="essence-total-now">${t('当前持有')} <b>${metaSave.essence}</b></span>
         </div>
         <div class="essence-breakdown">
@@ -2365,8 +2592,36 @@ class BattleController3D {
           <span>${t('悬赏 {0} 次 +{1}', this.momentum.bountiesCompleted, reward.bountyEssence)}</span>
           ${reward.victoryBonus > 0 ? `<span>${t('通关 +{0}', reward.victoryBonus)}</span>` : ''}
           ${reward.modeMultiplier > 1 ? `<span>${t('模式 ×{0}', reward.modeMultiplier)}</span>` : ''}
+          ${mapMultiplier > 1 ? `<span>${t('秘境 ×{0}', mapMultiplier)}</span>` : ''}
         </div>
         ${hintLine}`
+    }
+    if (resultEndlessBtn) {
+      const canContinueEndless = this.state.victory && !isEndlessRun
+      resultEndlessBtn.hidden = !canContinueEndless
+      resultEndlessBtn.textContent = t('⚡ 继续无尽波次（第 {0} 波起）', this.state.wave + 1)
+      resultEndlessBtn.onclick = () => {
+        if (!enterEndlessMode(this.state)) return
+        resultOverlay.hidden = true
+        resultEndlessBtn.hidden = true
+        this.resultShown = false
+        this.overlayMode = ''
+        this.lastWaveHudKey = ''
+        this.lastBossPhase = 1
+        this.lastBossEnraged = false
+        this.lastBossIntroKey = ''
+        this.heldKeys.clear()
+        this.dashQueued = false
+        soundEngine.unlock()
+        soundEngine.playEvolution()
+        this.renderChoiceOverlay()
+        pushRewardToast({
+          kicker: t('⚡ 无尽波次开启'),
+          title: t('踏入无尽第 {0} 波征程！', this.state.wave + 1),
+          sub: t('花费妖王赏金整备构筑，继续挑战极限！'),
+          tone: 'gold',
+        })
+      }
     }
     const resultDojoBtn = document.querySelector<HTMLButtonElement>('#result-dojo-btn')
     if (resultDojoBtn) {
@@ -2474,9 +2729,12 @@ const launchBattleWithHero = (characterId: CharacterId): void => {
 }
 
 syncHeroSpotlight(selectedCharacter)
-if (import.meta.env.DEV && new URLSearchParams(location.search).has('playtest-codex')) {
+if (import.meta.env.DEV && launchParams.has('playtest-codex')) {
   playtestCodexDiscovered = new Set(['bamboo-staff', 'firecracker-launcher'])
   openCodexModal(document.querySelector<HTMLElement>('#open-codex-btn'))
+}
+if (launchParams.get('qa-autostart') === '1') {
+  launchBattleWithHero(selectedCharacter)
 }
 ;(window as unknown as { __pandaReady?: boolean }).__pandaReady = true
 for (const langBtn of document.querySelectorAll<HTMLButtonElement>('[data-language]')) {

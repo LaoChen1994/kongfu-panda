@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { locale, t } from '../../i18n.js'
 import type { CharacterId } from '../content/characters.js'
 import { eliteAffixLabels, type EliteAffix } from '../content/enemies.js'
+import type { MapId } from '../content/maps.js'
 import type { GameState, PlayerProjectileState } from '../simulation/state.js'
 import {
   buildMagnetDrop3D,
@@ -262,7 +263,9 @@ export class BattleRenderer3D {
   private zoneMeshes = new Map<number, ZoneEntry>()
   private enemyZoneMeshes = new Map<number, THREE.Mesh>()
   private hazardMeshes = new Map<number, THREE.Group>()
+  private triggeredHazardIds = new Set<number>()
   private corruptionWalls: THREE.Group | null = null
+  private currentMapId: MapId = 'jade-grove'
 
   private particles: Particle3D[] = []
   private shockwaves: ShockwaveRing3D[] = []
@@ -636,6 +639,12 @@ export class BattleRenderer3D {
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(w, h, false)
+  }
+
+  setMapTheme(mapId: MapId, immediate = true): void {
+    if (this.disposed) return
+    this.currentMapId = mapId
+    this.world.setMapTheme(mapId, immediate)
   }
 
   triggerHeroAttack(angleRad: number, isWhirlwind: boolean): void {
@@ -1508,6 +1517,7 @@ export class BattleRenderer3D {
       disposeObject3D(hg)
     }
     this.hazardMeshes.clear()
+    this.triggeredHazardIds.clear()
 
     if (this.corruptionWalls) {
       this.scene.remove(this.corruptionWalls)
@@ -1561,6 +1571,12 @@ export class BattleRenderer3D {
     if (this.disposed) return
     const safeDt = opts.battleActive ? Math.min(0.08, Math.max(0, dt)) : 0
     const rawDt = Math.min(0.05, Math.max(0, dt))
+
+    // Auto-sync 3D biome theme if stageConfig.mapId changed
+    const desiredMapId = state.stageConfig?.mapId
+    if (desiredMapId && desiredMapId !== this.currentMapId) {
+      this.setMapTheme(desiredMapId, state.time < 0.15)
+    }
 
     // 1. Update 3D Hero Position, Smooth 360° Facing, & Articulated Kinematics
     const hx = simToWorldX(state.player.x)
@@ -1950,9 +1966,26 @@ export class BattleRenderer3D {
     const liveEnemyIds = new Set<number>()
     for (const enemy of state.enemies) {
       liveEnemyIds.add(enemy.id)
+      const expectedBossVariant = enemy.kind === 'boss' ? (enemy.bossVariant ?? 'bamboo-giant') : undefined
       let entry = this.enemyEntries.get(enemy.id)
+      if (
+        entry &&
+        (entry.rig.kind !== enemy.kind ||
+          entry.rig.bossVariant !== expectedBossVariant ||
+          Boolean(entry.rig.isMidBoss) !== Boolean(enemy.isMidBoss))
+      ) {
+        this.removeEnemyEntry(entry)
+        this.enemyEntries.delete(enemy.id)
+        entry = undefined
+      }
       if (!entry) {
-        const rig = buildEnemyRig(enemy.kind, Boolean(enemy.elite), enemy.affixes)
+        const rig = buildEnemyRig(
+          enemy.kind,
+          Boolean(enemy.elite),
+          enemy.affixes,
+          enemy.bossVariant,
+          Boolean(enemy.isMidBoss),
+        )
         if (enemy.kind !== 'boss' && !enemy.isMini) rig.root.scale.multiplyScalar(1.14)
         this.scene.add(rig.root)
 
@@ -2008,8 +2041,12 @@ export class BattleRenderer3D {
       const ez = simToWorldZ(enemy.y)
       entry.rig.root.position.set(ex, 0, ez)
 
+      const isLineCharger =
+        enemy.kind === 'boar' ||
+        enemy.kind === 'thunder-puppet' ||
+        (enemy.kind === 'boss' && enemy.bossVariant === 'asura-bull')
       let desiredYaw: number
-      if (enemy.kind === 'boar' && enemy.chargeAngle !== undefined && ((enemy.telegraph ?? 0) > 0 || enemy.dashTime > 0)) {
+      if (isLineCharger && enemy.chargeAngle !== undefined && ((enemy.telegraph ?? 0) > 0 || enemy.dashTime > 0)) {
         desiredYaw = Math.atan2(Math.cos(enemy.chargeAngle), Math.sin(enemy.chargeAngle))
       } else {
         const dx = state.player.x - enemy.x
@@ -2027,7 +2064,18 @@ export class BattleRenderer3D {
       const hasShield = (enemy.maxShield ?? 0) > 0 && (enemy.shield ?? 0) > 0
       const showHp = enemy.kind !== 'boss' && (enemy.hp < enemy.maxHp || hasShield)
       entry.hpBarGroup.visible = showHp
-      const barY = enemy.kind === 'dasher' ? 3.1 : enemy.kind === 'sorcerer' || enemy.kind === 'healer' ? 2.8 : enemy.isMini ? 1.85 : 2.35
+      const barY =
+        enemy.kind === 'dasher' || enemy.kind === 'ember-golem'
+          ? 3.15
+          : enemy.kind === 'sorcerer' ||
+              enemy.kind === 'healer' ||
+              enemy.kind === 'wisp-lantern' ||
+              enemy.kind === 'thunder-puppet' ||
+              enemy.kind === 'storm-crane'
+            ? 2.8
+            : enemy.isMini
+              ? 1.85
+              : 2.35
       if (showHp) {
         const ratio = Math.max(0.02, enemy.hp / Math.max(1, enemy.maxHp))
         entry.hpBarGroup.position.set(ex, barY, ez)
@@ -2045,12 +2093,12 @@ export class BattleRenderer3D {
         }
       }
 
-      // 3D Enemy Ground Telegraphs (Boar Charge Corridor, Bomber Blast Ring, Assassin/Elite Dash Sightline)
+      // 3D Enemy Ground Telegraphs (Boar / Thunder-Puppet / Asura-Bull Charge Corridor, Bomber Blast Ring, Dash Sightline)
       const tele = enemy.telegraph ?? 0
       const desiredTeleKind: 'boar' | 'bomber' | 'dash' | undefined =
         tele <= 0
           ? undefined
-          : enemy.kind === 'boar' && enemy.chargeAngle !== undefined
+          : isLineCharger && enemy.chargeAngle !== undefined
             ? 'boar'
             : enemy.kind === 'bomber'
               ? 'bomber'
@@ -2077,8 +2125,15 @@ export class BattleRenderer3D {
 
         if (desiredTeleKind === 'boar' && enemy.chargeAngle !== undefined) {
           entry.telegraphGroup.rotation.y = -enemy.chargeAngle
+          if (enemy.kind === 'boss') {
+            entry.telegraphGroup.scale.set(1.22, 1, 1.48)
+          } else if (enemy.kind === 'thunder-puppet') {
+            entry.telegraphGroup.scale.set(0.95, 1, 0.72)
+          } else {
+            entry.telegraphGroup.scale.set(1, 1, 1)
+          }
           if (entry.telegraphTex && !opts.reducedMotion) {
-            entry.telegraphTex.offset.x -= safeDt * 2.6
+            entry.telegraphTex.offset.x -= safeDt * (enemy.kind === 'thunder-puppet' ? 3.8 : 2.6)
           }
           const pulse = 0.65 + (opts.reducedMotion ? 0.15 : Math.sin(state.time * 18) * 0.25)
           if (entry.telegraphFill) {
@@ -2509,7 +2564,7 @@ export class BattleRenderer3D {
       }
     }
 
-    // 11. Boss 3D Erupting Corrupted Root Spikes & Shockwave Warnings!
+    // 11. Boss & Map 3D Hazards (Corrupted Root Spikes, Shockwaves, Sky Lightning Pillars & Volcanic Magma Eruptions!)
     const liveHazards = new Set<number>()
     for (const h of state.bossHazards) {
       liveHazards.add(h.id)
@@ -2517,43 +2572,318 @@ export class BattleRenderer3D {
       const rW = h.radius * WORLD_SCALE
       if (!hg) {
         hg = new THREE.Group()
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(rW * 0.85, rW, 32),
-          new THREE.MeshBasicMaterial({ color: h.kind === 'shockwave' ? 0xff4858 : 0xb852f5, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false }),
-        )
-        ring.rotation.x = -Math.PI / 2
-        ring.position.y = 0.06
-        const fill = new THREE.Mesh(
-          new THREE.CircleGeometry(rW, 28),
-          new THREE.MeshBasicMaterial({ color: 0x7024a8, transparent: true, opacity: 0.24, depthWrite: false }),
-        )
-        fill.rotation.x = -Math.PI / 2
-        fill.position.y = 0.05
-        hg.add(ring, fill)
 
-        const spikes = new THREE.Group()
-        spikes.name = 'spikes'
-        spikes.visible = false
-        const spikeMat = createFigurineMaterial({ color: 0x5c2c7a, emissive: 0xa838f5, emissiveIntensity: 0.85 })
-        for (let s = 0; s < 5; s += 1) {
-          const ang = (s / 5) * Math.PI * 2
-          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.28, s === 0 ? 3.2 : 2.1, 6), spikeMat)
-          cone.position.set(s === 0 ? 0 : Math.cos(ang) * rW * 0.42, s === 0 ? 1.5 : 1.0, s === 0 ? 0 : Math.sin(ang) * rW * 0.42)
-          cone.rotation.z = s === 0 ? 0 : -Math.cos(ang) * 0.28
-          cone.castShadow = true
-          spikes.add(cone)
+        if (h.kind === 'lightning') {
+          // Electric-azure warning target ring + contracting aim reticle + vertical glowing sky-lightning pillar!
+          const outerRing = new THREE.Mesh(
+            new THREE.RingGeometry(rW * 0.84, rW, 36),
+            new THREE.MeshBasicMaterial({
+              color: 0x62e8ff,
+              transparent: true,
+              opacity: 0.9,
+              side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          outerRing.rotation.x = -Math.PI / 2
+          outerRing.position.y = 0.065
+
+          const innerReticle = new THREE.Mesh(
+            new THREE.RingGeometry(rW * 0.42, rW * 0.54, 24),
+            new THREE.MeshBasicMaterial({
+              color: 0xc8fbff,
+              transparent: true,
+              opacity: 0.78,
+              side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          innerReticle.name = 'warnRing'
+          innerReticle.rotation.x = -Math.PI / 2
+          innerReticle.position.y = 0.072
+
+          const fill = new THREE.Mesh(
+            new THREE.CircleGeometry(rW, 32),
+            new THREE.MeshBasicMaterial({
+              color: 0x269eff,
+              transparent: true,
+              opacity: 0.22,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          fill.name = 'warnFill'
+          fill.rotation.x = -Math.PI / 2
+          fill.position.y = 0.055
+
+          const pillar = new THREE.Group()
+          pillar.name = 'lightningPillar'
+          pillar.visible = false
+          const coreBeam = new THREE.Mesh(
+            new THREE.CylinderGeometry(rW * 0.26, rW * 0.44, 16.5, 12, 1, true),
+            new THREE.MeshBasicMaterial({
+              color: 0xf0ffff,
+              transparent: true,
+              opacity: 0.96,
+              side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          coreBeam.position.y = 8.25
+          const outerSheath = new THREE.Mesh(
+            new THREE.CylinderGeometry(rW * 0.58, rW * 0.82, 16.5, 16, 1, true),
+            new THREE.MeshBasicMaterial({
+              color: 0x4cc9ff,
+              transparent: true,
+              opacity: 0.58,
+              side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          outerSheath.position.y = 8.25
+          const impactCrown = new THREE.Mesh(
+            new THREE.TorusGeometry(rW * 0.86, 0.14, 8, 28),
+            new THREE.MeshBasicMaterial({
+              color: 0x9ef7ff,
+              transparent: true,
+              opacity: 0.92,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          impactCrown.rotation.x = Math.PI / 2
+          impactCrown.position.y = 0.18
+          pillar.add(coreBeam, outerSheath, impactCrown)
+
+          hg.add(outerRing, innerReticle, fill, pillar)
+        } else if (h.kind === 'magma') {
+          // Molten orange-crimson bubbling warning disc + fiery volcanic ring eruption!
+          const outerRing = new THREE.Mesh(
+            new THREE.RingGeometry(rW * 0.82, rW, 34),
+            new THREE.MeshBasicMaterial({
+              color: 0xff8c26,
+              transparent: true,
+              opacity: 0.9,
+              side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          outerRing.rotation.x = -Math.PI / 2
+          outerRing.position.y = 0.065
+
+          const fill = new THREE.Mesh(
+            new THREE.CircleGeometry(rW, 32),
+            new THREE.MeshBasicMaterial({
+              color: 0xe63612,
+              transparent: true,
+              opacity: 0.34,
+              depthWrite: false,
+            }),
+          )
+          fill.name = 'warnFill'
+          fill.rotation.x = -Math.PI / 2
+          fill.position.y = 0.052
+
+          const bubbles = new THREE.Group()
+          bubbles.name = 'magmaBubbles'
+          const bubbleMat = new THREE.MeshBasicMaterial({
+            color: 0xffb838,
+            transparent: true,
+            opacity: 0.82,
+          })
+          for (let b = 0; b < 5; b += 1) {
+            const ang = (b / 5) * Math.PI * 2 + 0.4
+            const dist = b === 0 ? 0 : rW * (0.34 + (b % 2) * 0.24)
+            const dome = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.18, rW * 0.14), 10, 8), bubbleMat)
+            dome.position.set(Math.cos(ang) * dist, 0.06, Math.sin(ang) * dist)
+            bubbles.add(dome)
+          }
+
+          const magmaBurst = new THREE.Group()
+          magmaBurst.name = 'magmaBurst'
+          magmaBurst.visible = false
+          const fireRing = new THREE.Mesh(
+            new THREE.CylinderGeometry(rW * 0.96, rW * 0.56, 2.5, 20, 1, true),
+            new THREE.MeshBasicMaterial({
+              color: 0xff5a18,
+              transparent: true,
+              opacity: 0.88,
+              side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          fireRing.position.y = 1.25
+          const corePlume = new THREE.Mesh(
+            new THREE.ConeGeometry(rW * 0.68, 3.2, 14),
+            new THREE.MeshBasicMaterial({
+              color: 0xffcc42,
+              transparent: true,
+              opacity: 0.84,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          corePlume.position.y = 1.6
+          magmaBurst.add(fireRing, corePlume)
+          const shardMat = createFigurineMaterial({
+            color: 0x381a14,
+            emissive: 0xff4c14,
+            emissiveIntensity: 1.4,
+            roughness: 0.45,
+          })
+          for (let s = 0; s < 6; s += 1) {
+            const ang = (s / 6) * Math.PI * 2
+            const shard = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), shardMat)
+            shard.position.set(Math.cos(ang) * rW * 0.66, 0.9 + (s % 2) * 0.55, Math.sin(ang) * rW * 0.66)
+            magmaBurst.add(shard)
+          }
+
+          hg.add(outerRing, fill, bubbles, magmaBurst)
+        } else {
+          // Existing Root Spikes & Shockwave hazard rings
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(rW * 0.85, rW, 32),
+            new THREE.MeshBasicMaterial({
+              color: h.kind === 'shockwave' ? 0xff4858 : 0xb852f5,
+              transparent: true,
+              opacity: 0.82,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          )
+          ring.rotation.x = -Math.PI / 2
+          ring.position.y = 0.06
+          const fill = new THREE.Mesh(
+            new THREE.CircleGeometry(rW, 28),
+            new THREE.MeshBasicMaterial({ color: 0x7024a8, transparent: true, opacity: 0.24, depthWrite: false }),
+          )
+          fill.rotation.x = -Math.PI / 2
+          fill.position.y = 0.05
+          hg.add(ring, fill)
+
+          const spikes = new THREE.Group()
+          spikes.name = 'spikes'
+          spikes.visible = false
+          const spikeMat = createFigurineMaterial({ color: 0x5c2c7a, emissive: 0xa838f5, emissiveIntensity: 0.85 })
+          for (let s = 0; s < 5; s += 1) {
+            const ang = (s / 5) * Math.PI * 2
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(0.28, s === 0 ? 3.2 : 2.1, 6), spikeMat)
+            cone.position.set(s === 0 ? 0 : Math.cos(ang) * rW * 0.42, s === 0 ? 1.5 : 1.0, s === 0 ? 0 : Math.sin(ang) * rW * 0.42)
+            cone.rotation.z = s === 0 ? 0 : -Math.cos(ang) * 0.28
+            cone.castShadow = true
+            spikes.add(cone)
+          }
+          hg.add(spikes)
         }
-        hg.add(spikes)
+
         this.scene.add(hg)
         this.hazardMeshes.set(h.id, hg)
       }
-      hg.position.set(simToWorldX(h.x), 0, simToWorldZ(h.y))
-      const spikes = hg.getObjectByName('spikes')
-      if (spikes) {
-        spikes.visible = h.triggered && h.kind === 'root'
-        if (h.triggered) {
-          const a = Math.max(0, (h.life + 0.28) / 0.28)
-          spikes.scale.set(1, Math.max(0.1, a), 1)
+
+      const hwx = simToWorldX(h.x)
+      const hwz = simToWorldZ(h.y)
+      hg.position.set(hwx, 0, hwz)
+
+      if (h.kind === 'lightning') {
+        const warnProg = Math.max(0, Math.min(1, 1 - h.life / Math.max(0.05, h.duration)))
+        const warnRing = hg.getObjectByName('warnRing')
+        if (warnRing) {
+          warnRing.visible = !h.triggered
+          const s = 1.65 - warnProg * 0.85
+          warnRing.scale.setScalar(Math.max(0.35, s))
+          if (!opts.reducedMotion) warnRing.rotation.z = state.time * 4.2 + h.id
+        }
+        const warnFill = hg.getObjectByName('warnFill') as THREE.Mesh | undefined
+        if (warnFill) {
+          ;(warnFill.material as THREE.MeshBasicMaterial).opacity = h.triggered ? 0.45 : 0.14 + warnProg * 0.26
+        }
+        const pillar = hg.getObjectByName('lightningPillar')
+        if (pillar) {
+          pillar.visible = h.triggered
+          if (h.triggered) {
+            if (!this.triggeredHazardIds.has(h.id)) {
+              this.triggeredHazardIds.add(h.id)
+              this.flashImpactLight(hwx, hwz, 0x7ef5ff, 18)
+              this.spawnShockwave(hwx, hwz, 0x7ef5ff, 0.45, Math.max(2.6, rW * 1.15), 0.3)
+              this.spawnParticlesPalette(hwx, hwz, [0x7ef5ff, 0xd8fcff, 0xffe478], 10, {
+                speedMin: 2.4,
+                speedMax: 6.4,
+                vyMin: 3.2,
+                vyMax: 7.4,
+                gravity: 11,
+                scale: 1.15,
+              })
+            }
+            const a = Math.max(0, Math.min(1, (h.life + 0.28) / 0.28))
+            const beamScale = 0.55 + a * 0.65
+            pillar.scale.set(beamScale, 1, beamScale)
+            pillar.traverse((child) => {
+              if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
+                child.material.opacity = a * 0.94
+              }
+            })
+          }
+        }
+      } else if (h.kind === 'magma') {
+        const warnProg = Math.max(0, Math.min(1, 1 - h.life / Math.max(0.05, h.duration)))
+        const warnFill = hg.getObjectByName('warnFill') as THREE.Mesh | undefined
+        if (warnFill) {
+          const pulse = opts.reducedMotion ? 0 : Math.sin(state.time * 14 + h.id) * 0.08
+          ;(warnFill.material as THREE.MeshBasicMaterial).opacity = h.triggered ? 0.55 : 0.24 + warnProg * 0.32 + pulse
+        }
+        const bubbles = hg.getObjectByName('magmaBubbles')
+        if (bubbles) {
+          bubbles.visible = !h.triggered
+          if (!h.triggered) {
+            bubbles.children.forEach((b, idx) => {
+              const phase = (state.time * 3.4 + idx * 1.3 + h.id) % 1
+              const bs = 0.45 + Math.sin(phase * Math.PI) * (0.75 + warnProg * 0.45)
+              b.scale.set(bs, bs * 0.72, bs)
+              b.position.y = 0.05 + phase * 0.14
+            })
+          }
+        }
+        const magmaBurst = hg.getObjectByName('magmaBurst')
+        if (magmaBurst) {
+          magmaBurst.visible = h.triggered
+          if (h.triggered) {
+            if (!this.triggeredHazardIds.has(h.id)) {
+              this.triggeredHazardIds.add(h.id)
+              this.flashImpactLight(hwx, hwz, 0xff6e26, 18)
+              this.spawnShockwave(hwx, hwz, 0xff6b26, 0.5, Math.max(2.8, rW * 1.25), 0.34)
+              this.spawnParticlesPalette(hwx, hwz, [0xff5a18, 0xffb838, 0xff2e14], 12, {
+                speedMin: 2.2,
+                speedMax: 6.2,
+                vyMin: 3.6,
+                vyMax: 8.2,
+                gravity: 13,
+                scale: 1.25,
+              })
+            }
+            const a = Math.max(0, Math.min(1, (h.life + 0.28) / 0.28))
+            const eruptProgress = 1 - a
+            magmaBurst.scale.set(0.85 + eruptProgress * 0.45, Math.max(0.15, a * 1.25), 0.85 + eruptProgress * 0.45)
+            magmaBurst.traverse((child) => {
+              if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
+                child.material.opacity = a * 0.9
+              }
+            })
+          }
+        }
+      } else {
+        const spikes = hg.getObjectByName('spikes')
+        if (spikes) {
+          spikes.visible = h.triggered && h.kind === 'root'
+          if (h.triggered) {
+            const a = Math.max(0, (h.life + 0.28) / 0.28)
+            spikes.scale.set(1, Math.max(0.1, a), 1)
+          }
         }
       }
     }
@@ -2562,6 +2892,7 @@ export class BattleRenderer3D {
         this.scene.remove(hg)
         disposeObject3D(hg)
         this.hazardMeshes.delete(id)
+        this.triggeredHazardIds.delete(id)
       }
     }
 
@@ -2721,7 +3052,16 @@ export class BattleRenderer3D {
     for (const enemy of state.enemies) {
       const entry = this.enemyEntries.get(enemy.id)
       if (!entry?.affixPillEl) continue
-      const crownY = enemy.kind === 'dasher' ? 3.55 : enemy.kind === 'sorcerer' || enemy.kind === 'healer' ? 3.25 : 2.85
+      const crownY =
+        enemy.kind === 'dasher' || enemy.kind === 'ember-golem'
+          ? 3.6
+          : enemy.kind === 'sorcerer' ||
+              enemy.kind === 'healer' ||
+              enemy.kind === 'wisp-lantern' ||
+              enemy.kind === 'thunder-puppet' ||
+              enemy.kind === 'storm-crane'
+            ? 3.25
+            : 2.85
       this.projVec.set(simToWorldX(enemy.x), crownY, simToWorldZ(enemy.y)).project(this.camera)
       if (this.projVec.z > 1) {
         entry.affixPillEl.style.display = 'none'

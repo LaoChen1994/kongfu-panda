@@ -37,10 +37,11 @@ const emptyAchievementContext = (): LiveAchievementContext => ({
 })
 
 test('RUN_MODES, DOJO_UPGRADES, and ACHIEVEMENTS specs are complete and valid', () => {
-  assert.deepEqual(Object.keys(RUN_MODES), ['standard', 'frenzy', 'master'])
+  assert.deepEqual(Object.keys(RUN_MODES), ['standard', 'frenzy', 'master', 'endless'])
   assert.equal(RUN_MODES.standard.essenceMultiplier, 1.0)
   assert.equal(RUN_MODES.frenzy.essenceMultiplier, 1.35)
   assert.equal(RUN_MODES.master.essenceMultiplier, 1.6)
+  assert.equal(RUN_MODES.endless.essenceMultiplier, 1.45)
 
   assert.equal(DOJO_UPGRADES.length, 6)
   for (const upgrade of DOJO_UPGRADES) {

@@ -1,4 +1,5 @@
 import type { CharacterId } from '../content/characters.js'
+import { BOSS_ROTATION, getBossSpecByVariant, getMapDefinition, type MapId } from '../content/maps.js'
 
 export type WaveBannerTone = 'jade' | 'amber' | 'violet' | 'crimson'
 
@@ -88,6 +89,97 @@ export const WAVE_BANNERS: Record<number, WaveBanner> = {
     subtitle: '腐竹巨灵现身，躲开根刺与冲击波！',
     tone: 'crimson',
   },
+  11: {
+    title: '第 11 波 · 妖潮再起',
+    subtitle: '击破先锋只是开始，后半程妖潮全面提速！',
+    tone: 'jade',
+  },
+  12: {
+    title: '第 12 波 · 秘境异兽',
+    subtitle: '秘境专属妖物频现，留意新招式预警。',
+    tone: 'amber',
+  },
+  13: {
+    title: '第 13 波 · 双精英夹击',
+    subtitle: '高危词缀精英成对现身，优先逐个击破！',
+    tone: 'crimson',
+  },
+  14: {
+    title: '第 14 波 · 弹幕如雨',
+    subtitle: '远程火力密集交织，靠闪避无敌帧切入。',
+    tone: 'violet',
+  },
+  15: {
+    title: '第 15 波 · 狂潮压境',
+    subtitle: '四分之三征程已过，快让主力神兵满级觉醒！',
+    tone: 'amber',
+  },
+  16: {
+    title: '第 16 波 · 妖雾漫野',
+    subtitle: '减速区域与范围轰炸齐至，千万别被逼入死角。',
+    tone: 'violet',
+  },
+  17: {
+    title: '第 17 波 · 血战连营',
+    subtitle: '强敌潮水般涌来，善用清场大招和气势狂热。',
+    tone: 'crimson',
+  },
+  18: {
+    title: '第 18 波 · 绝境冲阵',
+    subtitle: '妖潮进入巅峰强度，收割宝箱补齐终局构筑！',
+    tone: 'crimson',
+  },
+  19: {
+    title: '第 19 波 · 决战前夜',
+    subtitle: '终极妖王近在咫尺，最后整备迎战第 20 波！',
+    tone: 'amber',
+  },
+  20: {
+    title: '第 20 波 · 终极妖王',
+    subtitle: '秘境之主亲临战场，全力一战定乾坤！',
+    tone: 'crimson',
+  },
+}
+
+export const getWaveBannerForWave = (wave: number, isEndless = false, mapId?: MapId): WaveBanner => {
+  const safeWave = Math.max(1, Math.floor(Number.isFinite(wave) ? wave : 1))
+  if (mapId) {
+    const mapDef = getMapDefinition(mapId)
+    if (safeWave === 10) {
+      return {
+        title: mapDef.boss.midBossKicker,
+        subtitle: mapDef.boss.midBossSubtitle,
+        tone: 'crimson',
+      }
+    }
+    if (safeWave === 20) {
+      return {
+        title: mapDef.boss.kicker,
+        subtitle: mapDef.boss.subtitle,
+        tone: 'crimson',
+      }
+    }
+  }
+  if (safeWave <= 20 && WAVE_BANNERS[safeWave]) {
+    return WAVE_BANNERS[safeWave]
+  }
+  if (isEndless || safeWave > 20) {
+    if (safeWave % 5 === 0) {
+      const rotationIdx = (((Math.floor(safeWave / 5) - 4) % BOSS_ROTATION.length) + BOSS_ROTATION.length) % BOSS_ROTATION.length
+      const bossSpec = getBossSpecByVariant(BOSS_ROTATION[rotationIdx])
+      return {
+        title: `无尽第 ${safeWave} 波 · ${bossSpec.title}`,
+        subtitle: bossSpec.subtitle,
+        tone: 'crimson',
+      }
+    }
+    return {
+      title: `无尽第 ${safeWave} 波 · 妖潮不息`,
+      subtitle: '妖物血量与移速持续攀升，冲击极限波次！',
+      tone: safeWave % 2 === 0 ? 'violet' : 'amber',
+    }
+  }
+  return WAVE_BANNERS[1]
 }
 
 export const BOSS_COPY = {

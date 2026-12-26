@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { EliteAffix } from '../content/enemies.js'
+import type { BossVariant } from '../content/maps.js'
 import type { EnemyState } from '../simulation/state.js'
 import {
   createFigurineMaterial,
@@ -13,6 +14,8 @@ import {
 export interface EnemyRig {
   kind: EnemyState['kind']
   elite: boolean
+  bossVariant?: BossVariant
+  isMidBoss?: boolean
   root: THREE.Group
   bodyPivot: THREE.Group
   limbs: THREE.Object3D[]
@@ -28,7 +31,13 @@ export interface EnemyRig {
   hitTintActive: boolean
 }
 
-export function buildEnemyRig(kind: EnemyState['kind'], elite = false, affixes?: EliteAffix[]): EnemyRig {
+export function buildEnemyRig(
+  kind: EnemyState['kind'],
+  elite = false,
+  affixes?: EliteAffix[],
+  bossVariant?: BossVariant,
+  isMidBoss = false,
+): EnemyRig {
   const root = new THREE.Group()
   const bodyPivot = new THREE.Group()
   root.add(bodyPivot)
@@ -42,6 +51,7 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false, affixes?:
   let affixSplitterOrbs: THREE.Group | undefined
   let bossAnticipationRing: THREE.Mesh | undefined
   let bomberCapMat: THREE.MeshStandardMaterial | undefined
+  const resolvedBossVariant: BossVariant | undefined = kind === 'boss' ? (bossVariant ?? 'bamboo-giant') : undefined
 
   const addMat = (params: THREE.MeshStandardMaterialParameters & { rimColor?: number; rimStrength?: number }) => {
     const m = createFigurineMaterial(params)
@@ -54,7 +64,17 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false, affixes?:
 
   // Grounded AO Contact Shadow Disc under every enemy & Boss!
   const shadowSize =
-    kind === 'boss' ? 5.8 : kind === 'dasher' || kind === 'boar' ? 2.1 : kind === 'bomber' || kind === 'healer' ? 1.65 : 1.55
+    kind === 'boss'
+      ? 5.8
+      : kind === 'ember-golem'
+        ? 2.3
+        : kind === 'dasher' || kind === 'boar' || kind === 'thornback' || kind === 'frost-toad'
+          ? 2.1
+          : kind === 'thunder-puppet' || kind === 'storm-crane'
+            ? 1.85
+            : kind === 'bomber' || kind === 'healer' || kind === 'wisp-lantern' || kind === 'blood-crow'
+              ? 1.65
+              : 1.55
   const contactShadow = new THREE.Mesh(
     new THREE.PlaneGeometry(shadowSize, shadowSize),
     new THREE.MeshBasicMaterial({ map: getContactShadowTexture(), transparent: true, opacity: kind === 'boss' ? 0.95 : 0.85, depthWrite: false }),
@@ -705,56 +725,708 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false, affixes?:
     lotusHead.add(orbGroup)
     vortexCore = orbGroup
     limbs.push(staffGroup)
-  } else {
-    // 腐竹巨灵 BOSS — Towering Articulated 3D Corrupted Ancient Bamboo Treant Golem!
-    const barkMat = addMat({ map: getCorruptedBarkTexture(), roughness: 0.68, metalness: 0.12, rimColor: 0xc884ff, rimStrength: 0.5 })
-    const mossStoneMat = addMat({ color: 0x456e50, roughness: 0.58, metalness: 0.15, rimColor: 0xaef5b8, rimStrength: 0.4 })
-    const witheredBamboo = addMat({ map: getBambooStalkTexture(false), color: 0xc4bc7a, roughness: 0.54, rimColor: 0xffe496, rimStrength: 0.4 })
-    const vortexMat = addMat({ color: 0xe088ff, emissive: 0x9c27f5, emissiveIntensity: 1.9, roughness: 0.12 })
-    const eyeMat = addMat({ color: 0xf4b4ff, emissive: 0xb838ff, emissiveIntensity: 2.1 })
+  } else if (kind === 'thornback') {
+    // 竹刺豪猪 — Plump Terracotta-Olive Armored Porcupine with Fan of 11 Jade-Tipped Bamboo Quills
+    const bodyMat = addMat({ color: 0x8a5d3b, roughness: 0.6, rimColor: eliteRim ?? 0xd8f09c, rimStrength: 0.34 })
+    const oliveArmorMat = addMat({ color: 0x4b5e36, roughness: 0.54, rimColor: eliteRim ?? 0x9cf086, rimStrength: 0.38 })
+    const bellyMat = addMat({ color: 0xdfcca6, roughness: 0.62 })
+    const quillBaseMat = addMat({ color: 0xb88b4a, roughness: 0.48, rimColor: 0xffe49c, rimStrength: 0.28 })
+    const jadeTipMat = addMat({ color: 0x52f09a, emissive: 0x1aa85c, emissiveIntensity: 0.85, roughness: 0.22, rimColor: 0xd8ffe6, rimStrength: 0.5 })
+    const darkMat = addMat({ color: 0x2a1d15, roughness: 0.58 })
+    const eyeMat = addMat({ color: 0xffc84a, emissive: 0xff8814, emissiveIntensity: 1.45 })
 
-    // Massive sculpted bark torso + mossy ancient stone shoulder mantle
-    const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55, 1), barkMat)
-    torso.scale.set(1.22, 1.18, 0.94)
-    torso.position.set(0, 2.75, 0)
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.58, 20, 16), bodyMat)
+    body.scale.set(1.06, 0.84, 1.24)
+    body.position.set(0, 0.68, -0.02)
+    body.castShadow = true
+    bodyPivot.add(body)
+
+    // Olive armored dorsal mantle
+    const carapace = new THREE.Mesh(
+      new THREE.SphereGeometry(0.61, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      oliveArmorMat,
+    )
+    carapace.scale.set(1.04, 0.86, 1.18)
+    carapace.position.set(0, 0.72, -0.06)
+    carapace.castShadow = true
+    bodyPivot.add(carapace)
+
+    // Snout, glossy nose, ears & fierce amber eyes
+    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.42, 12), bellyMat)
+    snout.rotation.x = Math.PI * 0.5
+    snout.position.set(0, 0.62, 0.76)
+    snout.castShadow = true
+    bodyPivot.add(snout)
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), darkMat)
+    nose.position.set(0, 0.64, 0.96)
+    bodyPivot.add(nose)
+    for (const dir of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), eyeMat)
+      eye.position.set(dir * 0.26, 0.78, 0.56)
+      bodyPivot.add(eye)
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), bodyMat)
+      ear.scale.set(0.6, 1.0, 0.9)
+      ear.position.set(dir * 0.34, 0.96, 0.38)
+      bodyPivot.add(ear)
+    }
+
+    // Fan of 11 sharp conical jade-tipped bamboo quills arching across the back!
+    const quillAngles: Array<[number, number, number, number]> = [
+      // [x, y, z, tiltX, tiltZ] mapped via [ringAngle, rowZ, length, pitchBack]
+      [0, 0.14, 0.72, -0.35],
+      [-0.45, 0.1, 0.68, -0.38],
+      [0.45, 0.1, 0.68, -0.38],
+      [-0.86, 0.02, 0.62, -0.4],
+      [0.86, 0.02, 0.62, -0.4],
+      [0, -0.22, 0.84, -0.62],
+      [-0.42, -0.26, 0.78, -0.64],
+      [0.42, -0.26, 0.78, -0.64],
+      [-0.82, -0.34, 0.7, -0.68],
+      [0.82, -0.34, 0.7, -0.68],
+      [0, -0.52, 0.76, -0.92],
+    ]
+    for (const [roll, rowZ, len, pitch] of quillAngles) {
+      const qGroup = new THREE.Group()
+      qGroup.position.set(Math.sin(roll) * 0.44, 0.94 + Math.cos(roll) * 0.16, rowZ)
+      qGroup.rotation.set(pitch, 0, -roll * 0.82)
+      const shaft = new THREE.Mesh(new THREE.ConeGeometry(0.085, len * 0.62, 7), quillBaseMat)
+      shaft.position.y = len * 0.25
+      shaft.castShadow = true
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.068, len * 0.56, 7), jadeTipMat)
+      tip.position.y = len * 0.66
+      tip.castShadow = true
+      qGroup.add(shaft, tip)
+      bodyPivot.add(qGroup)
+    }
+
+    // 4 animated stubby legs
+    for (const [lx, lz] of [[-0.34, 0.34], [0.34, 0.34], [-0.34, -0.32], [0.34, -0.32]] as const) {
+      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.22, 6, 10), darkMat)
+      leg.position.set(lx, 0.22, lz)
+      leg.castShadow = true
+      bodyPivot.add(leg)
+      limbs.push(leg)
+    }
+  } else if (kind === 'frost-toad') {
+    // 寒雾毒蟾 — Wide Sculpted Cyan-Jade Frost Toad with Glowing Icy Cheek Sacs & Dorsal Ice-Warts
+    const skinMat = addMat({ color: 0x267e88, roughness: 0.42, metalness: 0.08, rimColor: eliteRim ?? 0x8ef7ff, rimStrength: 0.48 })
+    const bellyMat = addMat({ color: 0xc2eff5, roughness: 0.52, rimColor: 0xe6ffff, rimStrength: 0.28 })
+    const sacMat = addMat({
+      color: 0x72f5ff,
+      emissive: 0x1ebce6,
+      emissiveIntensity: 1.25,
+      roughness: 0.18,
+      rimColor: 0xe4ffff,
+      rimStrength: 0.58,
+    })
+    const crystalMat = addMat({
+      color: 0xbaf7ff,
+      emissive: 0x3ad0f5,
+      emissiveIntensity: 1.0,
+      roughness: 0.14,
+      metalness: 0.2,
+    })
+    const amberEyeMat = addMat({ color: 0xffcc42, emissive: 0xff8c1a, emissiveIntensity: 1.55, roughness: 0.16 })
+    const pupilMat = addMat({ color: 0x121822, roughness: 0.35 })
+
+    // Wide squat toad body + pale icy belly
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.68, 22, 16), skinMat)
+    body.scale.set(1.26, 0.76, 1.12)
+    body.position.set(0, 0.64, -0.02)
+    body.castShadow = true
+    bodyPivot.add(body)
+
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.56, 16, 12), bellyMat)
+    belly.scale.set(1.16, 0.55, 0.98)
+    belly.position.set(0, 0.42, 0.16)
+    bodyPivot.add(belly)
+
+    // Wide jaw lip + bulbous glowing icy cheek vocal sacs!
+    const jaw = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.11, 8, 18, Math.PI), skinMat)
+    jaw.rotation.x = Math.PI * 0.5
+    jaw.position.set(0, 0.56, 0.42)
+    bodyPivot.add(jaw)
+
+    for (const dir of [-1, 1]) {
+      const sac = new THREE.Mesh(new THREE.SphereGeometry(0.29, 14, 12), sacMat)
+      sac.scale.set(1.08, 0.92, 0.98)
+      sac.position.set(dir * 0.58, 0.62, 0.38)
+      sac.castShadow = true
+      bodyPivot.add(sac)
+
+      // Protruding eye domes with big glowing amber eyes
+      const eyeSocket = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), skinMat)
+      eyeSocket.position.set(dir * 0.36, 1.08, 0.34)
+      eyeSocket.castShadow = true
+      bodyPivot.add(eyeSocket)
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), amberEyeMat)
+      eye.position.set(dir * 0.39, 1.1, 0.48)
+      bodyPivot.add(eye)
+      const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.06), pupilMat)
+      pupil.position.set(dir * 0.4, 1.1, 0.6)
+      bodyPivot.add(pupil)
+    }
+
+    // Crystalline dorsal ice-warts / frost spines along its back
+    const wartDefs: Array<[number, number, number, number]> = [
+      [0, 1.15, -0.04, 0.22],
+      [-0.36, 1.05, -0.18, 0.17],
+      [0.36, 1.05, -0.18, 0.17],
+      [0, 1.02, -0.44, 0.19],
+      [-0.46, 0.88, -0.44, 0.14],
+      [0.46, 0.88, -0.44, 0.14],
+    ]
+    for (const [wx, wy, wz, wr] of wartDefs) {
+      const wart = new THREE.Mesh(new THREE.OctahedronGeometry(wr, 0), crystalMat)
+      wart.scale.set(0.95, 1.35, 0.95)
+      wart.position.set(wx, wy, wz)
+      wart.rotation.y = wx * 2
+      wart.castShadow = true
+      bodyPivot.add(wart)
+    }
+
+    // Sculpted frog hind legs & stout fore-legs
+    for (const dir of [-1, 1]) {
+      const hind = new THREE.Group()
+      hind.position.set(dir * 0.72, 0.38, -0.32)
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.36, 8, 12), skinMat)
+      thigh.rotation.z = dir * 0.48
+      thigh.rotation.x = 0.55
+      thigh.castShadow = true
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.46), bellyMat)
+      foot.position.set(dir * 0.12, -0.26, 0.16)
+      hind.add(thigh, foot)
+      bodyPivot.add(hind)
+      limbs.push(hind)
+
+      const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.26, 6, 10), skinMat)
+      fore.position.set(dir * 0.52, 0.26, 0.44)
+      fore.rotation.z = -dir * 0.25
+      fore.castShadow = true
+      bodyPivot.add(fore)
+      limbs.push(fore)
+    }
+  } else if (kind === 'wisp-lantern') {
+    // 鬼火灯灵 — Floating Ornate Bronze Octagonal Ghost-Lantern with Spinning Cyan-Violet Core & Spectral Tassels
+    const bronzeMat = addMat({
+      color: 0x3b444d,
+      roughness: 0.3,
+      metalness: 0.76,
+      rimColor: eliteRim ?? 0x7cf5ff,
+      rimStrength: 0.48,
+    })
+    const goldTrimMat = addMat({ color: 0xd9b056, roughness: 0.26, metalness: 0.82 })
+    const flameCoreMat = addMat({
+      color: 0x72f5ff,
+      emissive: 0x36d8ff,
+      emissiveIntensity: 1.75,
+      roughness: 0.12,
+      rimColor: 0xe6ffff,
+      rimStrength: 0.6,
+    })
+    const violetHaloMat = addMat({
+      color: 0xc278ff,
+      emissive: 0x8c36f5,
+      emissiveIntensity: 1.55,
+      roughness: 0.16,
+    })
+    const tasselMat = addMat({
+      color: 0x4ae0eb,
+      emissive: 0x2674a8,
+      emissiveIntensity: 0.65,
+      roughness: 0.42,
+      transparent: true,
+      opacity: 0.84,
+    })
+
+    const lanternGroup = new THREE.Group()
+    lanternGroup.position.y = 1.4
+    bodyPivot.add(lanternGroup)
+
+    // Ornate octagonal pagoda roof & eave collar
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.42, 8), bronzeMat)
+    roof.position.y = 0.64
+    roof.castShadow = true
+    lanternGroup.add(roof)
+
+    const eaveRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.045, 8, 8), goldTrimMat)
+    eaveRing.rotation.x = Math.PI / 2
+    eaveRing.position.y = 0.44
+    lanternGroup.add(eaveRing)
+
+    const hookRing = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.032, 8, 16), goldTrimMat)
+    hookRing.position.y = 0.94
+    lanternGroup.add(hookRing)
+
+    // Octagonal bottom bronze basin
+    const baseCap = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.28, 0.26, 8), bronzeMat)
+    baseCap.position.y = -0.52
+    baseCap.castShadow = true
+    lanternGroup.add(baseCap)
+    const baseTrim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.038, 8, 8), goldTrimMat)
+    baseTrim.rotation.x = Math.PI / 2
+    baseTrim.position.y = -0.4
+    lanternGroup.add(baseTrim)
+
+    // 8 octagonal corner lattice pillars
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i / 8) * Math.PI * 2
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.86, 6), bronzeMat)
+      strut.position.set(Math.cos(a) * 0.46, 0.02, Math.sin(a) * 0.46)
+      strut.castShadow = true
+      lanternGroup.add(strut)
+    }
+
+    // Glowing spinning cyan-violet inner flame core!
+    const coreGroup = new THREE.Group()
+    const innerFlame = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 1), flameCoreMat)
+    innerFlame.scale.set(0.9, 1.32, 0.9)
+    const flameRing = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.042, 8, 20), violetHaloMat)
+    flameRing.rotation.x = 0.72
+    coreGroup.add(innerFlame, flameRing)
+    lanternGroup.add(coreGroup)
+    vortexCore = coreGroup
+
+    // 4 dangling spectral tassels below the lantern
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25
+      const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.62, 5), tasselMat)
+      tassel.rotation.x = Math.PI
+      tassel.position.set(Math.cos(a) * 0.24, -0.88, Math.sin(a) * 0.24)
+      lanternGroup.add(tassel)
+      limbs.push(tassel)
+    }
+  } else if (kind === 'ember-golem') {
+    // 赤焰傀儡 — Heavy Blocky Obsidian-Basalt Colossus with Glowing Molten Chest Core & Floating Shoulder Boulders
+    const obsidianMat = addMat({
+      color: 0x2a2326,
+      roughness: 0.72,
+      metalness: 0.24,
+      rimColor: eliteRim ?? 0xff7842,
+      rimStrength: 0.52,
+    })
+    const darkRockMat = addMat({ color: 0x3d3032, roughness: 0.8, metalness: 0.14, rimColor: 0xff8c52, rimStrength: 0.32 })
+    const magmaMat = addMat({
+      color: 0xff9238,
+      emissive: 0xff3b12,
+      emissiveIntensity: 1.9,
+      roughness: 0.18,
+      rimColor: 0xffe484,
+      rimStrength: 0.6,
+    })
+
+    // Massive beveled blocky obsidian torso
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(1.36, 1.18, 0.94), obsidianMat)
+    torso.position.set(0, 1.34, 0)
     torso.castShadow = true
     torso.receiveShadow = true
     bodyPivot.add(torso)
 
-    const mantle = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.95, 0.72, 10), mossStoneMat)
-    mantle.position.set(0, 3.72, -0.05)
-    mantle.castShadow = true
-    bodyPivot.add(mantle)
+    const waist = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.36, 0.68), darkRockMat)
+    waist.position.set(0, 0.68, 0)
+    waist.castShadow = true
+    bodyPivot.add(waist)
 
-    // Glowing swirling Amethyst Spirit Vortex in Chest + 3 orbiting spirit shards + ground corruption ring!
+    // Glowing molten magma chest furnace core + dorsal magma vents
     const coreGroup = new THREE.Group()
-    coreGroup.position.set(0, 2.75, 1.32)
+    coreGroup.position.set(0, 1.36, 0.44)
+    const magmaCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 1), magmaMat)
+    const magmaFrame = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.06, 6, 8), obsidianMat)
+    coreGroup.add(magmaCore, magmaFrame)
     bodyPivot.add(coreGroup)
-    const coreSphere = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 2), vortexMat)
-    coreGroup.add(coreSphere)
-    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.09, 10, 24), vortexMat)
-    coreGroup.add(coreRing)
-    for (let k = 0; k < 3; k += 1) {
-      const a = (k / 3) * Math.PI * 2
-      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), vortexMat)
-      shard.position.set(Math.cos(a) * 1.15, Math.sin(a) * 1.15, 0.15)
-      coreGroup.add(shard)
-    }
     vortexCore = coreGroup
+
+    const backVent = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.58, 0.16), magmaMat)
+    backVent.position.set(0, 1.4, -0.46)
+    bodyPivot.add(backVent)
+
+    // Heavy volcanic head block + glowing ember eyes + basalt brow horns
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.52, 0.62), obsidianMat)
+    head.position.set(0, 2.16, 0.08)
+    head.castShadow = true
+    bodyPivot.add(head)
+
+    for (const dir of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.08), magmaMat)
+      eye.position.set(dir * 0.17, 2.18, 0.4)
+      bodyPivot.add(eye)
+
+      // Floating lava shoulder boulders hovering above shoulders!
+      const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(0.38, 0), darkRockMat)
+      boulder.position.set(dir * 0.98, 2.02, -0.04)
+      boulder.rotation.set(0.3, dir * 0.7, 0.2)
+      boulder.castShadow = true
+      const boulderCrack = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), magmaMat)
+      boulderCrack.position.set(dir * 0.98, 2.02, 0.22)
+      bodyPivot.add(boulder, boulderCrack)
+
+      // Heavy stone fist arms
+      const armPivot = new THREE.Group()
+      armPivot.position.set(dir * 0.96, 1.62, 0.06)
+      const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.68, 0.36), obsidianMat)
+      upperArm.position.y = -0.34
+      upperArm.castShadow = true
+      const fist = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.48, 0.48), darkRockMat)
+      fist.position.set(dir * 0.04, -0.82, 0.1)
+      fist.castShadow = true
+      const knuckle = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.16), magmaMat)
+      knuckle.position.set(dir * 0.04, -0.84, 0.34)
+      armPivot.add(upperArm, fist, knuckle)
+      bodyPivot.add(armPivot)
+      limbs.push(armPivot)
+
+      // Thick basalt pillar legs
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.62, 0.42), obsidianMat)
+      leg.position.set(dir * 0.38, 0.32, 0)
+      leg.castShadow = true
+      bodyPivot.add(leg)
+      limbs.push(leg)
+    }
+  } else if (kind === 'blood-crow') {
+    // 血翼妖鸦 — Sleek Crimson-Obsidian Crow Spirit with Wide Swept Articulated Wings & Sharp Golden Beak
+    const featherMat = addMat({
+      color: 0x22131c,
+      roughness: 0.44,
+      metalness: 0.14,
+      rimColor: eliteRim ?? 0xff4862,
+      rimStrength: 0.54,
+    })
+    const crimsonWingMat = addMat({
+      color: 0xc91e38,
+      emissive: 0x6b0c1e,
+      emissiveIntensity: 0.52,
+      roughness: 0.34,
+      rimColor: 0xff8c9c,
+      rimStrength: 0.48,
+    })
+    const beakMat = addMat({ color: 0xf5c84c, roughness: 0.24, metalness: 0.78 })
+    const rubyEyeMat = addMat({ color: 0xff4568, emissive: 0xff1638, emissiveIntensity: 1.9, roughness: 0.14 })
+
+    const birdPivot = new THREE.Group()
+    birdPivot.position.y = 1.18
+    bodyPivot.add(birdPivot)
+
+    // Sleek streamlined crow body
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 0.58, 8, 14), featherMat)
+    torso.rotation.x = Math.PI * 0.44
+    torso.castShadow = true
+    birdPivot.add(torso)
+
+    const breast = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), crimsonWingMat)
+    breast.scale.set(0.95, 0.9, 1.1)
+    breast.position.set(0, -0.04, 0.24)
+    birdPivot.add(breast)
+
+    // Sharp crow head, golden beak, ruby eyes & crimson crown plume
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), featherMat)
+    head.position.set(0, 0.24, 0.42)
+    head.castShadow = true
+    birdPivot.add(head)
+
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.42, 6), beakMat)
+    beak.rotation.x = Math.PI * 0.54
+    beak.position.set(0, 0.2, 0.76)
+    beak.castShadow = true
+    birdPivot.add(beak)
+
+    const crest = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.36, 5), crimsonWingMat)
+    crest.rotation.x = -0.82
+    crest.position.set(0, 0.44, 0.26)
+    birdPivot.add(crest)
+
+    for (const dir of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), rubyEyeMat)
+      eye.position.set(dir * 0.16, 0.28, 0.56)
+      birdPivot.add(eye)
+
+      // Wide swept articulated crow wings (flapped via limbs[0], limbs[1]!)
+      const wingPivot = new THREE.Group()
+      wingPivot.position.set(dir * 0.22, 0.12, 0.08)
+      const innerWing = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.07, 0.44), featherMat)
+      innerWing.position.set(dir * 0.44, 0, -0.05)
+      innerWing.rotation.y = -dir * 0.22
+      innerWing.castShadow = true
+      const outerPinion = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.055, 0.28), crimsonWingMat)
+      outerPinion.position.set(dir * 1.02, 0.04, -0.18)
+      outerPinion.rotation.y = -dir * 0.38
+      outerPinion.castShadow = true
+      const tipFeather = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.52, 4), crimsonWingMat)
+      tipFeather.rotation.z = -dir * Math.PI * 0.5
+      tipFeather.position.set(dir * 1.46, 0.05, -0.26)
+      wingPivot.add(innerWing, outerPinion, tipFeather)
+      birdPivot.add(wingPivot)
+      limbs.push(wingPivot)
+    }
+
+    // Swept crimson-edged tail fan
+    const tailFan = new THREE.Group()
+    tailFan.position.set(0, 0.02, -0.42)
+    for (let t = -1; t <= 1; t += 1) {
+      const f = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.56), t === 0 ? crimsonWingMat : featherMat)
+      f.position.set(t * 0.14, 0, -0.26)
+      f.rotation.y = -t * 0.24
+      tailFan.add(f)
+    }
+    birdPivot.add(tailFan)
+    tailPivot = tailFan
+  } else if (kind === 'thunder-puppet') {
+    // 雷纹剑傀 — Floating Dark-Lacquer & Gold Martial Construct with Peaked Bronze Helm & Twin Electric-Blue Swords
+    const lacquerMat = addMat({
+      color: 0x1b2036,
+      roughness: 0.32,
+      metalness: 0.48,
+      rimColor: eliteRim ?? 0x72e2ff,
+      rimStrength: 0.52,
+    })
+    const bronzeGoldMat = addMat({
+      color: 0xd8a848,
+      roughness: 0.26,
+      metalness: 0.82,
+      rimColor: 0xfff0b0,
+      rimStrength: 0.42,
+    })
+    const electricBladeMat = addMat({
+      color: 0x7ef5ff,
+      emissive: 0x26b8ff,
+      emissiveIntensity: 1.9,
+      roughness: 0.12,
+      rimColor: 0xffffff,
+      rimStrength: 0.65,
+    })
+
+    // Sculpted armored martial cuirass + floating tapered tassets
+    const cuirass = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.26, 0.74, 8), lacquerMat)
+    cuirass.position.set(0, 1.12, 0)
+    cuirass.castShadow = true
+    bodyPivot.add(cuirass)
+
+    const sash = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.055, 8, 16), bronzeGoldMat)
+    sash.rotation.x = Math.PI / 2
+    sash.position.y = 0.78
+    bodyPivot.add(sash)
+
+    const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.58, 8), lacquerMat)
+    skirt.position.set(0, 0.5, 0)
+    skirt.castShadow = true
+    bodyPivot.add(skirt)
+
+    // Glowing electric chest rune crystal
+    const runeCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), electricBladeMat)
+    runeCore.position.set(0, 1.16, 0.35)
+    bodyPivot.add(runeCore)
+    vortexCore = runeCore
+
+    // Masked head + peaked bronze martial helm + glowing cyan visor
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), lacquerMat)
+    head.position.set(0, 1.66, 0.02)
+    head.castShadow = true
+    bodyPivot.add(head)
+
+    const helm = new THREE.Mesh(new THREE.ConeGeometry(0.44, 0.52, 8), bronzeGoldMat)
+    helm.position.set(0, 1.98, 0.02)
+    helm.castShadow = true
+    bodyPivot.add(helm)
+    const helmRim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.04, 8, 16), lacquerMat)
+    helmRim.rotation.x = Math.PI / 2
+    helmRim.position.set(0, 1.74, 0.02)
+    bodyPivot.add(helmRim)
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.085, 0.1), electricBladeMat)
+    visor.position.set(0, 1.64, 0.26)
+    bodyPivot.add(visor)
+
+    // Twin armored arms wielding crackling electric-blue energy swords!
+    for (const dir of [-1, 1]) {
+      const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.34), bronzeGoldMat)
+      pauldron.position.set(dir * 0.48, 1.42, 0)
+      pauldron.rotation.z = -dir * 0.32
+      pauldron.castShadow = true
+      bodyPivot.add(pauldron)
+
+      const armPivot = new THREE.Group()
+      armPivot.position.set(dir * 0.54, 1.24, 0.06)
+      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.34, 6, 10), lacquerMat)
+      arm.position.y = -0.18
+      arm.castShadow = true
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.08), bronzeGoldMat)
+      guard.position.set(0, -0.34, 0.2)
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 1.18), electricBladeMat)
+      blade.position.set(0, -0.34, 0.8)
+      blade.castShadow = true
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.28, 4), electricBladeMat)
+      tip.rotation.x = Math.PI / 2
+      tip.position.set(0, -0.34, 1.48)
+      armPivot.add(arm, guard, blade, tip)
+      bodyPivot.add(armPivot)
+      limbs.push(armPivot)
+    }
+  } else if (kind === 'storm-crane') {
+    // 天雷鹤灵 — Graceful Ivory-and-Azure Crane Spirit with Wide Gliding Wings, Golden Crest & Floating Azure Storm-Halo
+    const ivoryMat = addMat({
+      color: 0xf4f7ff,
+      roughness: 0.34,
+      metalness: 0.06,
+      rimColor: eliteRim ?? 0x8ef5ff,
+      rimStrength: 0.48,
+    })
+    const azureMat = addMat({
+      color: 0x2668e0,
+      emissive: 0x103688,
+      emissiveIntensity: 0.42,
+      roughness: 0.32,
+      rimColor: 0x98e6ff,
+      rimStrength: 0.5,
+    })
+    const goldMat = addMat({ color: 0xf5c84c, roughness: 0.24, metalness: 0.8 })
+    const haloMat = addMat({
+      color: 0x72f0ff,
+      emissive: 0x2ac2ff,
+      emissiveIntensity: 1.75,
+      roughness: 0.14,
+    })
+    const crestMat = addMat({ color: 0xff5a52, emissive: 0xc82424, emissiveIntensity: 0.75, roughness: 0.32 })
+
+    const cranePivot = new THREE.Group()
+    cranePivot.position.y = 1.28
+    bodyPivot.add(cranePivot)
+
+    // Graceful porcelain-ivory crane torso
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.62, 10, 16), ivoryMat)
+    torso.rotation.x = Math.PI * 0.42
+    torso.castShadow = true
+    cranePivot.add(torso)
+
+    // Slender S-curved crane neck + sculpted ivory head + long golden beak & crest
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.13, 0.62, 10), ivoryMat)
+    neck.position.set(0, 0.36, 0.38)
+    neck.rotation.x = 0.28
+    neck.castShadow = true
+    cranePivot.add(neck)
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 12), ivoryMat)
+    head.position.set(0, 0.68, 0.52)
+    head.castShadow = true
+    cranePivot.add(head)
+
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.58, 6), goldMat)
+    beak.rotation.x = Math.PI * 0.52
+    beak.position.set(0, 0.65, 0.94)
+    beak.castShadow = true
+    cranePivot.add(beak)
+
+    const crest = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.28, 6), crestMat)
+    crest.rotation.x = -0.58
+    crest.position.set(0, 0.88, 0.44)
+    cranePivot.add(crest)
+
+    for (const dir of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), haloMat)
+      eye.position.set(dir * 0.14, 0.7, 0.62)
+      cranePivot.add(eye)
+
+      // Wide gliding crane wings (ivory primaries + azure trailing flight feathers)
+      const wingPivot = new THREE.Group()
+      wingPivot.position.set(dir * 0.24, 0.14, 0.08)
+      const upperWing = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.07, 0.46), ivoryMat)
+      upperWing.position.set(dir * 0.48, 0, -0.02)
+      upperWing.rotation.y = -dir * 0.14
+      upperWing.castShadow = true
+      const azureTrim = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.055, 0.3), azureMat)
+      azureTrim.position.set(dir * 1.1, 0.02, -0.16)
+      azureTrim.rotation.y = -dir * 0.26
+      azureTrim.castShadow = true
+      const wingTip = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.56, 4), azureMat)
+      wingTip.rotation.z = -dir * Math.PI * 0.5
+      wingTip.position.set(dir * 1.62, 0.03, -0.24)
+      wingPivot.add(upperWing, azureTrim, wingTip)
+      cranePivot.add(wingPivot)
+      limbs.push(wingPivot)
+    }
+
+    // Flowing azure-white tail plume
+    const tailPlume = new THREE.Group()
+    tailPlume.position.set(0, 0.02, -0.48)
+    for (let t = -1; t <= 1; t += 1) {
+      const plume = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.72, 6), t === 0 ? azureMat : ivoryMat)
+      plume.rotation.x = -Math.PI * 0.48
+      plume.position.set(t * 0.14, 0, -0.28)
+      plume.rotation.y = -t * 0.22
+      tailPlume.add(plume)
+    }
+    cranePivot.add(tailPlume)
+    tailPivot = tailPlume
+
+    // Floating Azure Storm-Halo behind its head!
+    const stormHalo = new THREE.Group()
+    stormHalo.position.set(0, 0.72, 0.18)
+    const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.042, 8, 24), haloMat)
+    stormHalo.add(haloRing)
+    for (let k = 0; k < 4; k += 1) {
+      const a = (k / 4) * Math.PI * 2
+      const bead = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), goldMat)
+      bead.position.set(Math.cos(a) * 0.46, Math.sin(a) * 0.46, 0)
+      stormHalo.add(bead)
+    }
+    cranePivot.add(stormHalo)
+    vortexCore = stormHalo
+  } else {
+    // 4 Monumental 3D Boss Rigs (bamboo-giant, abyss-fox, asura-bull, thunder-sovereign) + Mid-Boss Vanguard scaling!
+    const auraColor =
+      resolvedBossVariant === 'abyss-fox'
+        ? 0x52f2ff
+        : resolvedBossVariant === 'asura-bull'
+          ? 0xff5226
+          : resolvedBossVariant === 'thunder-sovereign'
+            ? 0x8c7bff
+            : 0xb048ff
 
     const bossAura = new THREE.Mesh(
       new THREE.RingGeometry(2.35, 2.68, 36),
-      new THREE.MeshBasicMaterial({ color: 0xb048ff, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: auraColor, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false }),
     )
     bossAura.rotation.x = -Math.PI / 2
     bossAura.position.y = 0.06
     root.add(bossAura)
 
-    // Boss Crimson-Violet Anticipation Ring (toggled visible & contracts during attack windup)
+    // Silver-Gold Vanguard Ring when spawned as Wave-10 Mid-Boss!
+    if (isMidBoss) {
+      const vanguardRing = new THREE.Mesh(
+        new THREE.TorusGeometry(2.86, 0.085, 8, 40),
+        addMat({
+          color: 0xffe69c,
+          emissive: 0xd8b85c,
+          emissiveIntensity: 0.85,
+          roughness: 0.2,
+          metalness: 0.85,
+          rimColor: 0xe6f2ff,
+          rimStrength: 0.55,
+        }),
+      )
+      vanguardRing.rotation.x = Math.PI / 2
+      vanguardRing.position.y = 0.1
+      root.add(vanguardRing)
+
+      const silverInnerRing = new THREE.Mesh(
+        new THREE.RingGeometry(2.05, 2.24, 32),
+        new THREE.MeshBasicMaterial({
+          color: 0xdceeff,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      )
+      silverInnerRing.rotation.x = -Math.PI / 2
+      silverInnerRing.position.y = 0.075
+      root.add(silverInnerRing)
+    }
+
+    // Boss Anticipation Ring (toggled visible & contracts during attack windup)
     bossAnticipationRing = new THREE.Mesh(
       new THREE.RingGeometry(2.15, 2.82, 42),
       new THREE.MeshBasicMaterial({
-        color: 0xff367a,
+        color: resolvedBossVariant === 'thunder-sovereign' ? 0x62d8ff : resolvedBossVariant === 'abyss-fox' ? 0x62f5ff : 0xff367a,
         transparent: true,
         opacity: 0.82,
         side: THREE.DoubleSide,
@@ -767,7 +1439,7 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false, affixes?:
     const innerAntic = new THREE.Mesh(
       new THREE.TorusGeometry(2.48, 0.075, 8, 42),
       new THREE.MeshBasicMaterial({
-        color: 0xd46eff,
+        color: auraColor,
         transparent: true,
         opacity: 0.9,
         blending: THREE.AdditiveBlending,
@@ -778,75 +1450,562 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false, affixes?:
     bossAnticipationRing.visible = false
     root.add(bossAnticipationRing)
 
-    // Carved ancient wooden mask head + fierce glowing violet eyes
-    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.78, 1), barkMat)
-    head.scale.set(1.0, 1.15, 0.92)
-    head.position.set(0, 4.35, 0.36)
-    head.castShadow = true
-    bodyPivot.add(head)
-    for (const dir of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), eyeMat)
-      eye.position.set(dir * 0.28, 4.44, 1.04)
-      bodyPivot.add(eye)
-      const crownHorn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.95, 7), barkMat)
-      crownHorn.position.set(dir * 0.44, 5.05, 0.25)
-      crownHorn.rotation.z = -dir * 0.36
-      bodyPivot.add(crownHorn)
-    }
+    if (resolvedBossVariant === 'abyss-fox') {
+      // 九尾冥狐王 — Majestic Tall White-Indigo Spectral Fox Sovereign with 7 Translucent Cyan-Violet Tails & Lunar Crown!
+      const cloakMat = addMat({
+        color: 0x16384a,
+        roughness: 0.38,
+        metalness: 0.18,
+        rimColor: 0x62f5ff,
+        rimStrength: 0.56,
+      })
+      const indigoTrimMat = addMat({
+        color: 0x2c2866,
+        roughness: 0.36,
+        metalness: 0.32,
+        rimColor: 0xa49eff,
+        rimStrength: 0.45,
+      })
+      const silverGoldMat = addMat({ color: 0xdfe8ff, roughness: 0.22, metalness: 0.86, rimColor: 0x9ef7ff, rimStrength: 0.45 })
+      const whiteFurMat = addMat({ color: 0xf4f7ff, roughness: 0.46, rimColor: 0x9cf5ff, rimStrength: 0.48 })
+      const foxFaceMat = addMat({ map: getFoxFaceTexture('sorcerer'), roughness: 0.46, rimColor: 0xaef7ff, rimStrength: 0.44 })
+      const spectralTailMat = addMat({
+        color: 0x72e6ff,
+        emissive: 0x4b5eff,
+        emissiveIntensity: 1.15,
+        roughness: 0.18,
+        transparent: true,
+        opacity: 0.8,
+        rimColor: 0xe6faff,
+        rimStrength: 0.65,
+      })
+      const spiritOrbMat = addMat({
+        color: 0x8ef7ff,
+        emissive: 0x36b8ff,
+        emissiveIntensity: 1.95,
+        roughness: 0.12,
+      })
 
-    // 6 Towering Segmented Withered Bamboo Pipes sprouting from shoulders!
-    const pipeDefs: Array<[number, number, number, number]> = [
-      [-1.45, 4.3, 2.2, 0.38],
-      [-0.95, 4.7, 2.7, 0.22],
-      [-1.85, 3.85, 1.7, 0.56],
-      [1.45, 4.3, 2.2, -0.38],
-      [0.95, 4.7, 2.7, -0.22],
-      [1.85, 3.85, 1.7, -0.56],
-    ]
-    for (const [px, py, len, rotZ] of pipeDefs) {
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, len, 12), witheredBamboo)
-      pipe.position.set(px, py, -0.38)
-      pipe.rotation.z = rotZ
-      pipe.rotation.x = -0.18
-      pipe.castShadow = true
-      bodyPivot.add(pipe)
-    }
+      // Tall flowing mystic dark-jade cloak via LatheGeometry
+      const cloakProfile = [
+        new THREE.Vector2(0.01, 0.32),
+        new THREE.Vector2(1.62, 0.36),
+        new THREE.Vector2(1.24, 1.35),
+        new THREE.Vector2(0.86, 2.38),
+        new THREE.Vector2(1.06, 3.22),
+        new THREE.Vector2(0.66, 3.55),
+      ]
+      const cloak = new THREE.Mesh(new THREE.LatheGeometry(cloakProfile, 26), cloakMat)
+      cloak.castShadow = true
+      cloak.receiveShadow = true
+      bodyPivot.add(cloak)
 
-    // Massive Articulated Root-Claw Arms (Asymmetric Boss Silhouette)
-    for (const dir of [-1, 1]) {
-      const armPivot = new THREE.Group()
-      armPivot.position.set(dir * 1.95, 3.45, 0.12)
-      bodyPivot.add(armPivot)
-      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.46, 1.45, 8, 12), barkMat)
-      upper.position.set(dir * 0.22, -0.95, 0.2)
-      upper.rotation.z = dir * 0.24
-      upper.castShadow = true
-      armPivot.add(upper)
-      const clawScale = dir === 1 ? 1.24 : 1.0
-      const runeBracer = new THREE.Mesh(new THREE.TorusGeometry(0.52 * clawScale, 0.08, 8, 16), vortexMat)
-      runeBracer.rotation.x = Math.PI / 2
-      runeBracer.position.set(dir * 0.34, -1.42, 0.32)
-      armPivot.add(runeBracer)
-      const fist = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68 * clawScale, 1), barkMat)
-      fist.position.set(dir * 0.42, -1.95, 0.42)
-      fist.castShadow = true
-      armPivot.add(fist)
-      for (let c = -1; c <= 1; c += 1) {
-        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.14 * clawScale, 0.72 * clawScale, 6), barkMat)
-        claw.position.set(dir * 0.42 + c * 0.24, -2.42, 0.58)
-        claw.rotation.x = 0.45
-        armPivot.add(claw)
+      const hemRing = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.08, 8, 32), silverGoldMat)
+      hemRing.rotation.x = Math.PI / 2
+      hemRing.position.y = 0.4
+      bodyPivot.add(hemRing)
+
+      const obiSash = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.16, 10, 24), indigoTrimMat)
+      obiSash.rotation.x = Math.PI / 2
+      obiSash.position.y = 2.36
+      bodyPivot.add(obiSash)
+
+      // Fluffy snow-white fox shoulder ruff + sculpted sovereign fox head
+      const ruff = new THREE.Mesh(new THREE.SphereGeometry(0.88, 18, 14), whiteFurMat)
+      ruff.scale.set(1.24, 0.68, 0.96)
+      ruff.position.set(0, 3.36, 0.12)
+      ruff.castShadow = true
+      bodyPivot.add(ruff)
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.76, 24, 18), foxFaceMat)
+      head.rotation.y = -Math.PI * 0.5
+      head.scale.set(1.05, 0.98, 1.08)
+      head.position.set(0, 4.18, 0.24)
+      head.castShadow = true
+      bodyPivot.add(head)
+
+      const snout = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.54, 10), whiteFurMat)
+      snout.rotation.x = Math.PI * 0.5
+      snout.position.set(0, 4.08, 0.94)
+      bodyPivot.add(snout)
+
+      for (const dir of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.92, 10), whiteFurMat)
+        ear.position.set(dir * 0.44, 4.92, 0.16)
+        ear.rotation.z = -dir * 0.26
+        ear.castShadow = true
+        bodyPivot.add(ear)
+        const earTip = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.42, 8), indigoTrimMat)
+        earTip.position.set(dir * 0.52, 5.24, 0.16)
+        earTip.rotation.z = -dir * 0.26
+        bodyPivot.add(earTip)
+
+        // Flowing wide sleeves & spectral spirit-hands
+        const armPivot = new THREE.Group()
+        armPivot.position.set(dir * 1.15, 3.12, 0.16)
+        const sleeve = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.38, 12), cloakMat)
+        sleeve.position.set(dir * 0.18, -0.58, 0.12)
+        sleeve.rotation.z = dir * 0.28
+        sleeve.castShadow = true
+        const spiritHand = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 1), spiritOrbMat)
+        spiritHand.position.set(dir * 0.28, -1.26, 0.26)
+        armPivot.add(sleeve, spiritHand)
+        bodyPivot.add(armPivot)
+        limbs.push(armPivot)
       }
-      limbs.push(armPivot)
+
+      // Floating Crescent Lunar Crown hovering above forehead!
+      const crownGroup = new THREE.Group()
+      crownGroup.position.set(0, 5.18, 0.34)
+      const crescent = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.085, 8, 22, Math.PI * 1.25), silverGoldMat)
+      crescent.rotation.z = Math.PI * 0.875
+      const moonPearl = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 1), spiritOrbMat)
+      moonPearl.position.y = 0.08
+      crownGroup.add(crescent, moonPearl)
+      bodyPivot.add(crownGroup)
+
+      // 7 Fanned Translucent Glowing Cyan-Violet Tails!
+      const tailGroup = new THREE.Group()
+      tailGroup.position.set(0, 2.25, -0.78)
+      bodyPivot.add(tailGroup)
+      for (let i = -3; i <= 3; i += 1) {
+        const fanAngle = i * 0.34
+        const tPivot = new THREE.Group()
+        tPivot.rotation.z = -fanAngle
+        tPivot.rotation.x = -0.58 - Math.abs(i) * 0.05
+        const tShaft = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 1.95 - Math.abs(i) * 0.12, 8, 12), spectralTailMat)
+        tShaft.position.set(0, 1.12, -0.22)
+        tShaft.castShadow = true
+        const tTip = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.72, 8), spiritOrbMat)
+        tTip.position.set(0, 2.38 - Math.abs(i) * 0.12, -0.22)
+        tPivot.add(tShaft, tTip)
+        tailGroup.add(tPivot)
+      }
+      tailPivot = tailGroup
+
+      // Glowing Orbital Spirit-Orb floating before chest
+      const orbGroup = new THREE.Group()
+      orbGroup.position.set(0, 2.9, 1.38)
+      const mainOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 2), spiritOrbMat)
+      const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.055, 8, 24), silverGoldMat)
+      ringA.rotation.x = 0.65
+      const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.045, 8, 24), spectralTailMat)
+      ringB.rotation.y = 0.72
+      orbGroup.add(mainOrb, ringA, ringB)
+      for (let k = 0; k < 3; k += 1) {
+        const a = (k / 3) * Math.PI * 2
+        const wisp = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), spiritOrbMat)
+        wisp.position.set(Math.cos(a) * 1.05, Math.sin(a) * 1.05, 0)
+        orbGroup.add(wisp)
+      }
+      bodyPivot.add(orbGroup)
+      vortexCore = orbGroup
+    } else if (resolvedBossVariant === 'asura-bull') {
+      // 赤炎修罗牛魔 — Massive Crimson-Obsidian Bull Demon Overlord with Flaming Curved Horns & Molten Furnace Chest!
+      const obsidianArmorMat = addMat({
+        color: 0x2c1418,
+        roughness: 0.48,
+        metalness: 0.32,
+        rimColor: 0xff6b3d,
+        rimStrength: 0.56,
+      })
+      const crimsonHideMat = addMat({
+        color: 0x8f1e24,
+        roughness: 0.52,
+        rimColor: 0xff9452,
+        rimStrength: 0.48,
+      })
+      const forgedGoldMat = addMat({ color: 0xf5bd48, roughness: 0.24, metalness: 0.84, rimColor: 0xfff0a8, rimStrength: 0.45 })
+      const furnaceMat = addMat({
+        color: 0xffa438,
+        emissive: 0xff3b0e,
+        emissiveIntensity: 2.0,
+        roughness: 0.14,
+        rimColor: 0xffe88c,
+        rimStrength: 0.65,
+      })
+
+      // Hulking crimson-obsidian chest & armored belly
+      const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(1.62, 1), obsidianArmorMat)
+      torso.scale.set(1.28, 1.15, 0.96)
+      torso.position.set(0, 2.86, 0)
+      torso.castShadow = true
+      torso.receiveShadow = true
+      bodyPivot.add(torso)
+
+      const belt = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.48, 0.52, 10), forgedGoldMat)
+      belt.position.set(0, 1.72, 0)
+      belt.castShadow = true
+      bodyPivot.add(belt)
+
+      // Blazing Molten Lava Chest Furnace!
+      const furnaceGroup = new THREE.Group()
+      furnaceGroup.position.set(0, 2.95, 1.38)
+      const lavaHeart = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 2), furnaceMat)
+      const ironGrate = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.11, 8, 12), obsidianArmorMat)
+      furnaceGroup.add(lavaHeart, ironGrate)
+      for (let k = 0; k < 4; k += 1) {
+        const a = (k / 4) * Math.PI * 2
+        const spark = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), furnaceMat)
+        spark.position.set(Math.cos(a) * 1.06, Math.sin(a) * 1.06, 0.14)
+        furnaceGroup.add(spark)
+      }
+      bodyPivot.add(furnaceGroup)
+      vortexCore = furnaceGroup
+
+      // Fierce Bull Demon Head, Blazing Eyes, Golden Nose Ring & Huge Curved Golden-Tip Flaming Horns!
+      const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.84, 1), crimsonHideMat)
+      head.scale.set(1.06, 0.96, 1.24)
+      head.position.set(0, 4.35, 0.62)
+      head.castShadow = true
+      bodyPivot.add(head)
+
+      const noseRing = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.07, 8, 18), forgedGoldMat)
+      noseRing.position.set(0, 3.92, 1.56)
+      bodyPivot.add(noseRing)
+
+      for (const dir of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), furnaceMat)
+        eye.position.set(dir * 0.34, 4.48, 1.42)
+        bodyPivot.add(eye)
+
+        // Multi-segment huge curved golden-tip flaming horns!
+        const hornBase = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.05, 8), obsidianArmorMat)
+        hornBase.position.set(dir * 0.92, 4.78, 0.56)
+        hornBase.rotation.z = -dir * 0.95
+        hornBase.rotation.x = 0.18
+        hornBase.castShadow = true
+        bodyPivot.add(hornBase)
+
+        const hornTip = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.24, 8), forgedGoldMat)
+        hornTip.position.set(dir * 1.52, 5.42, 0.78)
+        hornTip.rotation.z = -dir * 0.28
+        hornTip.rotation.x = 0.42
+        hornTip.castShadow = true
+        bodyPivot.add(hornTip)
+
+        const hornFlame = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.68, 6), furnaceMat)
+        hornFlame.position.set(dir * 1.64, 5.95, 0.92)
+        hornFlame.rotation.z = -dir * 0.18
+        bodyPivot.add(hornFlame)
+
+        // Spiked Volcanic Shoulder Pauldrons!
+        const pauldron = new THREE.Mesh(
+          new THREE.SphereGeometry(0.88, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.65),
+          obsidianArmorMat,
+        )
+        pauldron.position.set(dir * 1.88, 3.82, 0.04)
+        pauldron.rotation.z = -dir * 0.48
+        pauldron.castShadow = true
+        bodyPivot.add(pauldron)
+        for (let sp = 0; sp < 3; sp += 1) {
+          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.64, 6), sp === 1 ? furnaceMat : forgedGoldMat)
+          spike.position.set(dir * (2.15 + sp * 0.12), 4.38 - sp * 0.14, -0.24 + sp * 0.26)
+          spike.rotation.z = -dir * (0.55 + sp * 0.12)
+          bodyPivot.add(spike)
+        }
+
+        // Giant Blazing Iron Fists!
+        const armPivot = new THREE.Group()
+        armPivot.position.set(dir * 2.02, 3.32, 0.12)
+        const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.46, 1.32, 8, 12), crimsonHideMat)
+        upperArm.position.set(dir * 0.22, -0.88, 0.16)
+        upperArm.rotation.z = dir * 0.2
+        upperArm.castShadow = true
+        const gauntlet = new THREE.Mesh(new THREE.BoxGeometry(1.08, 1.12, 1.08), obsidianArmorMat)
+        gauntlet.position.set(dir * 0.36, -1.9, 0.36)
+        gauntlet.castShadow = true
+        const blazeKnuckle = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.32, 0.32), furnaceMat)
+        blazeKnuckle.position.set(dir * 0.36, -1.96, 0.92)
+        const wristCuff = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.1, 8, 16), forgedGoldMat)
+        wristCuff.rotation.x = Math.PI / 2
+        wristCuff.position.set(dir * 0.32, -1.36, 0.28)
+        armPivot.add(upperArm, gauntlet, blazeKnuckle, wristCuff)
+        bodyPivot.add(armPivot)
+        limbs.push(armPivot)
+
+        // Heavy armored demon legs
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.64, 1.65, 10), obsidianArmorMat)
+        leg.position.set(dir * 0.86, 0.84, 0)
+        leg.castShadow = true
+        bodyPivot.add(leg)
+        limbs.push(leg)
+      }
+    } else if (resolvedBossVariant === 'thunder-sovereign') {
+      // 太古雷龙尊 — Levitating Imperial Violet-Gold Dragon-Sage with Floating Ring of 6 Golden Thunder-Drums & Lightning Staff!
+      const imperialRobeMat = addMat({
+        color: 0x261a58,
+        roughness: 0.38,
+        metalness: 0.24,
+        rimColor: 0x98c2ff,
+        rimStrength: 0.56,
+      })
+      const royalGoldMat = addMat({
+        color: 0xf6c84e,
+        roughness: 0.22,
+        metalness: 0.86,
+        rimColor: 0xfff5c0,
+        rimStrength: 0.48,
+      })
+      const dragonMaskMat = addMat({
+        color: 0x3664d8,
+        emissive: 0x183896,
+        emissiveIntensity: 0.55,
+        roughness: 0.28,
+        metalness: 0.38,
+        rimColor: 0x9ef5ff,
+        rimStrength: 0.58,
+      })
+      const lightningMat = addMat({
+        color: 0x8ef7ff,
+        emissive: 0x36c8ff,
+        emissiveIntensity: 2.05,
+        roughness: 0.1,
+        rimColor: 0xffffff,
+        rimStrength: 0.7,
+      })
+      const cloakMat = addMat({
+        color: 0x463096,
+        roughness: 0.44,
+        rimColor: 0xc2a8ff,
+        rimStrength: 0.48,
+      })
+
+      // Levitating imperial dragon robes via LatheGeometry
+      const robeProfile = [
+        new THREE.Vector2(0.01, 0.58),
+        new THREE.Vector2(1.48, 0.64),
+        new THREE.Vector2(1.1, 1.68),
+        new THREE.Vector2(0.84, 2.55),
+        new THREE.Vector2(1.18, 3.45),
+        new THREE.Vector2(0.7, 3.78),
+      ]
+      const robe = new THREE.Mesh(new THREE.LatheGeometry(robeProfile, 24), imperialRobeMat)
+      robe.castShadow = true
+      robe.receiveShadow = true
+      bodyPivot.add(robe)
+
+      // Gilded dragon chest plate + imperial waist belt
+      const chestArmor = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 0.76, 1.05, 10), royalGoldMat)
+      chestArmor.position.set(0, 3.05, 0.14)
+      chestArmor.castShadow = true
+      bodyPivot.add(chestArmor)
+      const chestGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), lightningMat)
+      chestGem.position.set(0, 3.12, 0.98)
+      bodyPivot.add(chestGem)
+
+      const hemGold = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.085, 8, 28), royalGoldMat)
+      hemGold.rotation.x = Math.PI / 2
+      hemGold.position.y = 0.68
+      bodyPivot.add(hemGold)
+
+      // Flowing storm-cloak behind shoulders
+      const cloakGroup = new THREE.Group()
+      cloakGroup.position.set(0, 3.45, -0.78)
+      const cape = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.6, 0.16), cloakMat)
+      cape.position.set(0, -1.25, -0.24)
+      cape.rotation.x = 0.18
+      cape.castShadow = true
+      cloakGroup.add(cape)
+      bodyPivot.add(cloakGroup)
+      tailPivot = cloakGroup
+
+      // Horned Azure Dragon Mask + Glowing Electric Eyes + Imperial Antler Horns
+      const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.76, 1), dragonMaskMat)
+      head.scale.set(1.04, 1.08, 1.18)
+      head.position.set(0, 4.38, 0.24)
+      head.castShadow = true
+      bodyPivot.add(head)
+
+      const snout = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 0.56), dragonMaskMat)
+      snout.position.set(0, 4.22, 0.92)
+      bodyPivot.add(snout)
+
+      for (const dir of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), lightningMat)
+        eye.position.set(dir * 0.3, 4.5, 0.96)
+        bodyPivot.add(eye)
+
+        // Sweeping golden-azure dragon horns
+        const mainHorn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.48, 8), royalGoldMat)
+        mainHorn.position.set(dir * 0.58, 5.26, 0.04)
+        mainHorn.rotation.z = -dir * 0.42
+        mainHorn.rotation.x = -0.35
+        mainHorn.castShadow = true
+        bodyPivot.add(mainHorn)
+        const forkHorn = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.68, 6), lightningMat)
+        forkHorn.position.set(dir * 0.88, 5.38, 0.16)
+        forkHorn.rotation.z = -dir * 0.85
+        bodyPivot.add(forkHorn)
+
+        // Flowing azure dragon whiskers
+        const whisker = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.02, 0.82, 6), lightningMat)
+        whisker.position.set(dir * 0.54, 4.02, 0.96)
+        whisker.rotation.z = dir * 1.12
+        bodyPivot.add(whisker)
+      }
+
+      // Iconic Floating Ring of 6 Golden Thunder-Drums rotating behind back!
+      const drumRingGroup = new THREE.Group()
+      drumRingGroup.position.set(0, 3.85, -1.18)
+      const haloWire = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.07, 8, 36), lightningMat)
+      drumRingGroup.add(haloWire)
+      for (let d = 0; d < 6; d += 1) {
+        const a = (d / 6) * Math.PI * 2 + Math.PI / 6
+        const drum = new THREE.Group()
+        drum.position.set(Math.cos(a) * 2.25, Math.sin(a) * 2.25, 0)
+        drum.rotation.z = a
+        const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.32, 14), royalGoldMat)
+        shell.rotation.x = Math.PI / 2
+        shell.castShadow = true
+        const headFace = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.36, 14), lightningMat)
+        headFace.rotation.x = Math.PI / 2
+        drum.add(shell, headFace)
+        drumRingGroup.add(drum)
+      }
+      bodyPivot.add(drumRingGroup)
+      vortexCore = drumRingGroup
+
+      // Right Arm wielding Crackling Azure Lightning Staff + Left Arm conjuring Storm Orb
+      const rightArm = new THREE.Group()
+      rightArm.position.set(1.36, 3.22, 0.18)
+      const rSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.95, 8, 12), imperialRobeMat)
+      rSleeve.position.set(0.18, -0.52, 0.12)
+      rSleeve.castShadow = true
+      const staffPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4.6, 10), royalGoldMat)
+      staffPole.position.set(0.38, -0.15, 0.45)
+      staffPole.rotation.x = 0.22
+      staffPole.castShadow = true
+      const tridentMid = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.05, 6), lightningMat)
+      tridentMid.position.set(0.38, 2.35, 0.96)
+      tridentMid.rotation.x = 0.22
+      const tridentRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 20), lightningMat)
+      tridentRing.position.set(0.38, 1.92, 0.86)
+      rightArm.add(rSleeve, staffPole, tridentMid, tridentRing)
+      bodyPivot.add(rightArm)
+      limbs.push(rightArm)
+
+      const leftArm = new THREE.Group()
+      leftArm.position.set(-1.36, 3.22, 0.18)
+      const lSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.95, 8, 12), imperialRobeMat)
+      lSleeve.position.set(-0.18, -0.52, 0.12)
+      lSleeve.castShadow = true
+      const stormOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 1), lightningMat)
+      stormOrb.position.set(-0.28, -1.08, 0.42)
+      leftArm.add(lSleeve, stormOrb)
+      bodyPivot.add(leftArm)
+      limbs.push(leftArm)
+    } else {
+      // 腐竹巨灵 BOSS — Towering Articulated 3D Corrupted Ancient Bamboo Treant Golem!
+      const barkMat = addMat({ map: getCorruptedBarkTexture(), roughness: 0.68, metalness: 0.12, rimColor: 0xc884ff, rimStrength: 0.5 })
+      const mossStoneMat = addMat({ color: 0x456e50, roughness: 0.58, metalness: 0.15, rimColor: 0xaef5b8, rimStrength: 0.4 })
+      const witheredBamboo = addMat({ map: getBambooStalkTexture(false), color: 0xc4bc7a, roughness: 0.54, rimColor: 0xffe496, rimStrength: 0.4 })
+      const vortexMat = addMat({ color: 0xe088ff, emissive: 0x9c27f5, emissiveIntensity: 1.9, roughness: 0.12 })
+      const eyeMat = addMat({ color: 0xf4b4ff, emissive: 0xb838ff, emissiveIntensity: 2.1 })
+
+      // Massive sculpted bark torso + mossy ancient stone shoulder mantle
+      const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55, 1), barkMat)
+      torso.scale.set(1.22, 1.18, 0.94)
+      torso.position.set(0, 2.75, 0)
+      torso.castShadow = true
+      torso.receiveShadow = true
+      bodyPivot.add(torso)
+
+      const mantle = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.95, 0.72, 10), mossStoneMat)
+      mantle.position.set(0, 3.72, -0.05)
+      mantle.castShadow = true
+      bodyPivot.add(mantle)
+
+      // Glowing swirling Amethyst Spirit Vortex in Chest + 3 orbiting spirit shards!
+      const coreGroup = new THREE.Group()
+      coreGroup.position.set(0, 2.75, 1.32)
+      bodyPivot.add(coreGroup)
+      const coreSphere = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 2), vortexMat)
+      coreGroup.add(coreSphere)
+      const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.09, 10, 24), vortexMat)
+      coreGroup.add(coreRing)
+      for (let k = 0; k < 3; k += 1) {
+        const a = (k / 3) * Math.PI * 2
+        const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), vortexMat)
+        shard.position.set(Math.cos(a) * 1.15, Math.sin(a) * 1.15, 0.15)
+        coreGroup.add(shard)
+      }
+      vortexCore = coreGroup
+
+      // Carved ancient wooden mask head + fierce glowing violet eyes
+      const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.78, 1), barkMat)
+      head.scale.set(1.0, 1.15, 0.92)
+      head.position.set(0, 4.35, 0.36)
+      head.castShadow = true
+      bodyPivot.add(head)
+      for (const dir of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), eyeMat)
+        eye.position.set(dir * 0.28, 4.44, 1.04)
+        bodyPivot.add(eye)
+        const crownHorn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.95, 7), barkMat)
+        crownHorn.position.set(dir * 0.44, 5.05, 0.25)
+        crownHorn.rotation.z = -dir * 0.36
+        bodyPivot.add(crownHorn)
+      }
+
+      // 6 Towering Segmented Withered Bamboo Pipes sprouting from shoulders!
+      const pipeDefs: Array<[number, number, number, number]> = [
+        [-1.45, 4.3, 2.2, 0.38],
+        [-0.95, 4.7, 2.7, 0.22],
+        [-1.85, 3.85, 1.7, 0.56],
+        [1.45, 4.3, 2.2, -0.38],
+        [0.95, 4.7, 2.7, -0.22],
+        [1.85, 3.85, 1.7, -0.56],
+      ]
+      for (const [px, py, len, rotZ] of pipeDefs) {
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, len, 12), witheredBamboo)
+        pipe.position.set(px, py, -0.38)
+        pipe.rotation.z = rotZ
+        pipe.rotation.x = -0.18
+        pipe.castShadow = true
+        bodyPivot.add(pipe)
+      }
+
+      // Massive Articulated Root-Claw Arms (Asymmetric Boss Silhouette)
+      for (const dir of [-1, 1]) {
+        const armPivot = new THREE.Group()
+        armPivot.position.set(dir * 1.95, 3.45, 0.12)
+        bodyPivot.add(armPivot)
+        const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.46, 1.45, 8, 12), barkMat)
+        upper.position.set(dir * 0.22, -0.95, 0.2)
+        upper.rotation.z = dir * 0.24
+        upper.castShadow = true
+        armPivot.add(upper)
+        const clawScale = dir === 1 ? 1.24 : 1.0
+        const runeBracer = new THREE.Mesh(new THREE.TorusGeometry(0.52 * clawScale, 0.08, 8, 16), vortexMat)
+        runeBracer.rotation.x = Math.PI / 2
+        runeBracer.position.set(dir * 0.34, -1.42, 0.32)
+        armPivot.add(runeBracer)
+        const fist = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68 * clawScale, 1), barkMat)
+        fist.position.set(dir * 0.42, -1.95, 0.42)
+        fist.castShadow = true
+        armPivot.add(fist)
+        for (let c = -1; c <= 1; c += 1) {
+          const claw = new THREE.Mesh(new THREE.ConeGeometry(0.14 * clawScale, 0.72 * clawScale, 6), barkMat)
+          claw.position.set(dir * 0.42 + c * 0.24, -2.42, 0.58)
+          claw.rotation.x = 0.45
+          armPivot.add(claw)
+        }
+        limbs.push(armPivot)
+      }
+
+      // Thick Root Trunk Legs
+      for (const dir of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.64, 1.75, 12), barkMat)
+        leg.position.set(dir * 0.84, 0.88, 0)
+        leg.castShadow = true
+        bodyPivot.add(leg)
+        limbs.push(leg)
+      }
     }
 
-    // Thick Root Trunk Legs
-    for (const dir of [-1, 1]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.64, 1.75, 12), barkMat)
-      leg.position.set(dir * 0.84, 0.88, 0)
-      leg.castShadow = true
-      bodyPivot.add(leg)
-      limbs.push(leg)
+    if (isMidBoss) {
+      root.scale.setScalar(0.76)
     }
   }
 
@@ -862,7 +2021,12 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false, affixes?:
 
   // 3D Elite Affix Attachments (Swift Wind Ring / Shielded Icosahedral Dome / Splitter Dual Orbs)
   if (affixes && affixes.length > 0) {
-    const baseR = kind === 'boss' ? 2.6 : kind === 'dasher' || kind === 'boar' ? 1.18 : 0.96
+    const baseR =
+      kind === 'boss'
+        ? 2.6
+        : kind === 'dasher' || kind === 'boar' || kind === 'ember-golem'
+          ? 1.18
+          : 0.96
 
     if (affixes.includes('swift')) {
       const swiftMat = new THREE.MeshStandardMaterial({
@@ -900,7 +2064,7 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false, affixes?:
         depthWrite: false,
       })
       affixShieldDome = new THREE.Mesh(shieldGeo, shieldFillMat)
-      affixShieldDome.position.y = kind === 'dasher' ? 1.18 : 0.96
+      affixShieldDome.position.y = kind === 'dasher' || kind === 'ember-golem' ? 1.18 : 0.96
       const wireMesh = new THREE.Mesh(
         shieldGeo,
         new THREE.MeshBasicMaterial({
@@ -918,7 +2082,7 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false, affixes?:
 
     if (affixes.includes('splitter')) {
       affixSplitterOrbs = new THREE.Group()
-      affixSplitterOrbs.position.y = kind === 'dasher' ? 1.32 : 1.12
+      affixSplitterOrbs.position.y = kind === 'dasher' || kind === 'ember-golem' ? 1.32 : 1.12
       const orbGeo = new THREE.SphereGeometry(0.18, 14, 12)
       const magOrb = new THREE.Mesh(
         orbGeo,
@@ -948,6 +2112,8 @@ export function buildEnemyRig(kind: EnemyState['kind'], elite = false, affixes?:
   return {
     kind,
     elite,
+    bossVariant: resolvedBossVariant,
+    isMidBoss: kind === 'boss' ? isMidBoss : undefined,
     root,
     bodyPivot,
     limbs,
@@ -1006,9 +2172,18 @@ export function animateEnemyRig(
   const m = reducedMotion ? 0.2 : 1
   const safeDt = Math.min(Math.max(dt, 0), 0.1)
 
-  // Scale rig root cleanly for mini splitter clones, non-boss elites, and normal/boss enemies
+  // Scale rig root cleanly for Mid-Bosses, mini splitter clones, non-boss elites, and normal/boss enemies
   if (enemy) {
-    const targetScale = enemy.kind === 'boss' ? 1 : enemy.isMini ? 0.66 : enemy.elite ? 1.22 : 1
+    const targetScale =
+      enemy.kind === 'boss'
+        ? enemy.isMidBoss
+          ? 0.76
+          : 1
+        : enemy.isMini
+          ? 0.66
+          : enemy.elite
+            ? 1.22
+            : 1
     rig.root.scale.setScalar(targetScale)
   }
 
@@ -1019,18 +2194,180 @@ export function animateEnemyRig(
   if (rig.kind === 'boss') {
     const rate = bossEnraged ? 5.2 : bossPhase === 2 ? 3.6 : 2.3
     const s = Math.sin(time * rate)
-    rig.bodyPivot.position.y = Math.abs(s) * 0.22 * m
-    rig.bodyPivot.rotation.z = s * 0.04 * m
+    const variant = rig.bossVariant ?? 'bamboo-giant'
+
+    if (variant === 'thunder-sovereign') {
+      // Imperial levitation bob + rotating 6-drum thunder halo + flowing storm-cloak
+      rig.bodyPivot.position.y = 0.28 + Math.sin(time * rate * 0.82) * 0.24 * m
+      rig.bodyPivot.rotation.z = Math.sin(time * rate * 0.55) * 0.045 * m
+      rig.bodyPivot.rotation.x = charging ? 0.14 * m : 0.03 * m
+      if (rig.vortexCore) {
+        rig.vortexCore.rotation.z = time * (bossEnraged ? 3.4 : 1.65)
+        const pulse = 1 + Math.sin(time * 5.2) * 0.06
+        rig.vortexCore.scale.setScalar(pulse)
+      }
+      if (rig.tailPivot) {
+        rig.tailPivot.rotation.x = (0.12 + Math.sin(time * 3.4) * 0.1) * m
+      }
+      if (rig.limbs[0]) rig.limbs[0].rotation.x = Math.sin(time * rate * 0.8) * 0.22 * m
+      if (rig.limbs[1]) rig.limbs[1].rotation.x = -0.25 + Math.cos(time * rate * 0.9) * 0.2 * m
+    } else if (variant === 'abyss-fox') {
+      // Graceful spectral float + hypnotic 7-tail wave + spinning orbital spirit orb
+      rig.bodyPivot.position.y = 0.22 + Math.sin(time * rate * 0.88) * 0.2 * m
+      rig.bodyPivot.rotation.z = Math.sin(time * rate * 0.6) * 0.05 * m
+      rig.bodyPivot.rotation.x = 0.04 * m
+      if (rig.vortexCore) {
+        rig.vortexCore.rotation.y = time * (bossEnraged ? 4.2 : 2.4)
+        rig.vortexCore.rotation.z = time * 1.4
+        const pulse = 1 + Math.sin(time * 5.5) * 0.1
+        rig.vortexCore.scale.setScalar(pulse)
+      }
+      if (rig.tailPivot) {
+        rig.tailPivot.rotation.z = Math.sin(time * 2.4) * 0.14 * m
+        rig.tailPivot.rotation.y = Math.sin(time * 1.8) * 0.18 * m
+      }
+      if (rig.limbs[0] && rig.limbs[1]) {
+        rig.limbs[0].rotation.x = Math.sin(time * rate) * 0.28 * m
+        rig.limbs[1].rotation.x = -Math.sin(time * rate) * 0.28 * m
+      }
+    } else if (variant === 'asura-bull') {
+      // Heavy furious demonic stomp + charging forward bull rush + blazing furnace pulse
+      const stompFreq = charging ? 9.5 : rate * 1.25
+      const st = Math.sin(time * stompFreq)
+      rig.bodyPivot.position.y = Math.abs(st) * (charging ? 0.34 : 0.24) * m
+      rig.bodyPivot.rotation.z = st * 0.055 * m
+      rig.bodyPivot.rotation.x = (charging ? 0.3 : 0.08) * m
+      if (rig.vortexCore) {
+        rig.vortexCore.rotation.z = time * (bossEnraged ? 5.2 : 2.8)
+        const pulse = 1 + Math.sin(time * 7.5) * 0.14
+        rig.vortexCore.scale.setScalar(pulse)
+      }
+      if (rig.limbs[0] && rig.limbs[2]) {
+        rig.limbs[0].rotation.x = st * (charging ? 0.72 : 0.48) * m
+        rig.limbs[2].rotation.x = -st * (charging ? 0.72 : 0.48) * m
+      }
+      if (rig.limbs[1] && rig.limbs[3]) {
+        rig.limbs[1].rotation.x = -st * 0.44 * m
+        rig.limbs[3].rotation.x = st * 0.44 * m
+      }
+    } else {
+      // bamboo-giant (existing towering treant animation)
+      rig.bodyPivot.position.y = Math.abs(s) * 0.22 * m
+      rig.bodyPivot.rotation.z = s * 0.04 * m
+      rig.bodyPivot.rotation.x = 0
+      if (rig.vortexCore) {
+        rig.vortexCore.rotation.z = time * (bossEnraged ? 4.5 : 2.2)
+        const pulse = 1 + Math.sin(time * 6) * 0.12
+        rig.vortexCore.scale.setScalar(pulse)
+      }
+      if (rig.limbs[0] && rig.limbs[1]) {
+        rig.limbs[0].rotation.x = Math.sin(time * rate) * 0.42 * m
+        rig.limbs[1].rotation.x = -Math.sin(time * rate) * 0.42 * m
+      }
+    }
+  } else if (rig.kind === 'blood-crow' || rig.kind === 'storm-crane') {
+    // Crisp aerial glide & articulated wing flapping!
+    const isCrow = rig.kind === 'blood-crow'
+    const flapFreq = isCrow ? 13.5 : 7.8
+    const flap = Math.sin(time * flapFreq + phaseOffset)
+    rig.bodyPivot.position.y = (isCrow ? 0.18 : 0.24) + Math.sin(time * (flapFreq * 0.5) + phaseOffset) * 0.18 * m
+    rig.bodyPivot.rotation.x = (isCrow ? 0.18 : 0.08) * m
+    rig.bodyPivot.rotation.z = Math.sin(time * 2.8 + phaseOffset) * 0.09 * m
+    if (rig.limbs[0] && rig.limbs[1]) {
+      const amp = isCrow ? 0.68 : 0.48
+      rig.limbs[0].rotation.z = flap * amp * m
+      rig.limbs[1].rotation.z = -flap * amp * m
+    }
+    if (rig.tailPivot) {
+      rig.tailPivot.rotation.x = Math.sin(time * flapFreq * 0.5 + phaseOffset) * 0.16 * m
+    }
     if (rig.vortexCore) {
-      rig.vortexCore.rotation.z = time * (bossEnraged ? 4.5 : 2.2)
-      const pulse = 1 + Math.sin(time * 6) * 0.12
+      rig.vortexCore.rotation.z = time * 2.6 + phaseOffset
+    }
+  } else if (rig.kind === 'wisp-lantern') {
+    // Ethereal levitating ghost-lantern bob + spinning cyan-violet flame + swaying tassels
+    rig.bodyPivot.position.y = 0.2 + Math.sin(time * 3.1 + phaseOffset) * 0.24 * m
+    rig.bodyPivot.rotation.z = Math.sin(time * 2.0 + phaseOffset) * 0.09 * m
+    rig.bodyPivot.rotation.x = Math.cos(time * 1.7 + phaseOffset) * 0.06 * m
+    if (rig.vortexCore) {
+      rig.vortexCore.rotation.y = time * 3.6 + phaseOffset
+      rig.vortexCore.rotation.x = Math.sin(time * 2.8 + phaseOffset) * 0.25 * m
+      const pulse = 1 + Math.sin(time * 6.2 + phaseOffset) * 0.12 * m
       rig.vortexCore.scale.setScalar(pulse)
     }
-    // Giant arm swing
-    if (rig.limbs[0] && rig.limbs[1]) {
-      rig.limbs[0].rotation.x = Math.sin(time * rate) * 0.42 * m
-      rig.limbs[1].rotation.x = -Math.sin(time * rate) * 0.42 * m
+    rig.limbs.forEach((tassel, i) => {
+      tassel.rotation.z = Math.sin(time * 4.2 + i * 1.1 + phaseOffset) * 0.22 * m
+    })
+  } else if (rig.kind === 'ember-golem') {
+    // Heavy lumbering basalt stomp + glowing molten chest core pulse
+    const s = Math.sin(time * 5.6 + phaseOffset)
+    const stomp = Math.abs(s)
+    rig.bodyPivot.position.y = stomp * 0.14 * m
+    rig.bodyPivot.rotation.z = s * 0.1 * m
+    rig.bodyPivot.rotation.x = 0.06 * m
+    if (rig.vortexCore) {
+      rig.vortexCore.rotation.z = time * 1.8 + phaseOffset
+      const pulse = 1 + Math.sin(time * 5.4 + phaseOffset) * 0.14 * m
+      rig.vortexCore.scale.setScalar(pulse)
     }
+    // Alternate left/right heavy arms (0, 2) and opposite basalt legs (1, 3)
+    if (rig.limbs[0] && rig.limbs[2]) {
+      rig.limbs[0].rotation.x = s * 0.52 * m
+      rig.limbs[2].rotation.x = -s * 0.52 * m
+    }
+    if (rig.limbs[1] && rig.limbs[3]) {
+      rig.limbs[1].rotation.x = -s * 0.44 * m
+      rig.limbs[3].rotation.x = s * 0.44 * m
+    }
+  } else if (rig.kind === 'thunder-puppet') {
+    // Crisp hovering martial glide + crackling twin energy swords poised forward!
+    rig.bodyPivot.position.y = 0.18 + Math.sin(time * 4.8 + phaseOffset) * 0.16 * m
+    rig.bodyPivot.rotation.x = (charging ? 0.34 : 0.12) * m
+    rig.bodyPivot.rotation.z = Math.sin(time * 3.2 + phaseOffset) * 0.07 * m
+    if (rig.vortexCore) {
+      rig.vortexCore.rotation.y = time * 4.5 + phaseOffset
+    }
+    if (rig.limbs[0] && rig.limbs[1]) {
+      const slashSwing = Math.sin(time * (charging ? 18 : 6.2) + phaseOffset)
+      rig.limbs[0].rotation.x = (charging ? -0.45 : slashSwing * 0.28) * m
+      rig.limbs[1].rotation.x = (charging ? -0.45 : -slashSwing * 0.28) * m
+      rig.limbs[0].rotation.y = (charging ? 0.28 : 0.08) * m
+      rig.limbs[1].rotation.y = (charging ? -0.28 : -0.08) * m
+    }
+  } else if (rig.kind === 'frost-toad') {
+    // Bouncy frog-hop locomotion with juicy landing squash-and-stretch
+    const raw = Math.sin(time * 6.4 + phaseOffset)
+    const hop = Math.pow(Math.max(0, raw), 1.5)
+    rig.bodyPivot.position.y = hop * 0.42 * m
+    rig.bodyPivot.rotation.x = (hop > 0.1 ? -0.14 * hop : 0.05) * m
+    if (hop < 0.08) {
+      scaleX = 1.08
+      scaleZ = 1.08
+      scaleY = 0.9
+    } else {
+      scaleX = 0.95
+      scaleZ = 0.96
+      scaleY = 1 + hop * 0.14
+    }
+    rig.limbs.forEach((limb, idx) => {
+      // Hind legs kick back on jump
+      limb.rotation.x = (idx % 2 === 0 ? hop * 0.75 : -hop * 0.45) * m
+    })
+  } else if (rig.kind === 'thornback') {
+    // Brisk porcupine scurry + quill-bristle puff right before needle burst
+    const s = Math.sin(time * 11.2 + phaseOffset)
+    rig.bodyPivot.position.y = Math.abs(s) * 0.13 * m
+    rig.bodyPivot.rotation.z = s * 0.08 * m
+    rig.bodyPivot.rotation.x = 0.05 * m
+    if (enemy && enemy.cooldown > 0 && enemy.cooldown < 0.55) {
+      const puff = 1 + Math.sin(time * 24) * 0.06 + 0.08
+      scaleX = puff
+      scaleY = puff
+      scaleZ = puff
+    }
+    rig.limbs.forEach((limb, idx) => {
+      limb.rotation.x = (idx % 2 === 0 ? s : -s) * 0.65 * m
+    })
   } else if (rig.kind === 'healer') {
     // Gentle levitating bob + serene tilt + spinning lotus crystal vortexCore
     rig.bodyPivot.position.y = 0.14 + Math.sin(time * 3.0 + phaseOffset) * 0.18 * m
@@ -1098,7 +2435,7 @@ export function animateEnemyRig(
   }
   if (rig.affixSplitterOrbs) {
     rig.affixSplitterOrbs.rotation.y += safeDt * (reducedMotion ? 1.4 : 4.2)
-    const baseOrbY = rig.kind === 'dasher' ? 1.32 : 1.12
+    const baseOrbY = rig.kind === 'dasher' || rig.kind === 'ember-golem' ? 1.32 : 1.12
     rig.affixSplitterOrbs.position.y = baseOrbY + Math.sin(time * 5.0 + phaseOffset) * 0.14 * m
   }
 

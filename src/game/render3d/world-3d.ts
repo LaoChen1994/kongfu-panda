@@ -1,5 +1,120 @@
 import * as THREE from 'three'
+import type { MapId } from '../content/maps.js'
 import { createFigurineMaterial, getBambooStalkTexture, getSoftGlowTexture } from './textures.js'
+
+export interface MapTheme3D {
+  sun: number
+  hemiSky: number
+  hemiGround: number
+  rim: number
+  fog: number
+  fogDensity: number
+  groundTint: number
+  apron: number
+  bambooTint: number
+  canopyTint: number
+  curbTint: number
+  boulderTint: number
+  mossTint: number
+  stoneTint: number
+  jadeCapColor: number
+  jadeCapEmissive: number
+  lanternColor: number
+  fireflyColor: number
+  fireflySecondary: number
+  leafColors: readonly [number, number, number]
+}
+
+export const MAP_THEMES: Record<MapId, MapTheme3D> = {
+  'jade-grove': {
+    sun: 0xfff1d0,
+    hemiSky: 0xd4f7dc,
+    hemiGround: 0x24382a,
+    rim: 0x88f2cb,
+    fog: 0x0e2418,
+    fogDensity: 0.0072,
+    groundTint: 0xffffff,
+    apron: 0x162e20,
+    bambooTint: 0xffffff,
+    canopyTint: 0x378846,
+    curbTint: 0x647362,
+    boulderTint: 0x526154,
+    mossTint: 0x265434,
+    stoneTint: 0x737d6f,
+    jadeCapColor: 0x3f9660,
+    jadeCapEmissive: 0x164a2b,
+    lanternColor: 0xffd27a,
+    fireflyColor: 0x9ef7a8,
+    fireflySecondary: 0xffe484,
+    leafColors: [0x8ee072, 0x60b45a, 0xe2cf78],
+  },
+  'misty-marsh': {
+    sun: 0x9ed8ff,
+    hemiSky: 0x7cbde0,
+    hemiGround: 0x0f2030,
+    rim: 0x62f2ff,
+    fog: 0x081928,
+    fogDensity: 0.0086,
+    groundTint: 0x9cc8dc,
+    apron: 0x0c1e2c,
+    bambooTint: 0x6eb8c8,
+    canopyTint: 0x266c7c,
+    curbTint: 0x4b6a7c,
+    boulderTint: 0x3a5464,
+    mossTint: 0x174854,
+    stoneTint: 0x5a7686,
+    jadeCapColor: 0x4ee8ff,
+    jadeCapEmissive: 0x10546e,
+    lanternColor: 0x52f2ff,
+    fireflyColor: 0x8cf4ff,
+    fireflySecondary: 0xc2d8ff,
+    leafColors: [0x6be8f5, 0x489eb8, 0xa8e6ff],
+  },
+  'crimson-altar': {
+    sun: 0xffa670,
+    hemiSky: 0xffb38a,
+    hemiGround: 0x331210,
+    rim: 0xff6b4a,
+    fog: 0x240b0b,
+    fogDensity: 0.0078,
+    groundTint: 0xd9a896,
+    apron: 0x28100d,
+    bambooTint: 0xb87562,
+    canopyTint: 0x843226,
+    curbTint: 0x6b463d,
+    boulderTint: 0x4f302c,
+    mossTint: 0x4d1e18,
+    stoneTint: 0x724b42,
+    jadeCapColor: 0xff6633,
+    jadeCapEmissive: 0x8a1c08,
+    lanternColor: 0xff6b2e,
+    fireflyColor: 0xff944d,
+    fireflySecondary: 0xffd266,
+    leafColors: [0xff8c48, 0xd4422a, 0xffc864],
+  },
+  'cloud-summit': {
+    sun: 0xe6ecff,
+    hemiSky: 0xbdc8ff,
+    hemiGround: 0x1c1738,
+    rim: 0x9d7bff,
+    fog: 0x12122c,
+    fogDensity: 0.0068,
+    groundTint: 0xc2c8e8,
+    apron: 0x16142e,
+    bambooTint: 0x929ce0,
+    canopyTint: 0x4a5696,
+    curbTint: 0x666c8c,
+    boulderTint: 0x4d5070,
+    mossTint: 0x2c2a59,
+    stoneTint: 0x757b9e,
+    jadeCapColor: 0x8cb8ff,
+    jadeCapEmissive: 0x3644a8,
+    lanternColor: 0x78b8ff,
+    fireflyColor: 0xa6d8ff,
+    fireflySecondary: 0xd4a8ff,
+    leafColors: [0x9eb8ff, 0x8c78f5, 0xe8f0ff],
+  },
+}
 
 export const WORLD_SCALE = 0.05
 export const WORLD_W = 1600 * WORLD_SCALE // 80
@@ -23,6 +138,7 @@ export interface SanctuaryWorld {
   bambooMatrices: Array<{ x: number; z: number; h: number; r: number; leanX: number; leanZ: number; phase: number }>
   leaves: Array<{ mesh: THREE.Mesh; vx: number; vy: number; vz: number; spin: number; phase: number }>
   fireflies: Array<{ sprite: THREE.Sprite; baseX: number; baseY: number; baseZ: number; phase: number }>
+  setMapTheme: (mapId: MapId, immediate?: boolean) => void
   update: (
     time: number,
     dt: number,
@@ -322,6 +438,7 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
   const flameMat = new THREE.MeshBasicMaterial({ color: 0xffdf88 })
   const glowTex = getSoftGlowTexture()
   const lanternLights: SanctuaryWorld['lanternLights'] = []
+  const allLanternHalos: THREE.Sprite[] = []
 
   const lanternCoords: Array<[number, number, boolean]> = [
     [simToWorldX(445), simToWorldZ(285), true],
@@ -379,6 +496,7 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
     halo.position.set(0, 1.8, 0)
     halo.scale.set(2.4, 2.4, 1)
     lGroup.add(halo)
+    allLanternHalos.push(halo)
 
     if (hasPointLight) {
       const pt = new THREE.PointLight(0xffb856, 8.5, 16, 1.5)
@@ -474,16 +592,105 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
     fireflyMeta.push({ baseScale, baseColor: new THREE.Color(baseHex) })
   }
 
-  // Smooth wave & Fever mood lighting color targets (zero per-frame allocations)
-  const targetSunColor = new THREE.Color(0xfff1d0)
-  const targetRimColor = new THREE.Color(0x88f2cb)
-  const targetFogColor = new THREE.Color(0x0d2118)
+  // Active biome base lighting colors + wave/Fever targets (zero per-frame allocations)
+  const baseSunColor = new THREE.Color(MAP_THEMES['jade-grove'].sun)
+  const baseHemiSkyColor = new THREE.Color(MAP_THEMES['jade-grove'].hemiSky)
+  const baseHemiGroundColor = new THREE.Color(MAP_THEMES['jade-grove'].hemiGround)
+  const baseRimColor = new THREE.Color(MAP_THEMES['jade-grove'].rim)
+  const baseFogColor = new THREE.Color(MAP_THEMES['jade-grove'].fog)
+
+  const targetSunColor = new THREE.Color(MAP_THEMES['jade-grove'].sun)
+  const targetHemiSkyColor = new THREE.Color(MAP_THEMES['jade-grove'].hemiSky)
+  const targetHemiGroundColor = new THREE.Color(MAP_THEMES['jade-grove'].hemiGround)
+  const targetRimColor = new THREE.Color(MAP_THEMES['jade-grove'].rim)
+  const targetFogColor = new THREE.Color(MAP_THEMES['jade-grove'].fog)
+
+  const waveWarmSun = new THREE.Color(0xffd699)
+  const waveWarmRim = new THREE.Color(0xf2a854)
+  const waveWarmFog = new THREE.Color(0x1e1912)
+  const waveDuskSun = new THREE.Color(0xdcc8ff)
+  const waveDuskRim = new THREE.Color(0x8c70f0)
+  const waveDuskFog = new THREE.Color(0x161226)
+  const bossSunTint = new THREE.Color(0xdcb4ff)
+  const bossRimTint = new THREE.Color(0xb868ff)
+  const bossFogTint = new THREE.Color(0x1b0f26)
+  const enragedSunTint = new THREE.Color(0xff9a8a)
+  const enragedRimTint = new THREE.Color(0xff4858)
+  const enragedFogTint = new THREE.Color(0x260c16)
   const feverSunTint = new THREE.Color(0xffd978)
   const feverRimTint = new THREE.Color(0xffb84a)
   const feverFogTint = new THREE.Color(0x21190d)
 
-  // Lush bamboo depth fog — keeps courtyard crystal clear while distant forest edges dissolve atmospherically
-  scene.fog = new THREE.FogExp2(0x0d2118, 0.0072)
+  // Lush biome depth fog — keeps courtyard crystal clear while distant forest edges dissolve atmospherically
+  scene.fog = new THREE.FogExp2(MAP_THEMES['jade-grove'].fog, MAP_THEMES['jade-grove'].fogDensity)
+  if (scene.background instanceof THREE.Color) {
+    scene.background.setHex(MAP_THEMES['jade-grove'].fog)
+  }
+
+  let activeMapId: MapId = 'jade-grove'
+  const setMapTheme: SanctuaryWorld['setMapTheme'] = (mapId, immediate = false) => {
+    const theme = MAP_THEMES[mapId] ?? MAP_THEMES['jade-grove']
+    activeMapId = mapId in MAP_THEMES ? mapId : 'jade-grove'
+
+    baseSunColor.setHex(theme.sun)
+    baseHemiSkyColor.setHex(theme.hemiSky)
+    baseHemiGroundColor.setHex(theme.hemiGround)
+    baseRimColor.setHex(theme.rim)
+    baseFogColor.setHex(theme.fog)
+
+    groundMat.color.setHex(theme.groundTint)
+    apronMat.color.setHex(theme.apron)
+    const stalkMat = bambooStalks.material as THREE.MeshStandardMaterial
+    stalkMat.color.setHex(theme.bambooTint)
+    leafClusterMat.color.setHex(theme.canopyTint)
+    curbMat.color.setHex(theme.curbTint)
+    boulderMat.color.setHex(theme.boulderTint)
+    mossMoundMat.color.setHex(theme.mossTint)
+    stoneMat.color.setHex(theme.stoneTint)
+    jadeCapMat.color.setHex(theme.jadeCapColor)
+    jadeCapMat.emissive.setHex(theme.jadeCapEmissive)
+
+    flameMat.color.setHex(theme.lanternColor)
+    for (const halo of allLanternHalos) {
+      ;(halo.material as THREE.SpriteMaterial).color.setHex(theme.lanternColor)
+    }
+    for (const l of lanternLights) {
+      l.light.color.setHex(theme.lanternColor)
+    }
+
+    for (let i = 0; i < leaves.length; i += 1) {
+      ;(leaves[i].mesh.material as THREE.MeshStandardMaterial).color.setHex(
+        theme.leafColors[i % theme.leafColors.length],
+      )
+    }
+    for (let i = 0; i < fireflies.length; i += 1) {
+      const hex = i % 3 === 0 ? theme.fireflySecondary : theme.fireflyColor
+      fireflyMeta[i].baseColor.setHex(hex)
+      ;(fireflies[i].sprite.material as THREE.SpriteMaterial).color.setHex(hex)
+    }
+
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.density = theme.fogDensity
+    }
+
+    if (immediate) {
+      sunLight.color.copy(baseSunColor)
+      hemiLight.color.copy(baseHemiSkyColor)
+      hemiLight.groundColor.copy(baseHemiGroundColor)
+      rimLight.color.copy(baseRimColor)
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.copy(baseFogColor)
+      }
+      if (scene.background instanceof THREE.Color) {
+        scene.background.copy(baseFogColor)
+      } else {
+        scene.background = baseFogColor.clone()
+      }
+    }
+  }
+
+  // Apply initial jade-grove theme cleanly
+  setMapTheme('jade-grove', true)
 
   const swayDummy = new THREE.Object3D()
   let feverBlend = 0
@@ -497,38 +704,51 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
     reducedMotion,
     feverActive = false,
   ) => {
-    // Dynamic wave mood lighting
-    if (wave >= 10 || bossPhase > 0) {
-      targetSunColor.setHex(bossEnraged ? 0xff9a8a : 0xdcb4ff)
-      targetRimColor.setHex(bossEnraged ? 0xff4858 : 0xb868ff)
-      targetFogColor.setHex(bossEnraged ? 0x260c16 : 0x1b0f26)
-    } else if (wave >= 7) {
-      targetSunColor.setHex(0xdcc8ff)
-      targetRimColor.setHex(0x8c70f0)
-      targetFogColor.setHex(0x161226)
-    } else if (wave >= 4) {
-      targetSunColor.setHex(0xffd699)
-      targetRimColor.setHex(0xf2a854)
-      targetFogColor.setHex(0x1e1912)
-    } else {
-      targetSunColor.setHex(0xfff1d0)
-      targetRimColor.setHex(0x88f2cb)
-      targetFogColor.setHex(0x0d2118)
+    // Start from the active biome's base lighting palette
+    targetSunColor.copy(baseSunColor)
+    targetHemiSkyColor.copy(baseHemiSkyColor)
+    targetHemiGroundColor.copy(baseHemiGroundColor)
+    targetRimColor.copy(baseRimColor)
+    targetFogColor.copy(baseFogColor)
+
+    // Layer wave progression & Boss tension mood lighting on top of the active map palette
+    // (preserves each biome's distinct identity while still escalating drama!)
+    const isJade = activeMapId === 'jade-grove'
+    if (bossPhase > 0 || wave >= 20) {
+      const sunW = bossEnraged ? (isJade ? 0.78 : 0.48) : isJade ? 0.62 : 0.34
+      const rimW = bossEnraged ? (isJade ? 0.85 : 0.56) : isJade ? 0.68 : 0.4
+      const fogW = bossEnraged ? (isJade ? 0.82 : 0.52) : isJade ? 0.68 : 0.38
+      targetSunColor.lerp(bossEnraged ? enragedSunTint : bossSunTint, sunW)
+      targetRimColor.lerp(bossEnraged ? enragedRimTint : bossRimTint, rimW)
+      targetFogColor.lerp(bossEnraged ? enragedFogTint : bossFogTint, fogW)
+    } else if (wave >= 10) {
+      const w = isJade ? 0.55 : 0.24
+      targetSunColor.lerp(waveDuskSun, w)
+      targetRimColor.lerp(waveDuskRim, w * 1.15)
+      targetFogColor.lerp(waveDuskFog, w)
+    } else if (wave >= 5) {
+      const w = isJade ? 0.42 : 0.16
+      targetSunColor.lerp(waveWarmSun, w)
+      targetRimColor.lerp(waveWarmRim, w * 1.1)
+      targetFogColor.lerp(waveWarmFog, w * 0.75)
     }
 
     // Smoothly shift sunLight & rimLight toward warm exhilarating golden-amber battle glow during Fever!
     const feverTarget = feverActive ? 1 : 0
     feverBlend += (feverTarget - feverBlend) * Math.min(1, dt * 3.8)
     if (feverBlend > 0.002) {
-      targetSunColor.lerp(feverSunTint, feverBlend * 0.72)
-      targetRimColor.lerp(feverRimTint, feverBlend * 0.82)
-      targetFogColor.lerp(feverFogTint, feverBlend * 0.42)
+      targetSunColor.lerp(feverSunTint, feverBlend * 0.64)
+      targetRimColor.lerp(feverRimTint, feverBlend * 0.74)
+      targetFogColor.lerp(feverFogTint, feverBlend * 0.36)
     }
 
     const blend = Math.min(1, dt * 2.2)
     sunLight.color.lerp(targetSunColor, blend)
+    hemiLight.color.lerp(targetHemiSkyColor, blend)
+    hemiLight.groundColor.lerp(targetHemiGroundColor, blend)
     rimLight.color.lerp(targetRimColor, blend)
     if (scene.fog instanceof THREE.FogExp2) scene.fog.color.lerp(targetFogColor, blend)
+    if (scene.background instanceof THREE.Color) scene.background.lerp(targetFogColor, blend)
 
     const desiredSunIntensity = (bossEnraged ? 2.08 : 1.94) + feverBlend * 0.34
     const desiredRimIntensity = 0.76 + feverBlend * 0.32
@@ -636,6 +856,7 @@ export function buildSanctuaryWorld(scene: THREE.Scene, assetRoot: string): Sanc
     bambooMatrices,
     leaves,
     fireflies,
+    setMapTheme,
     update,
     dispose,
   }
