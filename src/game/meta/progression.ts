@@ -1,6 +1,7 @@
 import type { GameState } from '../simulation/state.js'
+import { isMapId, type MapId } from '../content/maps.js'
 
-export type RunMode = 'standard' | 'frenzy' | 'master'
+export type RunMode = 'standard' | 'frenzy' | 'master' | 'endless'
 
 export interface RunModeSpec {
   id: RunMode
@@ -18,7 +19,7 @@ export const RUN_MODES: Record<RunMode, RunModeSpec> = {
     id: 'standard',
     name: '标准试炼',
     badge: '经典',
-    desc: '原汁原味 10 波竹林守卫，稳步构筑流派。',
+    desc: '原汁原味 20 波征途，第 10 波迎战先锋、第 20 波决战妖王。',
     essenceMultiplier: 1.0,
     spawnRateScale: 1.0,
     enemyHpScale: 1.0,
@@ -43,6 +44,16 @@ export const RUN_MODES: Record<RunMode, RunModeSpec> = {
     spawnRateScale: 1.22,
     enemyHpScale: 1.35,
     feverChargeScale: 1.15,
+  },
+  endless: {
+    id: 'endless',
+    name: '无尽波次',
+    badge: '无限 +45%',
+    desc: '突破第 20 波后继续挑战无尽妖潮，每 5 波妖王轮番降临，灵竹魄 +45%！',
+    essenceMultiplier: 1.45,
+    spawnRateScale: 1.15,
+    enemyHpScale: 1.0,
+    feverChargeScale: 1.2,
   },
 }
 
@@ -283,6 +294,9 @@ export interface MetaSaveData {
   dojoLevels: Record<DojoUpgradeId, number>
   unlockedAchievements: AchievementId[]
   selectedMode: RunMode
+  selectedMap: MapId
+  clearedMaps: MapId[]
+  bestEndlessWave: number
   totalRuns: number
   totalKills: number
   bestCombo: number
@@ -308,6 +322,9 @@ export function createDefaultMetaSave(): MetaSaveData {
     },
     unlockedAchievements: [],
     selectedMode: 'standard',
+    selectedMap: 'jade-grove',
+    clearedMaps: [],
+    bestEndlessWave: 0,
     totalRuns: 0,
     totalKills: 0,
     bestCombo: 0,
@@ -322,7 +339,7 @@ const toNonNegativeInt = (value: unknown): number => (
 )
 
 const isRunMode = (value: unknown): value is RunMode => (
-  value === 'standard' || value === 'frenzy' || value === 'master'
+  value === 'standard' || value === 'frenzy' || value === 'master' || value === 'endless'
 )
 
 export function parseMetaSave(raw: string | null): MetaSaveData {
@@ -346,6 +363,22 @@ export function parseMetaSave(raw: string | null): MetaSaveData {
 
     const rawMode: unknown = Reflect.get(parsed, 'selectedMode')
     if (isRunMode(rawMode)) fallback.selectedMode = rawMode
+
+    const rawMap: unknown = Reflect.get(parsed, 'selectedMap')
+    if (isMapId(rawMap)) fallback.selectedMap = rawMap
+
+    const rawClearedMaps: unknown = Reflect.get(parsed, 'clearedMaps')
+    if (Array.isArray(rawClearedMaps)) {
+      const seen = new Set<MapId>()
+      for (const entry of rawClearedMaps) {
+        if (isMapId(entry) && !seen.has(entry)) {
+          seen.add(entry)
+          fallback.clearedMaps.push(entry)
+        }
+      }
+    }
+
+    fallback.bestEndlessWave = toNonNegativeInt(Reflect.get(parsed, 'bestEndlessWave'))
 
     const rawDojo: unknown = Reflect.get(parsed, 'dojoLevels')
     if (typeof rawDojo === 'object' && rawDojo !== null && !Array.isArray(rawDojo)) {
@@ -483,6 +516,12 @@ export function recordDiscoveredEvolution(save: MetaSaveData, weaponId: string):
   const id = weaponId.trim()
   if (!id || save.discoveredEvolutions.includes(id)) return false
   save.discoveredEvolutions.push(id)
+  return true
+}
+
+export function recordClearedMap(save: MetaSaveData, mapId: MapId): boolean {
+  if (!isMapId(mapId) || save.clearedMaps.includes(mapId)) return false
+  save.clearedMaps.push(mapId)
   return true
 }
 

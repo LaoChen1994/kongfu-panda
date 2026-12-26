@@ -1,17 +1,82 @@
 import { characters, type CharacterId } from './game/content/characters.js'
-import { enemyDefinitions, regularEnemyIds, specialEnemyDefinitions, specialEnemyIds, injurySources, type EliteAffix, type EnemyKind, type SpecialEnemyKind } from './game/content/enemies.js'
+import { enemyDefinitions, mapEnemyDefinitions, regularEnemyIds, specialEnemyDefinitions, specialEnemyIds, injurySources, type EliteAffix, type EnemyKind, type MapEnemyKind, type RegularEnemyKind, type SpecialEnemyKind } from './game/content/enemies.js'
 import { items, type ItemId } from './game/content/items.js'
+import { BOSS_ROTATION, getMapDefinition, type BossVariant } from './game/content/maps.js'
 import { upgrades, type UpgradeId } from './game/content/upgrades.js'
 import { weapons, weaponEvolutions, signatureWeapons, weaponIds, isWeaponId, isSignatureWeaponId, type ShopProductId, type WeaponId, type SignatureWeaponId } from './game/content/weapons.js'
-import type { ArenaPropState, ChestOpenResult, ChestReward, DamageSource, EnemyState, EvolutionEvent, GameState, PlayerInput, PlayerProjectileState } from './game/simulation/state.js'
+import type { ArenaPropState, ChestOpenResult, ChestReward, DamageSource, EnemyState, EvolutionEvent, GameState, PlayerInput, PlayerProjectileState, StageRunConfig } from './game/simulation/state.js'
 
-const getEnemyDef = (kind: Exclude<EnemyKind, 'boss'>) => (
-  kind === 'bomber' || kind === 'healer' ? specialEnemyDefinitions[kind] : enemyDefinitions[kind]
+const getEnemyDef = (kind: Exclude<EnemyKind, 'boss'>) => {
+  if (kind === 'bomber' || kind === 'healer') return specialEnemyDefinitions[kind]
+  if (kind in mapEnemyDefinitions) return mapEnemyDefinitions[kind as MapEnemyKind]
+  return enemyDefinitions[kind as RegularEnemyKind]
+}
+
+export const isMidBossWave = (state: GameState): boolean => (
+  Boolean(state.stageConfig && state.stageConfig.maxWaves >= 20 && state.wave === 10)
 )
 
-const createCourtyardProps = (state: GameState | null, wave: number): ArenaPropState[] => {
+export const isFinalBossWave = (state: GameState): boolean => {
+  if (!state.stageConfig) return state.wave === 10
+  return (
+    state.wave === state.stageConfig.maxWaves
+    || (state.stageConfig.endless && state.wave > state.stageConfig.maxWaves && state.wave % 5 === 0)
+  )
+}
+
+export const isAnyBossWave = (state: GameState): boolean => (
+  isMidBossWave(state) || isFinalBossWave(state)
+)
+
+const getWaveDuration = (state: GameState): number => {
+  if (!state.stageConfig) return state.wave === 10 ? 90 : 50
+  if (isMidBossWave(state)) return 75
+  if (state.wave === state.stageConfig.maxWaves) return 90
+  if (state.wave > state.stageConfig.maxWaves) {
+    return state.wave % 5 === 0 ? 85 : 48
+  }
+  if (state.wave <= 4) return 40
+  if (state.wave <= 9) return 45
+  if (state.wave <= 14) return 45
+  return 50
+}
+
+const getEnemyHpScale = (state: GameState): number => {
+  if (!state.stageConfig) return 1 + (state.wave - 1) * 0.25
+  const cappedWave = Math.min(state.wave, state.stageConfig.maxWaves)
+  const baseCurve = 1 + (cappedWave - 1) * 0.14
+  const endlessMult = state.wave > state.stageConfig.maxWaves
+    ? Math.pow(1.16, state.wave - state.stageConfig.maxWaves)
+    : 1
+  return baseCurve * state.stageConfig.enemyHpScale * endlessMult
+}
+
+const getEnemySpeedScale = (state: GameState): number => {
+  if (!state.stageConfig) return 1
+  const endlessMult = state.wave > state.stageConfig.maxWaves
+    ? Math.min(1.45, 1 + (state.wave - state.stageConfig.maxWaves) * 0.025)
+    : 1
+  return state.stageConfig.enemySpeedScale * endlessMult
+}
+
+const getInitialEnemyCooldown = (kind: Exclude<EnemyKind, 'boss'>, elite: boolean): number => {
+  if (elite) return 2.4
+  if (kind === 'shooter') return 1.2
+  if (kind === 'sorcerer') return 1.6
+  if (kind === 'boar') return 2.6
+  if (kind === 'thornback') return 2.2
+  if (kind === 'frost-toad') return 1.6
+  if (kind === 'wisp-lantern') return 1.5
+  if (kind === 'ember-golem') return 2.0
+  if (kind === 'blood-crow') return 1.5
+  if (kind === 'thunder-puppet') return 1.9
+  if (kind === 'storm-crane') return 2.0
+  return 1.8
+}
+
+const createCourtyardProps = (state: GameState | null, wave: number, isBossArena = wave === 10): ArenaPropState[] => {
   const maxHp = 28 + (wave - 1) * 4
-  const positions: Array<{ kind: 'wine-jar' | 'spirit-lantern'; x: number; y: number }> = wave === 10
+  const positions: Array<{ kind: 'wine-jar' | 'spirit-lantern'; x: number; y: number }> = isBossArena
     ? [{ kind: 'wine-jar', x: 420, y: 320 }, { kind: 'spirit-lantern', x: 1180, y: 860 }]
     : [{ kind: 'wine-jar', x: 520, y: 360 }, { kind: 'spirit-lantern', x: 1080, y: 620 }]
   return positions.map((pos, index) => ({
@@ -314,73 +379,91 @@ export const checkAllWeaponEvolutions = (state: GameState): EvolutionEvent[] => 
   return evolved
 }
 
-export const createGameState = (seed = 20260831, characterId: CharacterId = 'shanlan'): GameState => ({
-  characterId,
-  seed,
-  runStats: { initialSeed: seed, damage: {}, injuries: {}, shieldAbsorbed: 0, upgradeRefreshes: 0, talentTriggers: {}, maxBattleFuryStacks: 0 },
-  time: 0,
-  wave: 1,
-  waveTime: 0,
-  waveDuration: 50,
-  kills: 0,
-  nextId: 1,
-  spawnTimer: 0.6,
-  threatBudget: 3,
-  eliteSpawns: 0,
-  bambooCooldown: 0.2,
-  leafCooldown: 0.45,
-  gauntletCooldown: 0.15,
-  firecrackerCooldown: 0.6,
-  orbitCooldown: 0.2,
-  gourdCooldown: 0.8,
-  turretDeployCooldown: 0.5,
-  characterAttackCount: 0,
-  gameOver: false,
-  victory: false,
-  pendingUpgrade: false,
-  shopOpen: false,
-  upgradeChoices: [],
-  freeUpgradeRefreshUsed: false,
-  upgradeRefreshCost: 6,
-  shopChoices: ['iron-pot-gauntlets', 'firecracker-launcher', 'iron-bracer', 'panda-roller'],
-  lockedShopIndices: [],
-  shopRefreshCost: 4,
-  ownedItems: [],
-  signatureWeaponLevel: 1,
-  signatureWeaponEvolved: false,
-  weaponLevels: {},
-  evolvedWeapons: {},
-  evolutionQueue: [],
-  chosenUpgrades: [],
-  waveKills: 0,
-  bossAttackCount: 0,
-  bossIntroTime: 0,
-  corruptionInset: 0,
-  lastStandUsed: false,
-  comboTargetId: null,
-  comboHits: 0,
-  thunderAttacks: 0,
-  stationaryTime: 0,
-  totemBonus: 0,
-  player: {
-    x: 800, y: 500,
-    hp: characters[characterId].baseStats.maxHp,
-    level: 1, xp: 0, nextXp: 18, coins: 0,
-    ...characters[characterId].baseStats,
-    coinRemainder: 0,
-    dashCooldown: 0, dashTime: 0, dashX: 1, dashY: 0, facingX: 1, facingY: 0, hitCooldown: 0, dashBurstPending: false,
-    shield: 0, shieldMax: 0, shieldTimer: characterId === 'shimo' ? 8 : 0, ironArmorTime: 0, overflowDamageTime: 0,
-  },
-  enemies: [], playerProjectiles: [], enemyProjectiles: [], bossHazards: [], attacks: [], groundZones: [], enemyZones: [], turrets: [], drops: [],
-  props: createCourtyardProps(null, 1),
-  propSpawnTimer: 12,
-  chests: [],
-  pendingChests: 0,
-  chestsOpened: 0,
-  propsBroken: 0,
-  magnetBurstTimer: 0,
-  effects: [],
-})
+export const createGameState = (
+  seed = 20260831,
+  characterId: CharacterId = 'shanlan',
+  stageOpts?: Partial<StageRunConfig>,
+): GameState => {
+  const state: GameState = {
+    characterId,
+    seed,
+    runStats: { initialSeed: seed, damage: {}, injuries: {}, shieldAbsorbed: 0, upgradeRefreshes: 0, talentTriggers: {}, maxBattleFuryStacks: 0 },
+    time: 0,
+    wave: 1,
+    waveTime: 0,
+    waveDuration: 50,
+    kills: 0,
+    nextId: 1,
+    spawnTimer: 0.6,
+    threatBudget: 3,
+    eliteSpawns: 0,
+    bambooCooldown: 0.2,
+    leafCooldown: 0.45,
+    gauntletCooldown: 0.15,
+    firecrackerCooldown: 0.6,
+    orbitCooldown: 0.2,
+    gourdCooldown: 0.8,
+    turretDeployCooldown: 0.5,
+    characterAttackCount: 0,
+    gameOver: false,
+    victory: false,
+    pendingUpgrade: false,
+    shopOpen: false,
+    upgradeChoices: [],
+    freeUpgradeRefreshUsed: false,
+    upgradeRefreshCost: 6,
+    shopChoices: ['iron-pot-gauntlets', 'firecracker-launcher', 'iron-bracer', 'panda-roller'],
+    lockedShopIndices: [],
+    shopRefreshCost: 4,
+    ownedItems: [],
+    signatureWeaponLevel: 1,
+    signatureWeaponEvolved: false,
+    weaponLevels: {},
+    evolvedWeapons: {},
+    evolutionQueue: [],
+    chosenUpgrades: [],
+    waveKills: 0,
+    bossAttackCount: 0,
+    bossIntroTime: 0,
+    corruptionInset: 0,
+    lastStandUsed: false,
+    comboTargetId: null,
+    comboHits: 0,
+    thunderAttacks: 0,
+    stationaryTime: 0,
+    totemBonus: 0,
+    player: {
+      x: 800, y: 500,
+      hp: characters[characterId].baseStats.maxHp,
+      level: 1, xp: 0, nextXp: 18, coins: 0,
+      ...characters[characterId].baseStats,
+      coinRemainder: 0,
+      dashCooldown: 0, dashTime: 0, dashX: 1, dashY: 0, facingX: 1, facingY: 0, hitCooldown: 0, dashBurstPending: false,
+      shield: 0, shieldMax: 0, shieldTimer: characterId === 'shimo' ? 8 : 0, ironArmorTime: 0, overflowDamageTime: 0,
+    },
+    enemies: [], playerProjectiles: [], enemyProjectiles: [], bossHazards: [], attacks: [], groundZones: [], enemyZones: [], turrets: [], drops: [],
+    props: createCourtyardProps(null, 1),
+    propSpawnTimer: 12,
+    chests: [],
+    pendingChests: 0,
+    chestsOpened: 0,
+    propsBroken: 0,
+    magnetBurstTimer: 0,
+    effects: [],
+  }
+  if (stageOpts !== undefined) {
+    const mapDef = getMapDefinition(stageOpts.mapId)
+    state.stageConfig = {
+      mapId: mapDef.id,
+      maxWaves: stageOpts.maxWaves ?? mapDef.maxWaves,
+      endless: Boolean(stageOpts.endless),
+      enemyHpScale: stageOpts.enemyHpScale ?? mapDef.hpScale,
+      enemySpeedScale: stageOpts.enemySpeedScale ?? mapDef.speedScale,
+    }
+    state.waveDuration = getWaveDuration(state)
+  }
+  return state
+}
 
 const recalculateBuildStats = (state: GameState): void => {
   const base = characters[state.characterId].baseStats
@@ -718,6 +801,39 @@ export const sellWeapon = (state: GameState, id: WeaponId): boolean => {
   return true
 }
 
+const populateShopChoices = (state: GameState): void => {
+  const signatureId = characters[state.characterId].weaponId
+  const pool: ShopProductId[] = [...Object.keys(items) as ItemId[], ...weaponIds, signatureId, ...(state.chosenUpgrades.includes('bamboo-unity') ? ['spinning-bamboo-blade', 'spinning-bamboo-blade', 'bamboo-crossbow-turret', 'bamboo-crossbow-turret'] as WeaponId[] : [])].filter((id) => (
+    isSignatureWeaponId(id) ? state.signatureWeaponLevel < 5 && !state.signatureWeaponEvolved
+      : isWeaponId(id) ? (state.weaponLevels[id] ?? 0) < 5 : state.ownedItems.filter((itemId) => itemId === id).length < (items[id].unique ? 1 : items[id].maxStacks ?? Infinity)
+  ))
+  const selected = state.lockedShopIndices.map((index) => state.shopChoices[index]).filter((id): id is ShopProductId => id !== null)
+  state.shopChoices = state.shopChoices.map((id, index) => {
+    if (state.lockedShopIndices.includes(index)) return id
+    const available = pool.filter((candidate) => !selected.includes(candidate))
+    const rarityRoll = random(state) * 100
+    const rarity = rarityRoll >= 97 ? '传说' : rarityRoll >= 87 - Math.min(60, state.player.luck * 20) ? '史诗' : rarityRoll >= 60 - Math.min(60, state.player.luck * 20) ? '稀有' : '普通'
+    const rarityPool = available.filter((candidate) => (isWeaponId(candidate) ? weapons[candidate] : isSignatureWeaponId(candidate) ? signatureWeapons[candidate] : items[candidate]).rarity === rarity)
+    const choices = rarityPool.length ? rarityPool : available
+    const choice = choices[Math.floor(random(state) * choices.length)] ?? null
+    if (choice) selected.push(choice)
+    return choice
+  })
+}
+
+export const enterEndlessMode = (state: GameState): boolean => {
+  if (!state.stageConfig || !state.victory) return false
+  state.stageConfig.endless = true
+  state.victory = false
+  state.gameOver = false
+  state.player.coins += 80
+  state.shopRefreshCost = 4 + (state.ownedItems.includes('guild-token') ? 3 : 0)
+  state.shopChoices = state.shopChoices.map((id, index) => state.lockedShopIndices.includes(index) ? id : null)
+  populateShopChoices(state)
+  state.shopOpen = true
+  return true
+}
+
 export const continueWave = (state: GameState): boolean => {
   if (!state.shopOpen) return false
   state.shopOpen = false
@@ -730,7 +846,8 @@ export const continueWave = (state: GameState): boolean => {
   state.totemBonus = 0
   state.freeUpgradeRefreshUsed = false
   state.waveTime = 0
-  state.waveDuration = state.wave === 10 ? 90 : 50
+  const bossWave = isAnyBossWave(state)
+  state.waveDuration = getWaveDuration(state)
   state.enemies = []
   state.playerProjectiles = []
   state.enemyProjectiles = []
@@ -741,7 +858,7 @@ export const continueWave = (state: GameState): boolean => {
   state.drops = []
   state.pendingChests += state.chests.length
   state.chests = []
-  state.props = createCourtyardProps(state, state.wave)
+  state.props = createCourtyardProps(state, state.wave, bossWave)
   state.propSpawnTimer = 12
   state.magnetBurstTimer = 0
   state.effects = []
@@ -750,17 +867,36 @@ export const continueWave = (state: GameState): boolean => {
   state.threatBudget = 2.5 + state.wave * 0.5
   state.eliteSpawns = 0
   state.bossAttackCount = 0
-  state.bossIntroTime = state.wave === 10 ? 2.6 : 0
+  state.bossIntroTime = bossWave ? 2.6 : 0
   state.corruptionInset = 0
-  if (state.wave === 10) {
+  if (bossWave) {
     state.player.x = 1100
     state.player.y = 600
     state.player.facingX = -1
     state.player.facingY = 0
-    state.enemies.push({
-      id: state.nextId++, kind: 'boss', x: 760, y: 600, hp: 2400, maxHp: 2400,
-      cooldown: 2.6, dashTime: 0, vx: 0, vy: 0, phase: 1, enraged: false,
-    })
+    if (!state.stageConfig) {
+      state.enemies.push({
+        id: state.nextId++, kind: 'boss', x: 760, y: 600, hp: 2400, maxHp: 2400,
+        cooldown: 2.6, dashTime: 0, vx: 0, vy: 0, phase: 1, enraged: false,
+      })
+    } else {
+      const mapDef = getMapDefinition(state.stageConfig.mapId)
+      const midBoss = isMidBossWave(state)
+      let bossVariant: BossVariant = mapDef.boss.variant
+      let bossHp = Math.round(5200 * state.stageConfig.enemyHpScale)
+      if (midBoss) {
+        bossHp = Math.round(1800 * state.stageConfig.enemyHpScale)
+      } else if (state.wave > state.stageConfig.maxWaves) {
+        const rotationIdx = (((Math.floor(state.wave / 5) - 4) % BOSS_ROTATION.length) + BOSS_ROTATION.length) % BOSS_ROTATION.length
+        bossVariant = BOSS_ROTATION[rotationIdx]
+        bossHp = Math.round(5200 * state.stageConfig.enemyHpScale * Math.pow(1.16, state.wave - state.stageConfig.maxWaves))
+      }
+      state.enemies.push({
+        id: state.nextId++, kind: 'boss', x: 760, y: 600, hp: bossHp, maxHp: bossHp,
+        cooldown: 2.6, dashTime: 0, vx: 0, vy: 0, phase: 1, enraged: false,
+        bossVariant, isMidBoss: midBoss,
+      })
+    }
   }
   applyHealing(state, Math.ceil(state.player.maxHp * (0.35 + state.player.waveHealing)))
   return true
@@ -888,12 +1024,18 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     }
   }
 
-  if (state.wave < 10 && state.spawnTimer <= 0 && state.enemies.length < 80) {
+  if (!isAnyBossWave(state) && state.spawnTimer <= 0 && state.enemies.length < 80) {
     const elite = (
       (state.wave >= 3 && state.waveTime >= 12 && state.eliteSpawns === 0 && state.threatBudget >= 6)
       || (state.wave >= 6 && state.waveTime >= 30 && state.eliteSpawns === 1 && state.threatBudget >= 6)
+      || (Boolean(state.stageConfig) && state.wave >= 12 && state.waveTime >= 38 && state.eliteSpawns === 2 && state.threatBudget >= 6)
     )
-    const spawnPool: Array<Exclude<EnemyKind, 'boss'>> = [...regularEnemyIds, ...specialEnemyIds]
+    const spawnPool: Array<Exclude<EnemyKind, 'boss'>> = state.stageConfig
+      ? (() => {
+        const mapDef = getMapDefinition(state.stageConfig.mapId)
+        return [...mapDef.regularPool, ...mapDef.specialPool, ...mapDef.signatureEnemies, ...mapDef.signatureEnemies]
+      })()
+      : [...regularEnemyIds, ...specialEnemyIds]
     const availableKinds = spawnPool.filter((kind) => {
       const def = getEnemyDef(kind)
       return (
@@ -905,13 +1047,20 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         && (kind !== 'sorcerer' || state.enemies.filter((enemy) => enemy.kind === 'sorcerer').length < 2)
         && (kind !== 'bomber' || state.enemies.filter((enemy) => enemy.kind === 'bomber').length < 3)
         && (kind !== 'healer' || state.enemies.filter((enemy) => enemy.kind === 'healer').length < 2)
+        && (kind !== 'thornback' || state.enemies.filter((enemy) => enemy.kind === 'thornback').length < 4)
+        && (kind !== 'frost-toad' || state.enemies.filter((enemy) => enemy.kind === 'frost-toad').length < 4)
+        && (kind !== 'wisp-lantern' || state.enemies.filter((enemy) => enemy.kind === 'wisp-lantern').length < 4)
+        && (kind !== 'ember-golem' || state.enemies.filter((enemy) => enemy.kind === 'ember-golem').length < 3)
+        && (kind !== 'blood-crow' || state.enemies.filter((enemy) => enemy.kind === 'blood-crow').length < 8)
+        && (kind !== 'thunder-puppet' || state.enemies.filter((enemy) => enemy.kind === 'thunder-puppet').length < 4)
+        && (kind !== 'storm-crane' || state.enemies.filter((enemy) => enemy.kind === 'storm-crane').length < 3)
       )
     })
     const kind: Exclude<EnemyKind, 'boss'> | undefined = elite ? 'chaser' : availableKinds[Math.floor(random(state) * availableKinds.length)]
     if (kind) {
       const angle = random(state) * Math.PI * 2
       const definition = getEnemyDef(kind)
-      const hp = Math.round(definition.baseHp * (1 + (state.wave - 1) * 0.25) * (elite ? 3 : 1))
+      const hp = Math.round(definition.baseHp * getEnemyHpScale(state) * (elite ? 3 : 1))
       const affixes: EliteAffix[] = []
       if (elite) {
         const allAffixes: EliteAffix[] = ['swift', 'splitter', 'shielded']
@@ -926,7 +1075,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         id: state.nextId++, kind,
         x: Math.min(1550, Math.max(50, state.player.x + Math.cos(angle) * 540)),
         y: Math.min(950, Math.max(75, state.player.y + Math.sin(angle) * 540)),
-        hp, maxHp: hp, cooldown: elite ? 2.4 : kind === 'shooter' ? 1.2 : kind === 'sorcerer' ? 1.6 : kind === 'boar' ? 2.6 : 1.8,
+        hp, maxHp: hp, cooldown: getInitialEnemyCooldown(kind, elite),
         dashTime: 0, vx: 0, vy: 0, telegraph: 0, facingX: -Math.cos(angle), facingY: -Math.sin(angle), elite,
         ...(affixes.length ? { affixes } : {}),
         ...(maxShield !== undefined ? { shield: maxShield, maxShield } : {}),
@@ -938,6 +1087,22 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     state.spawnTimer = availableKinds.length > 0 || elite ? 0.28 : 0.12
   }
 
+  const stageSpeedMult = getEnemySpeedScale(state)
+  const spawnBossMinion = (boss: EnemyState, kind: Exclude<EnemyKind, 'boss'>, angle: number): void => {
+    const def = getEnemyDef(kind)
+    const hp = state.stageConfig
+      ? Math.max(1, Math.round(def.baseHp * getEnemyHpScale(state)))
+      : kind === 'dasher' ? 150 : kind === 'shooter' ? 105 : 120
+    state.enemies.push({
+      id: state.nextId++,
+      kind,
+      x: Math.min(1550, Math.max(50, boss.x + Math.cos(angle) * 150)),
+      y: Math.min(950, Math.max(75, boss.y + Math.sin(angle) * 150)),
+      hp, maxHp: hp,
+      cooldown: 1.2, dashTime: 0, vx: 0, vy: 0,
+    })
+  }
+
   for (const enemy of state.enemies) {
     const dx = state.player.x - enemy.x
     if (enemy.hp <= 0) continue
@@ -946,35 +1111,142 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     enemy.cooldown -= dt
     const previousTelegraph = enemy.telegraph ?? 0
     enemy.telegraph = Math.max(0, previousTelegraph - dt)
-    const swiftMult = enemy.affixes?.includes('swift') ? 1.38 : 1
+    const swiftMult = (enemy.affixes?.includes('swift') ? 1.38 : 1) * stageSpeedMult
     if (enemy.kind === 'boss') {
       enemy.phase = enemy.hp <= enemy.maxHp * 0.5 ? 2 : 1
       state.corruptionInset = enemy.phase === 2 ? 90 : 0
+      const variant: BossVariant = enemy.bossVariant ?? 'bamboo-giant'
+      if (variant === 'asura-bull' && previousTelegraph > 0 && enemy.telegraph === 0) {
+        const angle = enemy.chargeAngle ?? Math.atan2(dy, dx)
+        enemy.vx = Math.cos(angle) * 540 * stageSpeedMult
+        enemy.vy = Math.sin(angle) * 540 * stageSpeedMult
+        enemy.facingX = Math.cos(angle)
+        enemy.facingY = Math.sin(angle)
+        enemy.dashTime = 0.6
+      }
+      if (enemy.dashTime > 0) {
+        enemy.dashTime = Math.max(0, enemy.dashTime - dt)
+        enemy.x += enemy.vx * dt
+        enemy.y += enemy.vy * dt
+      }
       if (enemy.cooldown <= 0 && state.bossIntroTime === 0) {
         const attack = state.bossAttackCount % 3
         state.bossAttackCount += 1
-        if (attack === 0) {
-          const count = enemy.phase === 2 ? 5 : 3
-          for (let index = 0; index < count; index += 1) {
-            const angle = index * Math.PI * 2 / count
-            state.bossHazards.push({
-              id: state.nextId++, kind: 'root',
-              x: Math.min(1510, Math.max(90, state.player.x + Math.cos(angle) * index * 34)),
-              y: Math.min(910, Math.max(115, state.player.y + Math.sin(angle) * index * 34)),
-              radius: 46, life: 0.9, duration: 0.9, triggered: false,
-            })
+        if (variant === 'bamboo-giant') {
+          if (attack === 0) {
+            const count = enemy.phase === 2 ? 5 : 3
+            for (let index = 0; index < count; index += 1) {
+              const angle = index * Math.PI * 2 / count
+              state.bossHazards.push({
+                id: state.nextId++, kind: 'root',
+                x: Math.min(1510, Math.max(90, state.player.x + Math.cos(angle) * index * 34)),
+                y: Math.min(910, Math.max(115, state.player.y + Math.sin(angle) * index * 34)),
+                radius: 46, life: 0.9, duration: 0.9, triggered: false,
+              })
+            }
+          } else if (attack === 1) {
+            state.bossHazards.push({ id: state.nextId++, kind: 'shockwave', x: enemy.x, y: enemy.y, radius: 230, life: 1.1, duration: 1.1, triggered: false })
+          } else {
+            const summonKinds: Array<Exclude<EnemyKind, 'boss' | SpecialEnemyKind | MapEnemyKind>> = ['chaser', 'dasher', 'shooter']
+            for (let index = 0; index < 3 && state.enemies.filter((candidate) => candidate.kind !== 'boss').length < 9; index += 1) {
+              const angle = index * Math.PI * 2 / 3
+              const kind = summonKinds[index]
+              const hp = kind === 'dasher' ? 150 : kind === 'shooter' ? 105 : 120
+              state.enemies.push({ id: state.nextId++, kind, x: enemy.x + Math.cos(angle) * 150, y: enemy.y + Math.sin(angle) * 150, hp, maxHp: hp, cooldown: 1.2, dashTime: 0, vx: 0, vy: 0 })
+            }
+            state.effects.push({ id: state.nextId++, kind: 'boss-summon', x: enemy.x, y: enemy.y, value: 0, life: 0.7, angle: 0 })
           }
-        } else if (attack === 1) {
-          state.bossHazards.push({ id: state.nextId++, kind: 'shockwave', x: enemy.x, y: enemy.y, radius: 230, life: 1.1, duration: 1.1, triggered: false })
+        } else if (variant === 'abyss-fox') {
+          if (attack === 0) {
+            const count = enemy.phase === 2 ? 16 : 12
+            const baseAngle = Math.atan2(dy, dx)
+            for (let index = 0; index < count; index += 1) {
+              const angle = baseAngle + index * Math.PI * 2 / count
+              state.enemyProjectiles.push({
+                id: state.nextId++, x: enemy.x, y: enemy.y,
+                vx: Math.cos(angle) * 240, vy: Math.sin(angle) * 240,
+              })
+            }
+            state.effects.push({ id: state.nextId++, kind: 'enemy-shot', x: enemy.x, y: enemy.y - 24, value: 0, life: 0.28, angle: baseAngle })
+          } else if (attack === 1) {
+            for (const offset of [-68, 68]) {
+              state.enemyZones.push({
+                id: state.nextId++,
+                x: Math.min(1510, Math.max(90, state.player.x + offset)),
+                y: Math.min(910, Math.max(115, state.player.y)),
+                radius: 82, life: 4.0, duration: 4.0,
+              })
+            }
+            enemy.vx = (dx / distance) * 440 * stageSpeedMult
+            enemy.vy = (dy / distance) * 440 * stageSpeedMult
+            enemy.facingX = dx / distance
+            enemy.facingY = dy / distance
+            enemy.dashTime = 0.45
+          } else {
+            const summonKinds: MapEnemyKind[] = ['wisp-lantern', 'wisp-lantern', 'frost-toad']
+            for (let index = 0; index < summonKinds.length && state.enemies.filter((candidate) => candidate.kind !== 'boss').length < 9; index += 1) {
+              spawnBossMinion(enemy, summonKinds[index], index * Math.PI * 2 / summonKinds.length)
+            }
+            state.effects.push({ id: state.nextId++, kind: 'boss-summon', x: enemy.x, y: enemy.y, value: 0, life: 0.7, angle: 0 })
+          }
+        } else if (variant === 'asura-bull') {
+          if (attack === 0) {
+            enemy.chargeAngle = Math.atan2(dy, dx)
+            enemy.facingX = dx / distance
+            enemy.facingY = dy / distance
+            enemy.telegraph = 0.85
+          } else if (attack === 1) {
+            const count = enemy.phase === 2 ? 5 : 4
+            for (let index = 0; index < count; index += 1) {
+              const angle = index * Math.PI * 2 / count
+              const spread = index === 0 ? 0 : 95
+              state.bossHazards.push({
+                id: state.nextId++, kind: 'magma',
+                x: Math.min(1510, Math.max(90, state.player.x + Math.cos(angle) * spread)),
+                y: Math.min(910, Math.max(115, state.player.y + Math.sin(angle) * spread)),
+                radius: 64, life: 1.0, duration: 1.0, triggered: false,
+              })
+            }
+          } else {
+            state.bossHazards.push({ id: state.nextId++, kind: 'shockwave', x: enemy.x, y: enemy.y, radius: 250, life: 1.1, duration: 1.1, triggered: false })
+            const summonKinds: MapEnemyKind[] = ['blood-crow', 'blood-crow']
+            for (let index = 0; index < summonKinds.length && state.enemies.filter((candidate) => candidate.kind !== 'boss').length < 9; index += 1) {
+              spawnBossMinion(enemy, summonKinds[index], index * Math.PI + 0.5)
+            }
+            state.effects.push({ id: state.nextId++, kind: 'boss-summon', x: enemy.x, y: enemy.y, value: 0, life: 0.7, angle: 0 })
+          }
         } else {
-          const summonKinds: Array<Exclude<EnemyKind, 'boss' | SpecialEnemyKind>> = ['chaser', 'dasher', 'shooter']
-          for (let index = 0; index < 3 && state.enemies.filter((candidate) => candidate.kind !== 'boss').length < 9; index += 1) {
-            const angle = index * Math.PI * 2 / 3
-            const kind = summonKinds[index]
-            const hp = kind === 'dasher' ? 150 : kind === 'shooter' ? 105 : 120
-            state.enemies.push({ id: state.nextId++, kind, x: enemy.x + Math.cos(angle) * 150, y: enemy.y + Math.sin(angle) * 150, hp, maxHp: hp, cooldown: 1.2, dashTime: 0, vx: 0, vy: 0 })
+          // thunder-sovereign
+          if (attack === 0) {
+            const count = enemy.phase === 2 ? 6 : 4
+            for (let index = 0; index < count; index += 1) {
+              const angle = index * Math.PI * 2 / Math.max(1, count - 1)
+              const spread = index === 0 ? 0 : 88
+              state.bossHazards.push({
+                id: state.nextId++, kind: 'lightning',
+                x: Math.min(1510, Math.max(90, state.player.x + Math.cos(angle) * spread)),
+                y: Math.min(910, Math.max(115, state.player.y + Math.sin(angle) * spread)),
+                radius: 64, life: 1.05, duration: 1.05, triggered: false,
+              })
+            }
+          } else if (attack === 1) {
+            state.bossHazards.push({ id: state.nextId++, kind: 'shockwave', x: enemy.x, y: enemy.y, radius: 245, life: 1.1, duration: 1.1, triggered: false })
+            const baseAngle = Math.atan2(dy, dx)
+            for (let index = 0; index < 8; index += 1) {
+              const angle = baseAngle + index * Math.PI * 2 / 8
+              state.enemyProjectiles.push({
+                id: state.nextId++, x: enemy.x, y: enemy.y,
+                vx: Math.cos(angle) * 250, vy: Math.sin(angle) * 250,
+              })
+            }
+            state.effects.push({ id: state.nextId++, kind: 'enemy-shot', x: enemy.x, y: enemy.y - 24, value: 0, life: 0.28, angle: baseAngle })
+          } else {
+            const summonKinds: MapEnemyKind[] = ['thunder-puppet', 'storm-crane']
+            for (let index = 0; index < summonKinds.length && state.enemies.filter((candidate) => candidate.kind !== 'boss').length < 9; index += 1) {
+              spawnBossMinion(enemy, summonKinds[index], index * Math.PI + 0.4)
+            }
+            state.effects.push({ id: state.nextId++, kind: 'boss-summon', x: enemy.x, y: enemy.y, value: 0, life: 0.7, angle: 0 })
           }
-          state.effects.push({ id: state.nextId++, kind: 'boss-summon', x: enemy.x, y: enemy.y, value: 0, life: 0.7, angle: 0 })
         }
         enemy.cooldown = enemy.enraged ? 1.7 : enemy.phase === 2 ? 2.7 : 3.8
       }
@@ -1087,6 +1359,121 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         }
         enemy.healCooldown = 4.2
       }
+    } else if (enemy.kind === 'thornback') {
+      const nx = dx / distance
+      const ny = dy / distance
+      enemy.facingX = nx
+      enemy.facingY = ny
+      enemy.x += nx * (56 + Math.min(state.wave, 20) * 1.6) * swiftMult * dt
+      enemy.y += ny * (56 + Math.min(state.wave, 20) * 1.6) * swiftMult * dt
+      if (enemy.cooldown <= 0) {
+        const baseAngle = Math.atan2(dy, dx)
+        for (let index = 0; index < 6; index += 1) {
+          const angle = baseAngle + index * Math.PI * 2 / 6
+          state.enemyProjectiles.push({ id: state.nextId++, x: enemy.x, y: enemy.y, vx: Math.cos(angle) * 240, vy: Math.sin(angle) * 240 })
+        }
+        state.effects.push({ id: state.nextId++, kind: 'enemy-shot', x: enemy.x, y: enemy.y - 24, value: 0, life: 0.24, angle: baseAngle })
+        enemy.cooldown = 3.2
+      }
+    } else if (enemy.kind === 'frost-toad') {
+      const prevDash = enemy.dashTime
+      enemy.dashTime = Math.max(0, enemy.dashTime - dt)
+      if (enemy.dashTime > 0) {
+        enemy.x += enemy.vx * dt
+        enemy.y += enemy.vy * dt
+      } else if (prevDash > 0 && enemy.dashTime === 0) {
+        state.enemyZones.push({ id: state.nextId++, x: enemy.x, y: enemy.y, radius: 72, life: 3.4, duration: 3.4 })
+      } else if (enemy.cooldown <= 0) {
+        enemy.facingX = dx / distance
+        enemy.facingY = dy / distance
+        enemy.vx = enemy.facingX * 340 * swiftMult
+        enemy.vy = enemy.facingY * 340 * swiftMult
+        enemy.dashTime = 0.35
+        enemy.cooldown = 2.8
+      } else {
+        enemy.facingX = dx / distance
+        enemy.facingY = dy / distance
+        enemy.x += enemy.facingX * (34 + Math.min(state.wave, 20)) * swiftMult * dt
+        enemy.y += enemy.facingY * (34 + Math.min(state.wave, 20)) * swiftMult * dt
+      }
+    } else if (enemy.kind === 'wisp-lantern') {
+      const nx = dx / distance
+      const ny = dy / distance
+      const radialDir = distance > 280 ? 1 : distance < 210 ? -1 : 0
+      const orbitSign = enemy.id % 2 === 0 ? 1 : -1
+      enemy.facingX = nx
+      enemy.facingY = ny
+      enemy.x += (nx * 62 * radialDir - ny * 48 * orbitSign) * swiftMult * dt
+      enemy.y += (ny * 62 * radialDir + nx * 48 * orbitSign) * swiftMult * dt
+      if (enemy.cooldown <= 0) {
+        const baseAngle = Math.atan2(dy, dx)
+        for (const offset of [-0.24, 0, 0.24]) {
+          const angle = baseAngle + offset
+          state.enemyProjectiles.push({ id: state.nextId++, x: enemy.x, y: enemy.y, vx: Math.cos(angle) * 255, vy: Math.sin(angle) * 255 })
+        }
+        state.effects.push({ id: state.nextId++, kind: 'enemy-shot', x: enemy.x, y: enemy.y - 24, value: 0, life: 0.24, angle: baseAngle })
+        enemy.cooldown = 2.35
+      }
+    } else if (enemy.kind === 'ember-golem') {
+      enemy.facingX = dx / distance
+      enemy.facingY = dy / distance
+      enemy.x += enemy.facingX * (44 + Math.min(state.wave, 20) * 1.1) * swiftMult * dt
+      enemy.y += enemy.facingY * (44 + Math.min(state.wave, 20) * 1.1) * swiftMult * dt
+    } else if (enemy.kind === 'blood-crow') {
+      const nx = dx / distance
+      const ny = dy / distance
+      const weave = Math.sin(state.time * 4.5 + enemy.id) * 0.42
+      const mx = nx - ny * weave
+      const my = ny + nx * weave
+      const mag = Math.max(0.001, Math.hypot(mx, my))
+      const crowSpeed = (66 + Math.min(state.wave, 20) * 2) * 1.45 * swiftMult
+      enemy.facingX = mx / mag
+      enemy.facingY = my / mag
+      enemy.x += enemy.facingX * crowSpeed * dt
+      enemy.y += enemy.facingY * crowSpeed * dt
+    } else if (enemy.kind === 'thunder-puppet') {
+      enemy.dashTime = Math.max(0, enemy.dashTime - dt)
+      if (previousTelegraph > 0 && enemy.telegraph === 0) {
+        enemy.dashTime = 0.42
+      }
+      if (enemy.dashTime > 0) {
+        const angle = enemy.chargeAngle ?? Math.atan2(dy, dx)
+        enemy.facingX = Math.cos(angle)
+        enemy.facingY = Math.sin(angle)
+        enemy.x += enemy.facingX * (130 * 3.2) * swiftMult * dt
+        enemy.y += enemy.facingY * (130 * 3.2) * swiftMult * dt
+      } else if (enemy.telegraph > 0) {
+        const angle = enemy.chargeAngle ?? Math.atan2(dy, dx)
+        enemy.facingX = Math.cos(angle)
+        enemy.facingY = Math.sin(angle)
+      } else if (enemy.cooldown <= 0 && distance <= 420) {
+        enemy.chargeAngle = Math.atan2(dy, dx)
+        enemy.facingX = dx / distance
+        enemy.facingY = dy / distance
+        enemy.telegraph = 0.72
+        enemy.cooldown = 3.6
+      } else {
+        enemy.facingX = dx / distance
+        enemy.facingY = dy / distance
+        enemy.x += enemy.facingX * 85 * swiftMult * dt
+        enemy.y += enemy.facingY * 85 * swiftMult * dt
+      }
+    } else if (enemy.kind === 'storm-crane') {
+      const direction = distance > 340 ? 1 : distance < 250 ? -1 : 0
+      enemy.facingX = dx / distance
+      enemy.facingY = dy / distance
+      enemy.x += enemy.facingX * 58 * swiftMult * direction * dt
+      enemy.y += enemy.facingY * 58 * swiftMult * direction * dt
+      if (enemy.cooldown <= 0) {
+        state.bossHazards.push({
+          id: state.nextId++,
+          kind: 'lightning',
+          x: Math.min(1510, Math.max(90, state.player.x)),
+          y: Math.min(910, Math.max(115, state.player.y)),
+          radius: 68, life: 1.15, duration: 1.15, triggered: false,
+        })
+        enemy.cooldown = 3.6
+      }
     }
     enemy.x = Math.min(1550, Math.max(50, enemy.x))
     enemy.y = Math.min(950, Math.max(75, enemy.y))
@@ -1096,9 +1483,9 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
         ? 10
         : isBoarCharge
           ? 4 + Math.floor(state.wave / 2)
-          : (enemy.kind === 'dasher' || enemy.kind === 'assassin' || enemy.elite) && enemy.dashTime > 0
+          : (enemy.kind === 'dasher' || enemy.kind === 'assassin' || enemy.kind === 'thunder-puppet' || enemy.kind === 'frost-toad' || enemy.elite) && enemy.dashTime > 0
             ? 4 + Math.floor((state.wave - 1) / 2)
-            : enemy.kind === 'boar'
+            : enemy.kind === 'boar' || enemy.kind === 'ember-golem'
               ? 3 + Math.floor((state.wave - 1) / 3)
               : 2 + Math.floor((state.wave - 1) / 3)
       const source: keyof typeof injurySources = isBoarCharge ? 'boar-charge' : enemy.elite && enemy.kind === 'chaser' ? 'elite-chaser' : enemy.kind
@@ -1119,10 +1506,21 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     hazard.life -= dt
     if (hazard.life <= 0 && !hazard.triggered) {
       hazard.triggered = true
+      if (hazard.kind === 'lightning') {
+        state.effects.push({ id: state.nextId++, kind: 'thunder-smite', x: hazard.x, y: hazard.y, value: hazard.radius, life: 0.45, angle: 0 })
+      } else if (hazard.kind === 'magma') {
+        state.effects.push({ id: state.nextId++, kind: 'firecracker-blast', x: hazard.x, y: hazard.y, value: hazard.radius, life: 0.42, angle: 0 })
+      }
       const distance = Math.hypot(state.player.x - hazard.x, state.player.y - hazard.y)
-      const hit = hazard.kind === 'root' ? distance <= hazard.radius : Math.abs(distance - hazard.radius) <= 34
+      const hit = hazard.kind === 'shockwave' ? Math.abs(distance - hazard.radius) <= 34 : distance <= hazard.radius
       if (hit && state.player.dashTime === 0 && state.player.hitCooldown === 0) {
-        const rawDamage = hazard.kind === 'root' ? 12 : 16
+        const rawDamage = hazard.kind === 'root'
+          ? 12
+          : hazard.kind === 'shockwave'
+            ? 16
+            : hazard.kind === 'lightning'
+              ? (hazard.radius >= 68 ? 10 : 14)
+              : 13
         applyPlayerHit(state, rawDamage, hazard.kind, 1.05, Math.atan2(state.player.y - hazard.y, state.player.x - hazard.x))
       }
     }
@@ -1583,14 +1981,47 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
   for (const enemy of state.enemies) {
     if (enemy.hp <= 0) {
       if (enemy.kind === 'boss') {
-        state.victory = true
         state.kills += 1
         state.corruptionInset = 0
         state.enemyProjectiles = []
         state.bossHazards = []
         state.enemyZones = []
         state.effects.push({ id: state.nextId++, kind: 'kill', x: enemy.x, y: enemy.y, value: 0, life: 0.8, angle: 0 })
+        if (!state.stageConfig) {
+          state.victory = true
+        } else if (enemy.isMidBoss || isMidBossWave(state)) {
+          state.pendingChests += 1
+          state.player.coins += 80
+          populateShopChoices(state)
+          state.shopOpen = true
+        } else if (state.wave === state.stageConfig.maxWaves) {
+          if (state.stageConfig.endless) {
+            state.pendingChests += 1
+            state.player.coins += 120
+            populateShopChoices(state)
+            state.shopOpen = true
+          } else {
+            state.victory = true
+          }
+        } else {
+          state.pendingChests += 1
+          state.player.coins += 140
+          populateShopChoices(state)
+          state.shopOpen = true
+        }
         continue
+      }
+      if (enemy.kind === 'ember-golem') {
+        state.bossHazards.push({
+          id: state.nextId++,
+          kind: 'magma',
+          x: enemy.x,
+          y: enemy.y,
+          radius: 78,
+          life: 0.95,
+          duration: 0.95,
+          triggered: false,
+        })
       }
       state.kills += 1
       state.waveKills += 1
@@ -1638,7 +2069,7 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
   state.chests = state.chests.filter((chest) => chest.life > 0)
   state.effects = state.effects.filter((effect) => effect.life > 0).slice(-100)
 
-  if (!state.victory && state.player.xp >= state.player.nextXp) {
+  if (!state.victory && !state.shopOpen && state.player.xp >= state.player.nextXp) {
     state.player.xp -= state.player.nextXp
     state.player.level += 1
     state.player.nextXp = Math.round(state.player.nextXp * 1.24 + 6)
@@ -1658,27 +2089,11 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
       if (!state.upgradeChoices.includes(choice)) state.upgradeChoices.push(choice)
     }
     state.pendingUpgrade = true
-  } else if (!state.victory && state.waveTime >= state.waveDuration && state.wave === 10) {
+  } else if (!state.victory && !state.shopOpen && state.waveTime >= state.waveDuration && isAnyBossWave(state)) {
     const boss = state.enemies.find((enemy) => enemy.kind === 'boss')
     if (boss) boss.enraged = true
-  } else if (!state.victory && state.waveTime >= state.waveDuration) {
-    const signatureId = characters[state.characterId].weaponId
-    const pool: ShopProductId[] = [...Object.keys(items) as ItemId[], ...weaponIds, signatureId, ...(state.chosenUpgrades.includes('bamboo-unity') ? ['spinning-bamboo-blade', 'spinning-bamboo-blade', 'bamboo-crossbow-turret', 'bamboo-crossbow-turret'] as WeaponId[] : [])].filter((id) => (
-      isSignatureWeaponId(id) ? state.signatureWeaponLevel < 5 && !state.signatureWeaponEvolved
-        : isWeaponId(id) ? (state.weaponLevels[id] ?? 0) < 5 : state.ownedItems.filter((itemId) => itemId === id).length < (items[id].unique ? 1 : items[id].maxStacks ?? Infinity)
-    ))
-    const selected = state.lockedShopIndices.map((index) => state.shopChoices[index]).filter((id): id is ShopProductId => id !== null)
-    state.shopChoices = state.shopChoices.map((id, index) => {
-      if (state.lockedShopIndices.includes(index)) return id
-      const available = pool.filter((candidate) => !selected.includes(candidate))
-      const rarityRoll = random(state) * 100
-      const rarity = rarityRoll >= 97 ? '传说' : rarityRoll >= 87 - Math.min(60, state.player.luck * 20) ? '史诗' : rarityRoll >= 60 - Math.min(60, state.player.luck * 20) ? '稀有' : '普通'
-      const rarityPool = available.filter((candidate) => (isWeaponId(candidate) ? weapons[candidate] : isSignatureWeaponId(candidate) ? signatureWeapons[candidate] : items[candidate]).rarity === rarity)
-      const choices = rarityPool.length ? rarityPool : available
-      const choice = choices[Math.floor(random(state) * choices.length)] ?? null
-      if (choice) selected.push(choice)
-      return choice
-    })
+  } else if (!state.victory && !state.shopOpen && state.waveTime >= state.waveDuration) {
+    populateShopChoices(state)
     state.shopOpen = true
   }
 

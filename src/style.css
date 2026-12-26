@@ -6742,3 +6742,445 @@ html[data-reduced-motion="true"] .pending-chest-pill {
   .mobile-dash small { font-size: 12px; color: #c7f0ae; }
   .mobile-dash:disabled { opacity: 0.55; }
 }
+
+/* =========================================================
+   v3.0 — 4-MAP SELECTOR, 20-WAVE + ENDLESS MODE, MULTI-BOSS HUD
+   & POST-WAVE-20 CONTINUE ENDLESS CELEBRATION FLOW
+   ========================================================= */
+
+/* 1. Hero Roster Column Layout (5 Clean Rows: Maps, Modes, Desc, Heroes, Footer) */
+.hero-roster-col {
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  gap: 7px;
+}
+
+/* 2. 4-Map Selector Strip (#map-select-bar) */
+.map-select-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.map-chip {
+  --map-accent: #4ade80;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 9px 7px;
+  border: 0;
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse 90% 60% at 50% 0%, color-mix(in srgb, var(--map-accent) 16%, transparent) 0%, transparent 72%),
+    rgba(8, 22, 16, 0.86);
+  color: #cbd9cc;
+  text-align: left;
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--map-accent) 28%, rgba(214, 180, 96, 0.18)),
+    inset 0 1px 0 rgba(255, 244, 210, 0.12),
+    0 8px 20px rgba(0, 0, 0, 0.34);
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    background-color 180ms var(--ease-out),
+    box-shadow 180ms var(--ease-out),
+    color 180ms var(--ease-out);
+}
+.map-chip::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14%;
+  right: 14%;
+  height: 2.5px;
+  border-radius: 0 0 4px 4px;
+  background: linear-gradient(90deg, transparent, var(--map-accent), transparent);
+  opacity: 0.72;
+  transition: opacity 180ms var(--ease-out);
+}
+.map-chip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.map-chip strong {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #f8f0d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-cleared-badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(24, 78, 48, 0.92);
+  border: 1px solid rgba(126, 245, 168, 0.65);
+  color: #9bfbc0;
+  font: 800 9.5px/1.25 var(--font-ui);
+  font-style: normal;
+  white-space: nowrap;
+}
+.map-cleared-badge[hidden] { display: none; }
+.map-chip-diff {
+  display: block;
+  width: 100%;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: color-mix(in srgb, var(--map-accent) 78%, #fff4d2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-chip-teaser {
+  display: block;
+  width: 100%;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: #9eb4a2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) and (pointer: fine) {
+  .map-chip:hover {
+    transform: translateY(-1px);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--map-accent) 68%, rgba(255, 240, 196, 0.32)),
+      inset 0 1px 0 rgba(255, 244, 210, 0.22),
+      0 12px 26px rgba(0, 0, 0, 0.42);
+  }
+  .map-chip:hover::before { opacity: 1; }
+}
+.map-chip:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+.map-chip:active:not(:disabled) { transform: scale(0.97); }
+.map-chip.is-active {
+  background:
+    radial-gradient(ellipse 95% 75% at 50% 0%, color-mix(in srgb, var(--map-accent) 28%, transparent) 0%, transparent 74%),
+    linear-gradient(180deg, rgba(28, 48, 36, 0.94), rgba(11, 24, 18, 0.96));
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--map-accent) 82%, #ffe79e),
+    inset 0 1px 0 rgba(255, 248, 224, 0.28),
+    0 10px 24px rgba(0, 0, 0, 0.46),
+    0 0 18px color-mix(in srgb, var(--map-accent) 26%, transparent);
+}
+.map-chip.is-active::before { opacity: 1; height: 3px; }
+.map-chip.is-active strong { color: #fff8de; }
+.map-chip.is-active .map-chip-teaser { color: #d0e4d2; }
+
+/* 3. 4-Column Run Mode Bar (Standard, Frenzy, Master, Endless) */
+.run-mode-bar {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 0;
+}
+.mode-chip {
+  min-width: 0;
+  padding: 6px 6px;
+}
+.mode-chip strong {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.mode-chip small {
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.mode-chip[data-run-mode="endless"].is-active {
+  background: linear-gradient(180deg, rgba(56, 30, 82, 0.92), rgba(24, 24, 38, 0.95));
+  box-shadow:
+    0 0 0 1.5px rgba(216, 166, 255, 0.85),
+    inset 0 1px 0 rgba(255, 240, 255, 0.26),
+    0 10px 24px rgba(0, 0, 0, 0.46),
+    0 0 20px rgba(192, 132, 252, 0.3);
+}
+.mode-chip[data-run-mode="endless"].is-active strong { color: #f6e2ff; }
+.mode-chip[data-run-mode="endless"].is-active small { color: #ffd978; }
+#run-mode-desc {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: #bdd2bf;
+}
+
+/* 4. Active Map Pill & Endless Wave Display in Top HUD + Pause */
+.stats .stat-map {
+  --map-accent: #4ade80;
+  gap: 6px;
+}
+.stat-map-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--map-accent);
+  box-shadow: 0 0 8px var(--map-accent);
+  flex-shrink: 0;
+}
+#hud-map-name {
+  margin-left: 0;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: color-mix(in srgb, var(--map-accent) 42%, #fff7df);
+}
+#wave-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+}
+#wave-label.is-endless {
+  color: #f3d7ff;
+}
+#wave-label.is-endless b {
+  color: #ffe27a;
+  text-shadow: 0 0 10px rgba(216, 150, 255, 0.65);
+}
+.pause-map-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 4px;
+  padding: 3px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 192, 98, 0.45);
+  background: rgba(12, 32, 24, 0.85);
+  color: #f4dfaa;
+  font: 700 12px/1.25 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 5. Dynamic Multi-Boss Bar Tints (Mid-Boss + 4 Biome Lords) */
+.boss-bar[data-boss-variant="abyss-fox"] {
+  border-color: rgba(86, 196, 246, 0.78);
+  background:
+    radial-gradient(ellipse 90% 120% at 50% 0%, rgba(56, 168, 224, 0.3), transparent 72%),
+    linear-gradient(180deg, rgba(16, 28, 44, 0.94), rgba(10, 16, 28, 0.96));
+}
+.boss-bar[data-boss-variant="abyss-fox"] #boss-fill {
+  background: linear-gradient(90deg, #3b82f6 0%, #38bdf8 62%, #c4b5fd 100%);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.65), inset 0 2px 0 rgba(255, 255, 255, 0.25);
+}
+.boss-bar[data-boss-variant="asura-bull"] {
+  border-color: rgba(251, 113, 133, 0.82);
+  background:
+    radial-gradient(ellipse 90% 120% at 50% 0%, rgba(220, 62, 42, 0.34), transparent 72%),
+    linear-gradient(180deg, rgba(44, 15, 18, 0.94), rgba(22, 9, 12, 0.96));
+}
+.boss-bar[data-boss-variant="asura-bull"] #boss-fill {
+  background: linear-gradient(90deg, #991b1b 0%, #ef4444 58%, #f59e0b 100%);
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.72), inset 0 2px 0 rgba(255, 255, 255, 0.25);
+}
+.boss-bar[data-boss-variant="thunder-sovereign"] {
+  border-color: rgba(192, 132, 252, 0.84);
+  background:
+    radial-gradient(ellipse 90% 120% at 50% 0%, rgba(168, 85, 247, 0.34), transparent 72%),
+    linear-gradient(180deg, rgba(28, 16, 48, 0.94), rgba(14, 10, 28, 0.96));
+}
+.boss-bar[data-boss-variant="thunder-sovereign"] #boss-fill {
+  background: linear-gradient(90deg, #6d28d9 0%, #a855f7 56%, #67e8f9 100%);
+  box-shadow: 0 0 16px rgba(168, 85, 247, 0.72), inset 0 2px 0 rgba(255, 255, 255, 0.28);
+}
+.boss-bar[data-mid-boss="true"] b::before {
+  background: linear-gradient(135deg, #ffe27a, #d9822b);
+  box-shadow: 0 0 10px rgba(245, 182, 66, 0.8);
+}
+
+/* 6. Victory Continue Endless Imperial Gold Button (#result-endless-btn) */
+.result-actions {
+  flex-wrap: wrap;
+}
+#result-retry {
+  border-color: rgba(188, 232, 138, 0.56);
+  color: #fff6da;
+  background: linear-gradient(180deg, #4b9659 0%, #2a5f35 100%);
+  box-shadow: 0 4px 0 #1b3f23;
+}
+.result-endless-btn[hidden] {
+  display: none !important;
+}
+.result-endless-btn {
+  border: 1.5px solid rgba(255, 246, 200, 0.9) !important;
+  color: #1f1203 !important;
+  background: linear-gradient(180deg, #ffe686 0%, #eba92e 54%, #bd7414 100%) !important;
+  box-shadow:
+    0 4px 0 #734308,
+    inset 0 1px 0 rgba(255, 252, 230, 0.8),
+    0 0 26px rgba(255, 204, 72, 0.45) !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.03em;
+}
+@media (hover: hover) and (pointer: fine) {
+  .result-endless-btn:hover {
+    filter: brightness(1.08);
+    transform: translateY(-2px);
+    box-shadow:
+      0 6px 0 #734308,
+      inset 0 1px 0 rgba(255, 252, 230, 0.9),
+      0 0 34px rgba(255, 214, 92, 0.65) !important;
+  }
+}
+.result-endless-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* 7. Zero-Overflow 1280×720 Desktop Hero Hall Fit */
+@media (max-height: 780px) and (min-width: 961px) {
+  .character-select {
+    padding: 10px clamp(16px, 2.4vw, 34px);
+  }
+  .character-panel {
+    gap: 8px;
+    overflow: hidden;
+  }
+  .title-wordmark {
+    font-size: clamp(32px, 3.6vw, 44px);
+  }
+  .title-seal {
+    width: 48px;
+    height: 48px;
+    font-size: 26px;
+  }
+  .hero-hall-grid {
+    gap: 16px;
+  }
+  .hero-spotlight {
+    padding: 14px 18px;
+    gap: 12px;
+  }
+  .spotlight-visual {
+    min-height: 210px;
+  }
+  #spotlight-portrait {
+    width: 210px;
+    height: 210px;
+  }
+  .spotlight-info {
+    gap: 6px;
+  }
+  .start-battle-btn {
+    min-height: 46px;
+    padding: 10px 16px;
+  }
+  .hero-roster-col {
+    gap: 6px;
+  }
+  .map-chip {
+    padding: 5px 7px;
+  }
+  .map-chip strong { font-size: 13px; }
+  .map-chip-diff, .map-chip-teaser { font-size: 10px; }
+  .mode-chip {
+    padding: 5px 5px;
+  }
+  .mode-chip strong { font-size: 12px; }
+  .mode-chip small { font-size: 10px; }
+  #run-mode-desc { font-size: 12px; }
+  .hero-roster-col .character-cards {
+    gap: 7px;
+  }
+  .hero-roster-col .character-card {
+    grid-template-columns: 70px minmax(0, 1fr);
+    gap: 4px 12px;
+    padding: 8px 13px;
+  }
+  .hero-roster-col .portrait-stage {
+    width: 68px;
+    height: 68px;
+  }
+  .hero-roster-col .character-card img {
+    width: 64px;
+    height: 64px;
+  }
+  .hero-roster-col .character-card strong { font-size: 20px; }
+  .hero-roster-col .character-weapon { font-size: 12.5px; }
+  .hero-roster-col .character-passive { font-size: 12px; }
+  .hero-roster-col .character-card small,
+  .hero-roster-col .character-record { font-size: 11.5px; }
+  .records-note { font-size: 12px; }
+}
+
+/* 8. Mobile Landscape (844×390) v3.0 Fit */
+@media (max-width: 960px) and (orientation: landscape) {
+  .hero-roster-col {
+    gap: 5px;
+  }
+  .map-select-bar {
+    gap: 5px;
+  }
+  .map-chip {
+    padding: 4px 6px;
+    border-radius: 9px;
+    gap: 1px;
+  }
+  .map-chip strong { font-size: 11.5px; }
+  .map-chip-diff { font-size: 9.5px; }
+  .map-chip-teaser { display: none; }
+  .map-cleared-badge { font-size: 8.5px; padding: 0 4px; }
+
+  .run-mode-bar {
+    gap: 5px;
+  }
+  .mode-chip {
+    padding: 4px 5px;
+    border-radius: 9px;
+  }
+  .mode-chip strong { font-size: 11px; }
+  .mode-chip small { font-size: 9.5px; }
+
+  #hud-map-name { font-size: 11px !important; }
+  .stat-map-dot { width: 6px; height: 6px; }
+  .stats .stat-map { gap: 4px; }
+
+  .result-actions {
+    gap: 8px;
+    padding: 7px 12px 8px;
+  }
+  .result-actions button {
+    min-height: 38px;
+    padding: 6px 14px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 700px) and (orientation: landscape) {
+  .stat-map-dot { display: none; }
+  .stats .stat-map { gap: 0; }
+}
+
+/* 9. Reduced-Motion Coverage for v3.0 Map Chips & Endless Button */
+@media (prefers-reduced-motion: reduce) {
+  .map-chip,
+  .result-endless-btn {
+    transition: opacity 160ms ease, color 160ms ease, background-color 160ms ease, box-shadow 160ms ease !important;
+  }
+  :is(.map-chip, .result-endless-btn):is(:hover, :focus-visible, :active) {
+    transform: none !important;
+  }
+}
+html[data-reduced-motion="true"] :is(.map-chip, .result-endless-btn) {
+  transition: opacity 160ms ease, color 160ms ease, background-color 160ms ease, box-shadow 160ms ease !important;
+}
+html[data-reduced-motion="true"] :is(.map-chip, .result-endless-btn):is(:hover, :focus-visible, :active) {
+  transform: none !important;
+}

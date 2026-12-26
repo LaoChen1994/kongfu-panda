@@ -142,15 +142,17 @@ export function getComboTierForCount(combo: number): ComboTierSpec {
 
 export function createWaveBounty(wave: number, seed: number): WaveBounty {
   const safeWave = Math.max(1, Math.floor(Number.isFinite(wave) ? wave : 1))
-  if (safeWave >= 10) {
+  const isBossWave = safeWave === 10 || safeWave === 20 || (safeWave > 20 && safeWave % 5 === 0)
+  if (isBossWave) {
+    const bossTier = safeWave === 10 ? 0 : Math.max(1, Math.floor((safeWave - 10) / 5))
     return {
       wave: safeWave,
       kind: 'dashes',
       title: '激战巨灵 · 闪避 3 次',
       target: 3,
       progress: 0,
-      rewardCoins: 45,
-      rewardXp: 55,
+      rewardCoins: 45 + bossTier * 15,
+      rewardXp: 55 + bossTier * 20,
       completed: false,
     }
   }
@@ -189,7 +191,7 @@ export function createWaveBounty(wave: number, seed: number): WaveBounty {
       }
     }
     case 'dashes': {
-      const target = 2 + Math.floor(waveIndex / 3)
+      const target = Math.min(8, 2 + Math.floor(waveIndex / 3))
       return {
         wave: safeWave,
         kind,
@@ -350,8 +352,9 @@ export function stepMomentum(
     }
   }
 
+  const isBossWave = snapshot.wave === 10 || snapshot.wave === 20 || (snapshot.wave > 20 && snapshot.wave % 5 === 0)
   if (
-    snapshot.wave < 10 &&
+    !isBossWave &&
     snapshot.waveRemaining <= MAGNET_SWEEP_WINDOW &&
     snapshot.waveRemaining > 0 &&
     m.magnetSweepTriggeredWave !== snapshot.wave

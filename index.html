@@ -112,9 +112,43 @@
               </section>
 
               <div class="hero-roster-col">
+                <div id="map-select-bar" class="map-select-bar" role="radiogroup" aria-label="试炼秘境">
+                  <button type="button" class="map-chip is-active" data-map-id="jade-grove" style="--map-accent: #4ade80" aria-checked="true">
+                    <span class="map-chip-top">
+                      <strong>翠竹幽谷</strong>
+                      <i class="map-cleared-badge" hidden>已通关</i>
+                    </span>
+                    <small class="map-chip-diff">★ 标准</small>
+                    <em class="map-chip-teaser">竹刺豪猪·腐竹巨灵</em>
+                  </button>
+                  <button type="button" class="map-chip" data-map-id="misty-marsh" style="--map-accent: #38bdf8" aria-checked="false">
+                    <span class="map-chip-top">
+                      <strong>幽雾寒潭</strong>
+                      <i class="map-cleared-badge" hidden>已通关</i>
+                    </span>
+                    <small class="map-chip-diff">★★ +30%</small>
+                    <em class="map-chip-teaser">寒雾毒蟾·九尾冥狐王</em>
+                  </button>
+                  <button type="button" class="map-chip" data-map-id="crimson-altar" style="--map-accent: #fb7185" aria-checked="false">
+                    <span class="map-chip-top">
+                      <strong>修罗赤坛</strong>
+                      <i class="map-cleared-badge" hidden>已通关</i>
+                    </span>
+                    <small class="map-chip-diff">★★★ +60%</small>
+                    <em class="map-chip-teaser">赤焰傀儡·赤炎牛魔</em>
+                  </button>
+                  <button type="button" class="map-chip" data-map-id="cloud-summit" style="--map-accent: #c084fc" aria-checked="false">
+                    <span class="map-chip-top">
+                      <strong>云巅雷台</strong>
+                      <i class="map-cleared-badge" hidden>已通关</i>
+                    </span>
+                    <small class="map-chip-diff">★★★★ +100%</small>
+                    <em class="map-chip-teaser">雷纹剑傀·太古雷龙尊</em>
+                  </button>
+                </div>
                 <div id="run-mode-bar" class="run-mode-bar" role="radiogroup" aria-label="试炼模式">
                   <button type="button" class="mode-chip is-active" data-run-mode="standard" aria-checked="true">
-                    <strong>标准试炼</strong><small>经典</small>
+                    <strong>标准试炼</strong><small>20波</small>
                   </button>
                   <button type="button" class="mode-chip" data-run-mode="frenzy" aria-checked="false">
                     <strong>无双狂潮</strong><small>爽局 +35%</small>
@@ -122,8 +156,11 @@
                   <button type="button" class="mode-chip" data-run-mode="master" aria-checked="false">
                     <strong>宗师修罗</strong><small>高难 +60%</small>
                   </button>
+                  <button type="button" class="mode-chip" data-run-mode="endless" aria-checked="false">
+                    <strong>无尽波次</strong><small>无限 +45%</small>
+                  </button>
                 </div>
-                <p id="run-mode-desc" class="character-lead">原汁原味 10 波竹林守卫，稳步构筑流派。</p>
+                <p id="run-mode-desc" class="character-lead">翠竹幽谷（日光竹院 · 灵气初涌）· 20 波守卫试炼，通关后可续战无尽！</p>
                 <div class="character-cards">
                   <button class="character-card is-selected" type="button" data-character="shanlan" aria-pressed="true">
                     <span class="character-role">近战 · 爆发</span>
@@ -198,6 +235,7 @@
                 <header class="pause-header">
                   <strong id="overlay-title">竹息凝神</strong>
                   <span id="overlay-copy">战斗与计时已暂停</span>
+                  <span id="pause-map-pill" class="pause-map-pill">翠竹幽谷 · 第 1/20 波</span>
                 </header>
                 <div class="pause-actions">
                   <button id="pause-continue" type="button">继续战斗 <kbd>ESC</kbd></button>
@@ -269,7 +307,7 @@
               <p id="result-record" class="result-record"></p>
               <p id="result-save-status" class="result-help" role="status"></p>
             </div>
-            <footer class="result-actions"><button id="result-retry" type="button">再战一局 <kbd>R</kbd></button><button id="result-dojo-btn" class="result-dojo-btn" type="button">前往武馆变强</button><button id="result-select" type="button">返回选人</button></footer>
+            <footer class="result-actions"><button id="result-endless-btn" class="result-endless-btn" type="button" hidden>⚡ 继续无尽波次（第 21 波起）</button><button id="result-retry" type="button">再战一局 <kbd>R</kbd></button><button id="result-dojo-btn" class="result-dojo-btn" type="button">前往武馆变强</button><button id="result-select" type="button">返回选人</button></footer>
           </section>
         </div>
 
@@ -455,7 +493,7 @@
           <span><small>神兵觉醒</small><strong id="evolution-name"></strong><em id="evolution-copy"></em></span>
         </div>
         <div id="boss-bar" class="boss-bar" hidden>
-          <div><b>腐竹巨灵</b><span id="boss-phase">盘根守势</span><strong id="boss-health">2400 / 2400</strong></div>
+          <div><b id="boss-name">腐竹巨灵</b><span id="boss-phase">盘根守势</span><strong id="boss-health">2400 / 2400</strong></div>
           <div class="boss-track"><i id="boss-trail" class="boss-trail" aria-hidden="true"></i><i id="boss-fill"></i></div>
         </div>
 
@@ -484,7 +522,8 @@
           </div>
 
           <div class="stats">
-            <span class="stat-wave"><svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15c3-4 6 4 9 0s6 4 9 0M3 9c3-4 6 4 9 0s6 4 9 0"/></svg>第 <b id="wave">1</b> 波</span>
+            <span id="hud-map-badge" class="stat-map" style="--map-accent: #4ade80"><i class="stat-map-dot" aria-hidden="true"></i><b id="hud-map-name">翠竹幽谷</b></span>
+            <span class="stat-wave"><svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15c3-4 6 4 9 0s6 4 9 0M3 9c3-4 6 4 9 0s6 4 9 0"/></svg><span id="wave-label">第 <b id="wave">1</b>/20 波</span></span>
             <span class="stat-timer"><svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10M7 21h10M8 3c0 5 4 7 4 9s-4 4-4 9M16 3c0 5-4 7-4 9s4 4 4 9"/></svg><b id="wave-time">00:50</b></span>
             <span><svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5 20 4l-.5 5.5L9 20l-5-5zM6 12l6 6"/></svg>击破 <b id="kills">0</b></span>
             <span class="stat-coin"><svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><rect x="9.5" y="9.5" width="5" height="5" rx="0.6"/></svg><b id="coins">0</b></span>

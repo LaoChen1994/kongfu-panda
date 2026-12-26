@@ -1,8 +1,17 @@
 import type { CharacterBaseStats, CharacterId } from '../content/characters.js'
 import type { EliteAffix, EnemyKind, injurySources } from '../content/enemies.js'
 import type { ItemId } from '../content/items.js'
+import type { BossVariant, MapId } from '../content/maps.js'
 import type { UpgradeId } from '../content/upgrades.js'
 import type { ShopProductId, WeaponId, SignatureWeaponId } from '../content/weapons.js'
+
+export type StageRunConfig = {
+  mapId: MapId
+  maxWaves: number
+  endless: boolean
+  enemyHpScale: number
+  enemySpeedScale: number
+}
 
 export type DamageSource = WeaponId | SignatureWeaponId | 'panda-roller' | 'thorn-fur' | 'panda-roll' | 'barbed-backplate' | 'army-breaker-token' | 'thunder-drum' | 'taiji-jade' | 'thunder-talisman' | 'weapon-evolution'
 
@@ -64,9 +73,11 @@ export type EnemyState = {
   chargeAngle?: number
   isMini?: boolean
   healCooldown?: number
+  bossVariant?: BossVariant
+  isMidBoss?: boolean
 }
 
-export type BossHazardState = { id: number; kind: 'root' | 'shockwave'; x: number; y: number; radius: number; life: number; duration: number; triggered: boolean }
+export type BossHazardState = { id: number; kind: 'root' | 'shockwave' | 'lightning' | 'magma'; x: number; y: number; radius: number; life: number; duration: number; triggered: boolean }
 
 export type PlayerProjectileState = { id: number; kind: 'leaf' | 'firecracker' | 'bolt' | 'thunder-firecracker' | 'pierce-bolt'; x: number; y: number; vx: number; vy: number; damage: number; critical: boolean; blastRadius: number; travel?: number; maxTravel?: number; pierces?: number; returning?: boolean; splitOnEnd?: boolean; hitIds?: number[] }
 
@@ -160,6 +171,8 @@ export type GameState = {
   propsBroken: number
   magnetBurstTimer: number
   effects: EffectState[]
+  /** Optional v3 multi-map / 20-wave / endless run config; omitted on legacy 2-arg createGameState calls for deterministic baseline compatibility */
+  stageConfig?: StageRunConfig
 }
 
 export type PlayerInput = { x: number; y: number; dash: boolean }
