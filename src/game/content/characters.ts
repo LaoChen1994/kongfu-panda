@@ -43,7 +43,6 @@ export const characters: Record<CharacterId, {
   weaponDescription: string
   weaponImage: string
   weaponId: SignatureWeaponId
-  animation: string
   baseStats: CharacterBaseStats
 }> = {
   shanlan: {
@@ -78,7 +77,7 @@ export const characters: Record<CharacterId, {
     },
     name: '山岚', role: '近战 · 爆发', description: '贴近敌群，用大范围横扫打出持续压制。',
     passive: '每第 4 次近战变为 180° 旋风，并恢复 1% 最大生命。', weakness: '攻击距离较短',
-    portrait: 'assets/characters/panda-wanderer.png', weaponName: '青竹杖', weaponDescription: '中距 90° 横扫', weaponImage: 'assets/weapons/bamboo-staff.png', weaponId: 'bamboo-staff', animation: 'panda',
+    portrait: 'assets/characters/panda-wanderer.png', weaponName: '青竹杖', weaponDescription: '中距 90° 横扫', weaponImage: 'assets/weapons/bamboo-staff.png', weaponId: 'bamboo-staff',
   },
   qingtuan: {
     baseStats: {
@@ -112,7 +111,7 @@ export const characters: Record<CharacterId, {
     },
     name: '青团', role: '远程 · 机动', description: '保持距离，用高速飞叶穿梭清场。',
     passive: '每第 6 次射击分裂为 3 枚各造成 45% 伤害的飞叶。', weakness: '生命较低',
-    portrait: 'assets/characters/qingtuan.png', weaponName: '飞叶镖', weaponDescription: '长距高速飞叶', weaponImage: 'assets/weapons/leaf-dart.png', weaponId: 'leaf-dart', animation: 'qingtuan',
+    portrait: 'assets/characters/qingtuan.png', weaponName: '飞叶镖', weaponDescription: '长距高速飞叶', weaponImage: 'assets/weapons/leaf-dart.png', weaponId: 'leaf-dart',
   },
   shimo: {
     baseStats: {
@@ -146,6 +145,6 @@ export const characters: Record<CharacterId, {
     },
     name: '石墨', role: '肉盾 · 反击', description: '顶住敌潮，用铁盾撞开近身威胁。',
     passive: '每 8 秒获得 8% 最大生命护盾，破盾时震开周围敌人。', weakness: '移动速度较慢',
-    portrait: 'assets/characters/shimo.png', weaponName: '铁竹盾', weaponDescription: '短距 72° 盾击', weaponImage: 'assets/weapons/iron-bamboo-shield.png', weaponId: 'iron-bamboo-shield', animation: 'shimo',
+    portrait: 'assets/characters/shimo.png', weaponName: '铁竹盾', weaponDescription: '短距 72° 盾击', weaponImage: 'assets/weapons/iron-bamboo-shield.png', weaponId: 'iron-bamboo-shield',
   },
 }

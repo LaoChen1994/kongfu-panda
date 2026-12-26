@@ -64,25 +64,20 @@ test('角色专属武器双向映射、进化宝物与物品堆叠约束有效',
   assert.equal(items['twin-bamboo'].maxStacks, 2)
 })
 
-test('内容配置的静态图片、角色与敌人动画目录真实存在', () => {
+test('内容配置的静态图片与 3D 战场核心资源真实存在', () => {
   const publicRoot = new URL('../../../public/', import.meta.url)
   for (const characterId of characterIds) {
     const character = characters[characterId]
     for (const path of [character.portrait, character.weaponImage]) {
       assert.ok(existsSync(new URL(path, publicRoot)), `缺少资源：${path}`)
     }
-    const animationPath = characterId === 'shanlan' ? 'panda-wanderer' : characterId
-    assert.equal(character.animation, characterId === 'shanlan' ? 'panda' : characterId)
-    for (const action of ['idle', 'run', 'attack']) {
-      const path = `assets/animations/${animationPath}/${action}/01.png`
-      assert.ok(existsSync(new URL(path, publicRoot)), `缺少动画：${path}`)
-    }
   }
-  for (const enemy of Object.values(enemyDefinitions)) {
-    for (const action of ['move', 'attack']) {
-      const path = `assets/animations/${enemy.animation}/${action}/01.png`
-      assert.ok(existsSync(new URL(path, publicRoot)), `缺少动画：${path}`)
-    }
+  for (const coreAsset of [
+    'assets/environments/bamboo-ground.png',
+    'assets/ui/title-bamboo-bg.png',
+    'assets/ui/rice-paper-texture.png',
+  ]) {
+    assert.ok(existsSync(new URL(coreAsset, publicRoot)), `缺少核心资源：${coreAsset}`)
   }
   for (const entry of [
     ...Object.values(items), ...Object.values(weapons), ...Object.values(signatureWeapons),

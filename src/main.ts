@@ -689,9 +689,9 @@ const buildStatFields = [
   { key: 'waveHealing', label: '额外波次恢复', scale: 100, unit: '%' },
 ] as const
 
-let activeBattle: BattleController2D | null = null
+let activeBattle: BattleController3D | null = null
 
-class BattleController2D {
+class BattleController3D {
   private state = createGameState(crypto.getRandomValues(new Uint32Array(1))[0], selectedCharacter)
   private renderer3d: BattleRenderer3D
   private rafId = 0
@@ -2469,7 +2469,7 @@ const launchBattleWithHero = (characterId: CharacterId): void => {
   if (weaponName) weaponName.textContent = t(character.weaponName)
   if (weaponCopy) weaponCopy.textContent = t(character.weaponDescription)
   requestAnimationFrame(() => {
-    new BattleController2D()
+    new BattleController3D()
   })
 }
 
