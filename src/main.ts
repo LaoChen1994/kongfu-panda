@@ -1,8 +1,9 @@
 import { t, locale, setLocale, resolveLocale, applyStaticTranslations } from './i18n.js'
 import './style.css'
-import { buyItem, chooseUpgrade, continueWave, createGameState, enterEndlessMode, getBambooWeaponCount, getWeaponGrowth, getShopPrice, isAnyBossWave, isFinalBossWave, isMidBossWave, openTreasureChest, refreshShop, refreshUpgrades, sellItem, sellWeapon, stepGame, toggleShopLock, triggerFeverShockwave } from './simulation.js'
+import { buyItem, chooseUpgrade, continueWave, createGameState, enterEndlessMode, getBambooWeaponCount, getWeaponGrowth, getShopPrice, isAnyBossWave, isFinalBossWave, isMidBossWave, openTreasureChest, refreshShop, refreshUpgrades, sellItem, sellWeapon, spawnTreasureGoblin, stepGame, toggleShopLock, triggerFeverShockwave } from './simulation.js'
 import { characters, type CharacterId } from './game/content/characters.js'
 import type { ChestOpenResult, ChestReward, DamageSource, GameState } from './game/simulation/state.js'
+import { HERO_ULTIMATES, evaluateSchoolSynergies, getProductSchools, weaponSchools } from './game/content/synergies.js'
 import { injurySources } from './game/content/enemies.js'
 import { items } from './game/content/items.js'
 import { getBossSpecByVariant, getMapDefinition, isMapId, maps, type MapId } from './game/content/maps.js'
@@ -74,6 +75,9 @@ const formatChestRewardSubtitle = (r: ChestReward): string => {
 }
 
 const damageSourceCrestSvg = (source: string): string => {
+  if (source === 'hero-ultimate') {
+    return '<span class="result-dmg-crest" style="color:#ffe278;background:rgba(76,48,12,0.92)" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2l2.6 6.2L21 9.5l-4.8 4.4 1.4 6.6L12 17.1 6.4 20.5l1.4-6.6L3 9.5l6.4-1.3z"/></svg></span>'
+  }
   if (source === 'thunder-talisman') {
     return '<span class="result-dmg-crest" style="color:#9beeff;background:rgba(16,42,68,0.88)" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 2L4.5 13.5h6.5l-1 8.5 9.5-12h-6.5z"/></svg></span>'
   }
@@ -211,6 +215,13 @@ const chestOverlay = document.querySelector<HTMLElement>('#chest-overlay')
 const rewardToastEl = document.querySelector<HTMLElement>('#reward-toast')
 const bountyCardEl = document.querySelector<HTMLElement>('#bounty-card')
 const comboHudEl = document.querySelector<HTMLElement>('#combo-hud')
+const ultHudBtn = document.querySelector<HTMLButtonElement>('#ult-hud-btn')
+const ultPctTextEl = document.querySelector<HTMLElement>('#ult-pct-text')
+const ultNameEl = document.querySelector<HTMLElement>('#ult-name')
+const radarLayerEl = document.querySelector<HTMLElement>('#radar-layer')
+const dodgeVignetteEl = document.querySelector<HTMLElement>('#dodge-vignette')
+const shopSynergyBarEl = document.querySelector<HTMLElement>('#shop-synergy-bar')
+const hudSynergyStripEl = document.querySelector<HTMLElement>('#hud-synergy-strip')
 const SIGNATURE_WEAPON_IDS = ['bamboo-staff', 'leaf-dart', 'iron-bamboo-shield'] as const
 const TOTAL_EVOLUTION_RECIPES = SIGNATURE_WEAPON_IDS.length + weaponIds.length
 let codexReturnFocusEl: HTMLElement | null = null
@@ -804,6 +815,10 @@ class BattleController3D {
   private paused = false
   private adTransition = false
   private dashQueued = false
+  private ultQueued = false
+  private perfectDodgeFlashTimer = 0
+  private hudSynergyKey = ''
+  private radarPool: HTMLElement[] = []
   private overlayMode = ''
   private lastAttackId = 0
   private lastPlayerProjectileId = 0
@@ -894,6 +909,7 @@ class BattleController3D {
     this.overlayMode = ''
     this.weaponHudMode = ''
     this.buildHudMode = ''
+    this.hudSynergyKey = ''
     this.onboardingMode = ''
     this.lastWaveHudKey = ''
     this.lastBossIntroKey = ''
@@ -1006,6 +1022,7 @@ class BattleController3D {
     this.resetMobileJoystick()
     this.heldKeys.clear()
     this.dashQueued = false
+    this.ultQueued = false
     if (rewardToastEl) rewardToastEl.hidden = true
     if (chestOverlay) chestOverlay.hidden = false
     this.renderChestCeremonyContent()
@@ -1068,6 +1085,7 @@ class BattleController3D {
           value: stats.damage[id] ?? 0,
         }
       }),
+      { source: 'hero-ultimate', name: t('宗师奥义'), value: stats.damage['hero-ultimate'] ?? 0 },
       { source: 'thunder-talisman', name: t('清屏天雷符'), value: stats.damage['thunder-talisman'] ?? 0 },
       { source: 'weapon-evolution', name: t('神兵觉醒特效'), value: stats.damage['weapon-evolution'] ?? 0 },
       { source: 'army-breaker-token', name: t(items['army-breaker-token'].name), image: items['army-breaker-token'].image, value: stats.damage['army-breaker-token'] ?? 0 },
@@ -1372,6 +1390,48 @@ class BattleController3D {
       this.momentum.maxCombo = 42
       this.momentum.bountiesCompleted = 6
     }
+    if (params.get('qa-ult') === '1') {
+      if (!this.state.v4) {
+        this.state.v4 = {
+          ultGauge: 100,
+          ultCooldown: 0,
+          ultActiveTimer: 0,
+          ultCasts: 0,
+          perfectDodgeTimer: 0,
+          perfectDodgeSlowmo: 0,
+          perfectDodgeCount: 0,
+          goblinSpawnedWave: 0,
+          goblinCoinTimer: 0,
+          goblinsSlain: 0,
+        }
+      } else {
+        this.state.v4.ultGauge = 100
+        this.state.v4.ultCooldown = 0
+      }
+    }
+    if (params.get('qa-goblin') === '1') {
+      spawnTreasureGoblin(this.state, { x: this.state.player.x + 170, y: this.state.player.y - 40 })
+      this.state.chests.push({
+        id: this.state.nextId++,
+        x: this.state.player.x - 580,
+        y: this.state.player.y,
+        life: 45,
+        age: 0,
+      })
+    }
+    if (params.get('qa-shop') === '1') {
+      this.state.wave = Math.max(this.state.wave, 3)
+      this.state.player.coins = Math.max(this.state.player.coins, 180)
+      this.state.weaponLevels['spinning-bamboo-blade'] = Math.max(1, this.state.weaponLevels['spinning-bamboo-blade'] ?? 0)
+      this.state.weaponLevels['iron-pot-gauntlets'] = Math.max(1, this.state.weaponLevels['iron-pot-gauntlets'] ?? 0)
+      if (!this.state.ownedItems.includes('iron-bracer')) this.state.ownedItems.push('iron-bracer')
+      if (this.state.characterId === 'shimo') {
+        this.state.weaponLevels['bamboo-crossbow-turret'] = Math.max(1, this.state.weaponLevels['bamboo-crossbow-turret'] ?? 0)
+      }
+      this.state.shopChoices = ['bamboo-crossbow-turret', 'mountain-stone', 'firecracker-launcher', 'thunder-drum']
+      this.state.pendingUpgrade = false
+      this.state.shopOpen = true
+    }
   }
 
   private setMobileShopTab = (tab: 'market' | 'summary' | 'inventory'): void => {
@@ -1417,6 +1477,7 @@ class BattleController3D {
     this.resetMobileJoystick()
     this.heldKeys.clear()
     this.dashQueued = false
+    this.ultQueued = false
     if (this.adTransition) return
     poki.setPlaying(false)
     if (this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
@@ -1437,6 +1498,7 @@ class BattleController3D {
     this.resetMobileJoystick()
     this.heldKeys.clear()
     this.dashQueued = false
+    this.ultQueued = false
     gameShell.inert = true
     platformWait.hidden = false
     const wasMuted = soundEngine.isMuted()
@@ -1510,6 +1572,19 @@ class BattleController3D {
       this.dashQueued = true
       if (onboardingStep === 1) this.setOnboardingStep(2)
     })
+    if (ultHudBtn) {
+      const queueUlt = (e: Event): void => {
+        e.preventDefault()
+        if (this.paused || this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
+        soundEngine.unlock()
+        this.ultQueued = true
+        ultHudBtn.blur()
+      }
+      ultHudBtn.addEventListener('pointerdown', queueUlt)
+      ultHudBtn.addEventListener('click', (e) => {
+        if ((e as MouseEvent).detail === 0) queueUlt(e)
+      })
+    }
     mobilePause.onclick = this.pauseBattle
     if (desktopPause) desktopPause.onclick = () => { desktopPause.blur(); this.pauseBattle() }
     window.addEventListener('blur', this.pauseBattle)
@@ -1526,10 +1601,15 @@ class BattleController3D {
       this.lastAttackId = 0
       this.lastPlayerProjectileId = 0
       this.dashQueued = false
+      this.ultQueued = false
+      this.perfectDodgeFlashTimer = 0
       this.paused = false
       this.overlayMode = ''
       this.weaponHudMode = ''
       this.buildHudMode = ''
+      this.hudSynergyKey = ''
+      if (dodgeVignetteEl) dodgeVignetteEl.classList.remove('is-active')
+      if (radarLayerEl) radarLayerEl.hidden = true
       this.lastWaveHudKey = ''
       this.lastBossIntroKey = ''
       this.resultShown = false
@@ -1628,6 +1708,10 @@ class BattleController3D {
         this.dashQueued = true
         if (onboardingStep === 1) this.setOnboardingStep(2)
       }
+      if ((event.code === 'KeyQ' || event.code === 'KeyE') && !(event.target instanceof HTMLInputElement) && !this.paused && !this.state.pendingUpgrade && !this.state.shopOpen) {
+        event.preventDefault()
+        this.ultQueued = true
+      }
       if (this.state.pendingUpgrade && ['Digit1', 'Digit2', 'Digit3'].includes(event.code)) {
         const choice = this.state.upgradeChoices[Number(event.code.slice(-1)) - 1]
         if (choice) { soundEngine.playShopLock(); chooseUpgrade(this.state, choice) }
@@ -1685,6 +1769,7 @@ class BattleController3D {
     cards.innerHTML = ''
     if (this.state.pendingUpgrade) {
       cards.hidden = false
+      if (shopSynergyBarEl) shopSynergyBarEl.hidden = true
       shopTabs.hidden = true
       shopLayout.hidden = true
       kicker.textContent = t('境界突破 · Lv.{0}', this.state.player.level)
@@ -1716,6 +1801,33 @@ class BattleController3D {
       cards.hidden = true
       shopTabs.hidden = false
       shopLayout.hidden = false
+      const schoolStatuses = evaluateSchoolSynergies(this.state)
+      const schoolStatusMap = new Map(schoolStatuses.map((s) => [s.id, s]))
+      if (shopSynergyBarEl) {
+        shopSynergyBarEl.hidden = false
+        shopSynergyBarEl.innerHTML = schoolStatuses.map((s) => {
+          const maxThreshold = weaponSchools[s.id].tiers[1].threshold
+          const tierLabel = s.activeTier === 2 ? t('满阶共鸣') : s.activeTier === 1 ? t('一阶激活') : t('未激活')
+          const bonusLine = s.activeBonus
+            ? `${t('已生效：')}${t(s.activeBonus.label)}`
+            : `${t('{0}件激活：', s.nextThreshold ?? 2)}${t(s.nextBonusLabel)}`
+          const nextLine = s.activeTier === 1
+            ? `<em class="school-next">${t('{0}件进阶：', s.nextThreshold ?? 3)}${t(s.nextBonusLabel)}</em>`
+            : ''
+          return `<div class="school-synergy-badge tier-${s.activeTier}" style="--school-accent:${s.accent}" title="${t(weaponSchools[s.id].description)}">
+            <span class="school-seal" aria-hidden="true">${t(s.badge)}</span>
+            <div class="school-meta">
+              <div class="school-head">
+                <strong>${t(s.name)}</strong>
+                <span class="school-count">${s.count}/${maxThreshold}</span>
+                <i class="school-tier-pill">${tierLabel}</i>
+              </div>
+              <small class="school-bonus">${bonusLine}</small>
+              ${nextLine}
+            </div>
+          </div>`
+        }).join('')
+      }
       this.setMobileShopTab(this.mobileShopTab)
       refreshUpgradeButton.hidden = true
       kicker.textContent = t('竹林补给 · 第 {0} 波结束', this.state.wave)
@@ -1775,9 +1887,21 @@ class BattleController3D {
         const buyButton = document.createElement('button')
         const lockButton = document.createElement('button')
         const locked = this.state.lockedShopIndices.includes(index)
+        const productSchools = getProductSchools(id)
+        const alreadyOwnedForSchool = signatureWeapon
+          ? true
+          : commonWeapon
+            ? weaponLevel > 0
+            : this.state.ownedItems.includes(id)
+        const schoolTagsHtml = productSchools.map((sid) => {
+          const spec = weaponSchools[sid]
+          const st = schoolStatusMap.get(sid)
+          const completesTier = !alreadyOwnedForSchool && Boolean(st && st.nextThreshold !== null && st.count + 1 >= st.nextThreshold)
+          return `<span class="school-tag${completesTier ? ' is-completing' : ''}" style="--school-accent:${spec.accent}" title="${t(spec.name)}${completesTier ? ` · ${t('购入即可激活羁绊！')}` : ''}">${t(spec.badge)}</span>`
+        }).join('')
         article.dataset.rarity = product.rarity
         article.classList.toggle('locked', locked)
-        article.innerHTML = `<kbd>${index + 1}</kbd><div class="shop-pedestal"><img src="${import.meta.env.BASE_URL}${product.image}" alt=""></div><small>${t(product.rarity)} · ${signatureWeapon ? maxLevel ? t('Lv.5 · 已满级') : t('专属武器 · Lv.{0} → Lv.{1}', weaponLevel, weaponLevel + 1) : commonWeapon ? t('武器 · {0}', weaponLevel >= 5 ? t('Lv.5 · 已满级') : weaponLevel > 0 ? `Lv.${weaponLevel} → Lv.${weaponLevel + 1}` : t('新武器 · Lv.1')) : t('宝物')}</small><strong>${t(product.name)}</strong><span>${t(product.description)}</span><em>${t(product.preview)}</em>`
+        article.innerHTML = `<kbd>${index + 1}</kbd><div class="shop-pedestal"><img src="${import.meta.env.BASE_URL}${product.image}" alt=""></div><small>${t(product.rarity)} · ${signatureWeapon ? maxLevel ? t('Lv.5 · 已满级') : t('专属武器 · Lv.{0} → Lv.{1}', weaponLevel, weaponLevel + 1) : commonWeapon ? t('武器 · {0}', weaponLevel >= 5 ? t('Lv.5 · 已满级') : weaponLevel > 0 ? `Lv.${weaponLevel} → Lv.${weaponLevel + 1}` : t('新武器 · Lv.1')) : t('宝物')}${schoolTagsHtml}</small><strong>${t(product.name)}</strong><span>${t(product.description)}</span><em>${t(product.preview)}</em>`
         if (commonWeapon || signatureWeapon) {
           article.querySelector('em')!.textContent = getWeaponDetails(this.state, id, true)
           article.querySelector('em')!.className = 'weapon-growth'
@@ -1888,11 +2012,12 @@ class BattleController3D {
     }
 
     if (battleActive) {
-      // Crunchy Hades-style Hitstop on crits + exhilarating Fever cadence boost!
+      // Crunchy Hades-style Hitstop on crits + Bullet-Time Slow-Mo on Perfect Dodge + Fever cadence boost!
+      const perfectDodgeSlowmo = (this.state.v4?.perfectDodgeSlowmo ?? 0) > 0 && !gameSettings.reducedMotion ? 0.28 : 1
       const hitstopScale = this.momentum.hitstopTimer > 0 && !gameSettings.reducedMotion ? 0.16 : 1
       const feverCadence = this.momentum.feverActive ? 1.2 : 1
-      const simDt = dt * hitstopScale * feverCadence
-      stepGame(this.state, { x: inputX, y: inputY, dash: this.dashQueued }, simDt)
+      const simDt = dt * Math.min(hitstopScale, perfectDodgeSlowmo) * feverCadence
+      stepGame(this.state, { x: inputX, y: inputY, dash: this.dashQueued, ult: this.ultQueued }, simDt)
 
       if ((this.state.pendingChests ?? 0) > 0 && !this.chestOpen && !this.state.pendingUpgrade && !this.state.shopOpen && !this.state.gameOver && !this.state.victory) {
         this.state.pendingChests -= 1
@@ -1996,6 +2121,8 @@ class BattleController3D {
       }
     }
     this.dashQueued = false
+    this.ultQueued = false
+    if (this.perfectDodgeFlashTimer > 0) this.perfectDodgeFlashTimer = Math.max(0, this.perfectDodgeFlashTimer - dt)
 
     const hpPctNow = Math.max(0, Math.min(100, (this.state.player.hp / this.state.player.maxHp) * 100))
     const lowHpNow = hpPctNow <= 30 && hpPctNow > 0 && !this.state.gameOver && !this.state.victory
@@ -2146,6 +2273,28 @@ class BattleController3D {
       } else if (effect.kind === 'hit' || effect.kind === 'projectile-hit' || effect.kind === 'firecracker-hit') {
         soundEngine.playHit(false, effect.kind !== 'hit')
         this.renderer3d.spawnBurst(effect.x, effect.y + 24, 'hit', 0.85)
+      } else if (effect.kind === 'ult-shanlan' || effect.kind === 'ult-qingtuan' || effect.kind === 'ult-shimo') {
+        const ultSpec = HERO_ULTIMATES[this.state.characterId]
+        this.renderer3d.spawnUltimateVfx(effect.x, effect.y, this.state.characterId)
+        this.renderer3d.triggerShake(0.68, 0.28)
+        soundEngine.playUltimate()
+        this.showWaveBanner(ultSpec.name, ultSpec.tagline, 'amber', 1.8)
+      } else if (effect.kind === 'perfect-dodge') {
+        this.perfectDodgeFlashTimer = 0.45
+        this.renderer3d.spawnPerfectDodgeVfx(effect.x, effect.y)
+        soundEngine.playPerfectDodge()
+        this.renderer3d.spawnDamageText(effect.x, effect.y - 26, t('✦ 绝境闪避！'), '#7ef9ff', '#072a36', 24, true, 'thunder')
+        pushRewardToast({ kicker: t('⚡ 灵步化险'), title: t('绝境闪避！'), sub: t('瞬时凝滞 · 奥义气劲大幅充能'), tone: 'jade' })
+      } else if (effect.kind === 'goblin-spawn') {
+        soundEngine.playGoblinSpawn()
+        this.showWaveBanner('聚宝灵鼠现身！', '背负满袋铜钱狂奔中，限时截杀必掉天机宝箱！', 'amber', 2.4)
+      } else if (effect.kind === 'goblin-kill') {
+        soundEngine.playGoblinKill()
+        this.renderer3d.triggerShake(0.42, 0.18)
+        this.renderer3d.spawnBurst(effect.x, effect.y, 'pickup-coin', 1.45)
+        pushRewardToast({ kicker: t('💰 奇遇截杀'), title: t('截杀聚宝灵鼠！'), sub: t('截杀聚宝灵鼠！铜钱雨与天机宝箱掉落！'), tone: 'gold' })
+      } else if (effect.kind === 'goblin-escape') {
+        pushRewardToast({ kicker: t('💨 灵鼠遁走'), title: t('聚宝灵鼠溜走了'), sub: t('下次趁它携宝狂奔时集中火力截杀'), tone: 'violet' })
       } else if (effect.kind === 'kill') {
         soundEngine.playKill()
         this.renderer3d.spawnBurst(effect.x, effect.y, 'kill', 1.1)
@@ -2372,9 +2521,83 @@ class BattleController3D {
     mobileDash.querySelector<HTMLElement>('small')!.textContent = this.state.player.dashCooldown === 0 ? t('就绪') : `${this.state.player.dashCooldown.toFixed(1)}s`
 
     const hurtVignette = document.querySelector<HTMLElement>('#hurt-vignette')
+    const dodgeFlashActive = battleActive && ((this.state.v4?.perfectDodgeSlowmo ?? 0) > 0 || this.perfectDodgeFlashTimer > 0)
+    if (dodgeVignetteEl) {
+      dodgeVignetteEl.classList.toggle('is-active', dodgeFlashActive)
+    }
     if (hurtVignette) {
       hurtVignette.classList.toggle('active', this.state.effects.some((e) => e.kind === 'player-hit'))
       hurtVignette.classList.toggle('low-hp', hpPct <= 30 && hpPct > 0 && !this.state.gameOver && !this.state.victory)
+      hurtVignette.classList.toggle('perfect-dodge', dodgeFlashActive)
+    }
+
+    // Sync Active Ultimate Orb (#ult-hud-btn)
+    if (ultHudBtn) {
+      const ultSpec = HERO_ULTIMATES[this.state.characterId]
+      const ultGauge = Math.max(0, Math.min(100, this.state.v4?.ultGauge ?? 0))
+      const ultReady = ultGauge >= 100 && (this.state.v4?.ultCooldown ?? 0) <= 0
+      ultHudBtn.hidden = this.state.gameOver || this.state.victory
+      ultHudBtn.style.setProperty('--ult-pct', `${ultGauge.toFixed(1)}%`)
+      ultHudBtn.style.setProperty('--ult-accent', ultSpec.accent)
+      ultHudBtn.classList.toggle('is-ready', ultReady)
+      ultHudBtn.classList.toggle('is-active', (this.state.v4?.ultActiveTimer ?? 0) > 0)
+      ultHudBtn.title = `${t(ultSpec.name)} · ${t(ultSpec.tagline)}`
+      ultHudBtn.setAttribute('aria-label', `${t(ultSpec.name)} ${ultReady ? t('奥义就绪') : `${Math.floor(ultGauge)}%`}`)
+      if (ultNameEl) {
+        const nameTxt = t(ultSpec.name)
+        if (ultNameEl.textContent !== nameTxt) ultNameEl.textContent = nameTxt
+      }
+      if (ultPctTextEl) {
+        const pctTxt = ultReady ? t('奥义就绪') : `${Math.floor(ultGauge)}%`
+        if (ultPctTextEl.textContent !== pctTxt) ultPctTextEl.textContent = pctTxt
+      }
+    }
+
+    // Sync Compact HUD Active School Synergy Strip (#hud-synergy-strip)
+    if (hudSynergyStripEl) {
+      const synKey = `${locale}-${weaponHudMode}-${this.state.ownedItems.join('-')}`
+      if (synKey !== this.hudSynergyKey) {
+        this.hudSynergyKey = synKey
+        const activeSchools = evaluateSchoolSynergies(this.state).filter((s) => s.activeTier > 0)
+        hudSynergyStripEl.hidden = activeSchools.length === 0
+        hudSynergyStripEl.innerHTML = activeSchools.map((s) => (
+          `<span class="hud-synergy-pill tier-${s.activeTier}" style="--school-accent:${s.accent}" title="${t(s.name)} (${s.count}) · ${t(s.activeBonus?.label ?? '')}"><i>${t(s.badge)}</i><b>${t(s.name)}</b><em>${s.activeTier === 2 ? 'II' : 'I'}</em></span>`
+        )).join('')
+      }
+    }
+
+    // Sync Off-Screen Directional Radar Layer (#radar-layer)
+    if (radarLayerEl) {
+      const showRadar = battleActive && !this.paused && !this.chestOpen && !this.state.shopOpen && !this.state.pendingUpgrade && !this.state.gameOver && !this.state.victory
+      radarLayerEl.hidden = !showRadar
+      if (showRadar) {
+        const indicators = this.renderer3d.getOffscreenIndicators(this.state)
+        while (this.radarPool.length < indicators.length) {
+          const node = document.createElement('div')
+          node.className = 'radar-indicator'
+          node.innerHTML = '<span class="radar-arrow" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 2.5L13 8L3 13.5L5.6 8Z"/></svg></span><b class="radar-label"></b>'
+          radarLayerEl.append(node)
+          this.radarPool.push(node)
+        }
+        for (let i = 0; i < this.radarPool.length; i += 1) {
+          const node = this.radarPool[i]
+          if (i < indicators.length) {
+            const ind = indicators[i]
+            node.hidden = false
+            node.className = `radar-indicator is-${ind.kind}`
+            node.style.left = `${Math.round(ind.screenX)}px`
+            node.style.top = `${Math.round(ind.screenY)}px`
+            node.style.setProperty('--radar-angle', `${ind.angleRad.toFixed(4)}rad`)
+            const lbl = node.querySelector<HTMLElement>('.radar-label')
+            const txt = t(ind.label)
+            if (lbl && lbl.textContent !== txt) lbl.textContent = txt
+          } else {
+            node.hidden = true
+          }
+        }
+      } else {
+        for (const node of this.radarPool) node.hidden = true
+      }
     }
 
     const buildHudMode = `${weaponHudMode}-${this.state.chosenUpgrades.join('-')}-${this.state.ownedItems.join('-')}`
@@ -2612,6 +2835,7 @@ class BattleController3D {
         this.lastBossIntroKey = ''
         this.heldKeys.clear()
         this.dashQueued = false
+        this.ultQueued = false
         soundEngine.unlock()
         soundEngine.playEvolution()
         this.renderChoiceOverlay()
@@ -2723,6 +2947,10 @@ const launchBattleWithHero = (characterId: CharacterId): void => {
   if (weaponImage) weaponImage.src = `${import.meta.env.BASE_URL}${character.weaponImage}`
   if (weaponName) weaponName.textContent = t(character.weaponName)
   if (weaponCopy) weaponCopy.textContent = t(character.weaponDescription)
+  const initUlt = HERO_ULTIMATES[characterId]
+  if (ultHudBtn) ultHudBtn.style.setProperty('--ult-accent', initUlt.accent)
+  if (ultNameEl) ultNameEl.textContent = t(initUlt.name)
+  if (ultPctTextEl) ultPctTextEl.textContent = '0%'
   requestAnimationFrame(() => {
     new BattleController3D()
   })

@@ -929,6 +929,64 @@ export class SoundEngine {
     this.spawnTone(ctx, this.sfxBus, now, 'sine', 74, 42, 0.14, 0.135, 160)
     this.spawnTone(ctx, this.sfxBus, now + 0.19, 'sine', 64, 36, 0.17, 0.098, 150)
   }
+
+  public playUltimate(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'ultimate', 350, 9)) return
+
+    const now = ctx.currentTime
+    // 浑厚古锣轰鸣 + 破风气浪 + 上扬黄金五声和弦
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 130.81, 126.0, 1.25, 0.24, 900)
+    this.spawnTone(ctx, this.sfxBus, now, 'triangle', 261.63, 257.0, 1.0, 0.11, 1800)
+    this.spawnTone(ctx, this.sfxBus, now + 0.015, 'sine', 392.0, 386.0, 0.9, 0.075, 2400)
+    this.spawnNoise(ctx, this.sfxBus, now, 0.24, 'bandpass', 1600, 380, 1.3, 0.14)
+    const sweep = [523.25, 659.25, 783.99, 1046.5, 1318.51] as const
+    sweep.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + 0.03 + index * 0.042, 'triangle', freq, freq * 1.006, 0.55, 0.08, 3800)
+    })
+  }
+
+  public playPerfectDodge(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'perfect-dodge', 180, 5)) return
+
+    const now = ctx.currentTime
+    // 凝时破招：清冽时滞风掠 + 晶玉高泛音鸣响
+    this.spawnNoise(ctx, this.sfxBus, now, 0.16, 'bandpass', 2200, 540, 2.0, 0.1)
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 329.63, 164.81, 0.18, 0.09, 900)
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 1046.5, 1046.5, 0.28, 0.085, 4200)
+    this.spawnTone(ctx, this.sfxBus, now + 0.025, 'triangle', 1567.98, 1558.0, 0.3, 0.06, 4600)
+    this.spawnTone(ctx, this.sfxBus, now + 0.055, 'sine', 2093.0, 2075.0, 0.34, 0.045, 5200)
+  }
+
+  public playGoblinSpawn(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'goblin-spawn', 240, 6)) return
+
+    const now = ctx.currentTime
+    // 聚宝灵鼠现身：灵动欢快的铜钱五声快速琶音
+    const twinkle = [783.99, 1046.5, 1174.66, 1318.51, 1567.98, 2093.0] as const
+    twinkle.forEach((freq, index) => {
+      const type: OscillatorType = index % 2 === 0 ? 'sine' : 'triangle'
+      this.spawnTone(ctx, this.sfxBus, now + index * 0.036, type, freq, freq * 1.01, 0.16 + index * 0.012, 0.062, 4600)
+    })
+  }
+
+  public playGoblinKill(): void {
+    const ctx = this.readySfxContext()
+    if (!ctx || !this.canPlay(ctx, 'goblin-kill', 260, 8)) return
+
+    const now = ctx.currentTime
+    // 击破聚宝灵鼠：清脆铜钱雨 + 祥瑞翠玉三和弦
+    const shower = [1318.51, 1567.98, 1760.0, 2093.0, 2637.02] as const
+    shower.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + index * 0.038, 'sine', freq, freq * 0.992, 0.22, 0.06, 5200)
+    })
+    const jadeTriad = [523.25, 783.99, 1046.5] as const
+    jadeTriad.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + 0.06 + index * 0.032, 'triangle', freq, freq * 1.004, 0.46, 0.075, 3600)
+    })
+  }
 }
 
 export const soundEngine = new SoundEngine()

@@ -13,7 +13,20 @@ export type StageRunConfig = {
   enemySpeedScale: number
 }
 
-export type DamageSource = WeaponId | SignatureWeaponId | 'panda-roller' | 'thorn-fur' | 'panda-roll' | 'barbed-backplate' | 'army-breaker-token' | 'thunder-drum' | 'taiji-jade' | 'thunder-talisman' | 'weapon-evolution'
+export type DamageSource = WeaponId | SignatureWeaponId | 'panda-roller' | 'thorn-fur' | 'panda-roll' | 'barbed-backplate' | 'army-breaker-token' | 'thunder-drum' | 'taiji-jade' | 'thunder-talisman' | 'weapon-evolution' | 'hero-ultimate'
+
+export type V4CombatState = {
+  ultGauge: number
+  ultCooldown: number
+  ultActiveTimer: number
+  ultCasts: number
+  perfectDodgeTimer: number
+  perfectDodgeSlowmo: number
+  perfectDodgeCount: number
+  goblinSpawnedWave: number
+  goblinCoinTimer: number
+  goblinsSlain: number
+}
 
 export type RunStats = {
   initialSeed: number
@@ -75,6 +88,7 @@ export type EnemyState = {
   healCooldown?: number
   bossVariant?: BossVariant
   isMidBoss?: boolean
+  escapeTimer?: number
 }
 
 export type BossHazardState = { id: number; kind: 'root' | 'shockwave' | 'lightning' | 'magma'; x: number; y: number; radius: number; life: number; duration: number; triggered: boolean }
@@ -103,7 +117,7 @@ export type ChestOpenResult = { tier: 1 | 3 | 5; tierLabel: string; rewards: Che
 
 export type EvolutionEvent = { id: number; weaponId: WeaponId | SignatureWeaponId; name: string; description: string; image: string }
 
-export type EffectState = { id: number; kind: 'hit' | 'crit' | 'projectile-hit' | 'projectile-crit' | 'firecracker-hit' | 'firecracker-crit' | 'firecracker-blast' | 'kill' | 'player-hit' | 'dash-burst' | 'shield-break' | 'last-stand' | 'enemy-shot' | 'boss-summon' | 'armor-block' | 'army-blast' | 'chain-lightning' | 'taiji-wave' | 'thunder-smite' | 'prop-break' | 'weapon-evolve' | 'heal-pulse' | 'poison-boom' | 'enemy-split' | 'chest-drop' | 'evolved-crit' | 'magnet-burst'; x: number; y: number; value: number; life: number; angle: number }
+export type EffectState = { id: number; kind: 'hit' | 'crit' | 'projectile-hit' | 'projectile-crit' | 'firecracker-hit' | 'firecracker-crit' | 'firecracker-blast' | 'kill' | 'player-hit' | 'dash-burst' | 'shield-break' | 'last-stand' | 'enemy-shot' | 'boss-summon' | 'armor-block' | 'army-blast' | 'chain-lightning' | 'taiji-wave' | 'thunder-smite' | 'prop-break' | 'weapon-evolve' | 'heal-pulse' | 'poison-boom' | 'enemy-split' | 'chest-drop' | 'evolved-crit' | 'magnet-burst' | 'perfect-dodge' | 'ult-shanlan' | 'ult-qingtuan' | 'ult-shimo' | 'goblin-spawn' | 'goblin-escape' | 'goblin-kill'; x: number; y: number; value: number; life: number; angle: number }
 
 export type GameState = {
   characterId: CharacterId
@@ -173,6 +187,8 @@ export type GameState = {
   effects: EffectState[]
   /** Optional v3 multi-map / 20-wave / endless run config; omitted on legacy 2-arg createGameState calls for deterministic baseline compatibility */
   stageConfig?: StageRunConfig
+  /** Optional v4 active ultimate, perfect dodge & treasure goblin state; attached only in stageConfig runs */
+  v4?: V4CombatState
 }
 
-export type PlayerInput = { x: number; y: number; dash: boolean }
+export type PlayerInput = { x: number; y: number; dash: boolean; ult?: boolean }
