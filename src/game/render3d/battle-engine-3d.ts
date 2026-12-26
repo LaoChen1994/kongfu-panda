@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { locale, t } from '../../i18n.js'
 import type { CharacterId } from '../content/characters.js'
 import { eliteAffixLabels, type EliteAffix } from '../content/enemies.js'
-import type { MapId } from '../content/maps.js'
+import type { BossVariant, MapId } from '../content/maps.js'
 import type { GameState, PlayerProjectileState } from '../simulation/state.js'
 import {
   buildMagnetDrop3D,
@@ -146,9 +146,22 @@ interface ZoneEntry {
   root: THREE.Group
   mainMat: THREE.MeshBasicMaterial
   spinMesh?: THREE.Object3D
+  innerSpin?: THREE.Object3D
   ringMat?: THREE.MeshBasicMaterial
+  extraMats: THREE.MeshBasicMaterial[]
+  flames: Array<{ mesh: THREE.Object3D; baseY: number; phase: number; speed: number; scaleY: number }>
+  spikes?: THREE.Object3D
+  age: number
+  emberTimer: number
   kind: string
   evolved: boolean
+}
+
+interface EnemyZoneEntry {
+  root: THREE.Group
+  poolMat: THREE.MeshBasicMaterial
+  ringMat: THREE.MeshBasicMaterial
+  spinMesh: THREE.Object3D
 }
 
 const COMBO_TIER_COLORS: readonly number[] = [0x72f59e, 0x5ce8f5, 0xffd84d, 0xff8838, 0xe080ff]
@@ -167,6 +180,298 @@ const AFFIX_PILL_STYLE: Record<EliteAffix, { color: string; border: string; bg: 
 const MAX_GROUND_FISSURES = 16
 const MAX_BLADE_ARC_SEGMENTS = 5
 
+const BOSS_AURA_PALETTES: Record<BossVariant, readonly number[]> = {
+  'bamboo-giant': [0x8e38f5, 0xc268ff, 0x561a8c, 0xdf9cff],
+  'abyss-fox': [0x5cf5ff, 0xa864ff, 0xd8fcff, 0x7a42f0],
+  'asura-bull': [0xff4518, 0xff8e24, 0xffd44a, 0xd41a14],
+  'thunder-sovereign': [0x58e6ff, 0xe4fcff, 0xffe478, 0x389aff],
+}
+
+let cachedSacredHaloTex: THREE.CanvasTexture | null = null
+let cachedFirePoolTex: THREE.CanvasTexture | null = null
+let cachedCometTrailTex: THREE.CanvasTexture | null = null
+
+/** 256x256 Crafted Wuxia Sacred Jade-Gold Halo Ring with Cloud-Scroll / Lotus Filigree */
+function getSacredHaloTexture(): THREE.CanvasTexture {
+  if (cachedSacredHaloTex) return cachedSacredHaloTex
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')!
+  const cx = 128
+  const cy = 128
+  ctx.clearRect(0, 0, 256, 256)
+
+  // Soft outer radial aura halo
+  const halo = ctx.createRadialGradient(cx, cy, 78, cx, cy, 124)
+  halo.addColorStop(0, 'rgba(255, 245, 200, 0)')
+  halo.addColorStop(0.35, 'rgba(255, 240, 175, 0.34)')
+  halo.addColorStop(0.56, 'rgba(255, 250, 224, 0.82)')
+  halo.addColorStop(0.72, 'rgba(255, 225, 130, 0.28)')
+  halo.addColorStop(1, 'rgba(255, 225, 130, 0)')
+  ctx.fillStyle = halo
+  ctx.beginPath()
+  ctx.arc(cx, cy, 124, 0, Math.PI * 2)
+  ctx.fill()
+
+  // Carved double outer filigree ring
+  ctx.strokeStyle = 'rgba(255, 248, 212, 0.94)'
+  ctx.lineWidth = 4.5
+  ctx.beginPath()
+  ctx.arc(cx, cy, 108, 0, Math.PI * 2)
+  ctx.stroke()
+
+  ctx.strokeStyle = 'rgba(255, 232, 148, 0.72)'
+  ctx.lineWidth = 2.2
+  ctx.beginPath()
+  ctx.arc(cx, cy, 97, 0, Math.PI * 2)
+  ctx.stroke()
+
+  // 8 sculpted lotus petal crest arcs + cardinal diamond nodes
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.rotate(a)
+
+    // Delicate cloud-scroll petal arc between rings
+    ctx.strokeStyle = 'rgba(255, 252, 228, 0.85)'
+    ctx.lineWidth = 2.4
+    ctx.beginPath()
+    ctx.arc(0, -103, 14, Math.PI * 0.16, Math.PI * 0.84)
+    ctx.stroke()
+
+    // Cardinal / intercardinal diamond jewel
+    ctx.fillStyle = i % 2 === 0 ? '#ffffff' : 'rgba(255, 242, 186, 0.88)'
+    const s = i % 2 === 0 ? 6.5 : 4.2
+    ctx.beginPath()
+    ctx.moveTo(0, -108 - s)
+    ctx.lineTo(s * 0.7, -108)
+    ctx.lineTo(0, -108 + s)
+    ctx.lineTo(-s * 0.7, -108)
+    ctx.closePath()
+    ctx.fill()
+    ctx.restore()
+  }
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  cachedSacredHaloTex = tex
+  return tex
+}
+
+/** 256x256 Swirling Painted Fiery Cauldron Rune Pool Texture (ZERO plain flat circles!) */
+function getFirePoolTexture(): THREE.CanvasTexture {
+  if (cachedFirePoolTex) return cachedFirePoolTex
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')!
+  const cx = 128
+  const cy = 128
+  ctx.clearRect(0, 0, 256, 256)
+
+  // Soft swirling ember bed fading cleanly before edge
+  const bed = ctx.createRadialGradient(cx, cy, 6, cx, cy, 120)
+  bed.addColorStop(0, 'rgba(255, 248, 210, 0.92)')
+  bed.addColorStop(0.28, 'rgba(255, 200, 110, 0.68)')
+  bed.addColorStop(0.62, 'rgba(255, 130, 56, 0.36)')
+  bed.addColorStop(0.84, 'rgba(255, 96, 32, 0.18)')
+  bed.addColorStop(1, 'rgba(255, 80, 20, 0)')
+  ctx.fillStyle = bed
+  ctx.beginPath()
+  ctx.arc(cx, cy, 120, 0, Math.PI * 2)
+  ctx.fill()
+
+  // 6 calligraphic swirling flame spiral arms
+  ctx.lineCap = 'round'
+  for (let i = 0; i < 6; i += 1) {
+    const baseA = (i / 6) * Math.PI * 2
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(255, 248, 204, 0.84)' : 'rgba(255, 216, 126, 0.66)'
+    ctx.lineWidth = i % 2 === 0 ? 5.5 : 3.8
+    ctx.beginPath()
+    for (let s = 0; s <= 18; s += 1) {
+      const u = s / 18
+      const r = 16 + u * 94
+      const a = baseA + u * 1.45
+      const x = cx + Math.cos(a) * r
+      const y = cy + Math.sin(a) * r
+      if (s === 0) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    }
+    ctx.stroke()
+  }
+
+  // Painted fiery outer rune ring & 12 flame-tick glyphs
+  ctx.strokeStyle = 'rgba(255, 240, 178, 0.88)'
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.arc(cx, cy, 108, 0, Math.PI * 2)
+  ctx.stroke()
+
+  ctx.strokeStyle = 'rgba(255, 224, 140, 0.56)'
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.arc(cx, cy, 94, 0, Math.PI * 2)
+  ctx.stroke()
+
+  for (let i = 0; i < 12; i += 1) {
+    const a = (i / 12) * Math.PI * 2
+    ctx.strokeStyle = 'rgba(255, 250, 215, 0.82)'
+    ctx.lineWidth = 2.6
+    ctx.beginPath()
+    ctx.moveTo(cx + Math.cos(a) * 94, cy + Math.sin(a) * 94)
+    ctx.lineTo(cx + Math.cos(a + 0.08) * 108, cy + Math.sin(a + 0.08) * 108)
+    ctx.stroke()
+  }
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  cachedFirePoolTex = tex
+  return tex
+}
+
+/** 128x256 Tapered Luminous Comet-Tail Ribbon Texture for Leaf-Kunai & Crossbow Quarrels */
+function getCometTrailTexture(): THREE.CanvasTexture {
+  if (cachedCometTrailTex) return cachedCometTrailTex
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')!
+  ctx.clearRect(0, 0, 128, 256)
+
+  // Vertical gradient: y=0 (top / head) bright -> y=256 (tail) feathered to 0
+  const grad = ctx.createLinearGradient(0, 0, 0, 256)
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.96)')
+  grad.addColorStop(0.22, 'rgba(255, 255, 255, 0.72)')
+  grad.addColorStop(0.62, 'rgba(255, 255, 255, 0.24)')
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, 128, 256)
+
+  // Horizontal radial feather (razor bright spine center fading smoothly to edges)
+  const hMask = ctx.createLinearGradient(0, 0, 128, 0)
+  hMask.addColorStop(0, 'rgba(0, 0, 0, 0)')
+  hMask.addColorStop(0.28, 'rgba(255, 255, 255, 0.42)')
+  hMask.addColorStop(0.5, 'rgba(255, 255, 255, 1)')
+  hMask.addColorStop(0.72, 'rgba(255, 255, 255, 0.42)')
+  hMask.addColorStop(1, 'rgba(0, 0, 0, 0)')
+  ctx.globalCompositeOperation = 'destination-in'
+  ctx.fillStyle = hMask
+  ctx.fillRect(0, 0, 128, 256)
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  cachedCometTrailTex = tex
+  return tex
+}
+
+/**
+ * Sculpted 3D Curved Wuxia Crescent Scimitar Blade (`ExtrudeGeometry` with crisp bevel)
+ * Oriented flat in XZ plane with hilt at z = -0.35*s and razor curved tip sweeping forward to +Z!
+ */
+function createCrescentBladeGeometry(scale = 1): THREE.BufferGeometry {
+  const s = scale
+  const shape = new THREE.Shape()
+  // Start at hilt tang base
+  shape.moveTo(-0.04 * s, -0.22 * s)
+  // Sweeping convex razor cutting edge curving boldly outward then tapering to a sharp point
+  shape.bezierCurveTo(0.26 * s, 0.08 * s, 0.34 * s, 0.62 * s, 0.06 * s, 1.18 * s)
+  // Sharp inner crescent hook tip
+  shape.bezierCurveTo(-0.02 * s, 1.06 * s, 0.06 * s, 0.62 * s, -0.09 * s, 0.14 * s)
+  shape.lineTo(-0.09 * s, -0.22 * s)
+  shape.closePath()
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.048 * s,
+    bevelEnabled: true,
+    bevelThickness: 0.022 * s,
+    bevelSize: 0.024 * s,
+    bevelSegments: 2,
+    curveSegments: 16,
+  })
+  // Center extrusion thickness and lay flat in XZ plane (+Y shape -> +Z forward)
+  geo.translate(0, 0, -0.024 * s)
+  geo.rotateX(Math.PI / 2)
+  geo.computeVertexNormals()
+  return geo
+}
+
+/** Glowing razor outer edge strip hugging the convex cutting curve of the Crescent Scimitar */
+function createCrescentEdgeGeometry(scale = 1): THREE.BufferGeometry {
+  const s = scale
+  const curve = new THREE.CubicBezierCurve3(
+    new THREE.Vector3(0.01 * s, 0, -0.16 * s),
+    new THREE.Vector3(0.29 * s, 0, 0.1 * s),
+    new THREE.Vector3(0.37 * s, 0, 0.64 * s),
+    new THREE.Vector3(0.07 * s, 0, 1.21 * s),
+  )
+  return new THREE.TubeGeometry(curve, 18, 0.026 * s, 6, false)
+}
+
+/** Faceted 3D Crystalline Diamond-Ridge Leaf-Kunai Geometry (tip pointing +Z, flat-faceted sparkle!) */
+function createLeafKunaiGeometry(scale = 1): THREE.BufferGeometry {
+  const s = scale
+  // 6 sculpted vertices: front tip, back tang, left/right bevel edges, top/bottom diamond spine ridges
+  const tip: [number, number, number] = [0, 0, 0.72 * s]
+  const tang: [number, number, number] = [0, 0, -0.34 * s]
+  const left: [number, number, number] = [-0.24 * s, 0, 0.04 * s]
+  const right: [number, number, number] = [0.24 * s, 0, 0.04 * s]
+  const top: [number, number, number] = [0, 0.11 * s, 0.1 * s]
+  const bot: [number, number, number] = [0, -0.11 * s, 0.1 * s]
+
+  const tris: Array<[number, number, number]> = [
+    // Upper 4 diamond crystal facets
+    top, tip, left,
+    top, right, tip,
+    top, left, tang,
+    top, tang, right,
+    // Lower 4 diamond crystal facets
+    bot, left, tip,
+    bot, tip, right,
+    bot, tang, left,
+    bot, right, tang,
+  ]
+  const pos = new Float32Array(tris.length * 3)
+  for (let i = 0; i < tris.length; i += 1) {
+    pos[i * 3] = tris[i][0]
+    pos[i * 3 + 1] = tris[i][1]
+    pos[i * 3 + 2] = tris[i][2]
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  geo.computeVertexNormals()
+  return geo
+}
+
+/** Sculpted organic 3D curved flame tongue geometry for Wine Gourd / Immortal Fire Cauldron zones */
+function createFlameTongueGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.24, 0.12),
+    new THREE.Vector2(0.28, 0.34),
+    new THREE.Vector2(0.21, 0.62),
+    new THREE.Vector2(0.11, 0.88),
+    new THREE.Vector2(0.0, 1.15),
+  ]
+  const geo = new THREE.LatheGeometry(pts, 7)
+  // Organic S-curve wuxia flame curl
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute
+  for (let i = 0; i < pos.count; i += 1) {
+    const y = pos.getY(i)
+    const sway = Math.sin(y * 4.2) * 0.11 * y
+    const twist = Math.cos(y * 3.4) * 0.07 * y
+    pos.setX(i, pos.getX(i) + sway)
+    pos.setZ(i, pos.getZ(i) + twist)
+  }
+  pos.needsUpdate = true
+  geo.computeVertexNormals()
+  return geo
+}
+
 function lerpAngle(current: number, target: number, alpha: number): number {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI
   if (diff < -Math.PI) diff += Math.PI * 2
@@ -178,7 +483,13 @@ function lerpAngle(current: number, target: number, alpha: number): number {
  * (u = 0..1 along sweep arc, v = 0..1 inner-to-outer edge) so the slash texture
  * feathers cleanly at both ends without hard RingGeometry pizza-slice edges!
  */
-function createSlashArcGeometry(innerR: number, outerR: number, arcSpan: number, segments = 28): THREE.BufferGeometry {
+function createSlashArcGeometry(
+  innerR: number,
+  outerR: number,
+  arcSpan: number,
+  segments = 28,
+  liftHeight = 0.28,
+): THREE.BufferGeometry {
   const positions: number[] = []
   const uvs: number[] = []
   const indices: number[] = []
@@ -188,12 +499,12 @@ function createSlashArcGeometry(innerR: number, outerR: number, arcSpan: number,
     const theta = startAngle + u * arcSpan
     const cos = Math.cos(theta)
     const sin = Math.sin(theta)
-    // Taper inner & outer radius smoothly near tail & tip + subtle upward blade curl
+    // Taper inner & outer radius smoothly near tail & tip + sculpted upward blade wave curl
     const taper = Math.sin(u * Math.PI)
-    const rIn = innerR + (outerR - innerR) * (1 - taper) * 0.35
-    const rOut = outerR * (0.86 + 0.14 * Math.pow(taper, 0.55))
-    const lift = Math.sin(u * Math.PI) * 0.22
-    positions.push(cos * rIn, lift * 0.3, -sin * rIn)
+    const rIn = innerR + (outerR - innerR) * (1 - taper) * 0.36
+    const rOut = outerR * (0.85 + 0.15 * Math.pow(taper, 0.52))
+    const lift = Math.sin(u * Math.PI) * liftHeight
+    positions.push(cos * rIn, lift * 0.28, -sin * rIn)
     uvs.push(u, 0)
     positions.push(cos * rOut, lift, -sin * rOut)
     uvs.push(u, 1)
@@ -227,6 +538,9 @@ export class BattleRenderer3D {
   private readonly fissureTex: THREE.CanvasTexture
   private readonly baguaTex: THREE.CanvasTexture
   private readonly chargeChevronTex: THREE.CanvasTexture
+  private readonly sacredHaloTex: THREE.CanvasTexture
+  private readonly firePoolTex: THREE.CanvasTexture
+  private readonly cometTrailTex: THREE.CanvasTexture
 
   private heroRig: HeroRig
   private heroYaw = 0
@@ -237,16 +551,30 @@ export class BattleRenderer3D {
   private heroAttackYaw = 0
   private heroRingGroup: THREE.Group
   private heroRingMat: THREE.MeshBasicMaterial
-  private heroShieldBubble: THREE.Mesh
+  private heroRingColor = 0xf0be54
+  private heroOuterHaloMesh: THREE.Mesh
+  private heroOuterTorusMat: THREE.MeshBasicMaterial
+  private heroBaguaMesh: THREE.Mesh
+  private heroBaguaMat: THREE.MeshBasicMaterial
+  private heroPointerGroup: THREE.Group
+  private heroCompassCrystal: THREE.Group
+  private heroShieldGroup: THREE.Group
+  private heroShieldShellMat: THREE.MeshStandardMaterial
+  private heroShieldWireMat: THREE.LineBasicMaterial
+  private heroShieldRuneRing: THREE.Group
+  private heroShieldTiltRing: THREE.Mesh
   private heroFeverAura: THREE.Group
-  private feverOuterRing: THREE.Mesh
+  private feverOuterRing: THREE.Group
   private feverInnerRing: THREE.Mesh
+  private feverBaguaDisc: THREE.Mesh
   private feverOrbGroup: THREE.Group
   private feverSparkTimer = 0
   private heroMagnetRing: THREE.Mesh
   private heroHurtArc: THREE.Mesh
   private hurtArcLife = 0
   private hurtArcAngle = 0
+  private bossCamBlend = 0
+  private bossAuraParticleTimer = 0
 
   private enemyEntries = new Map<number, EnemyVisualEntry>()
   private propEntries = new Map<number, PropEntry>()
@@ -257,11 +585,13 @@ export class BattleRenderer3D {
   private enemyProjMeshes = new Map<number, THREE.Object3D>()
   private bladeMeshes = new Map<number, THREE.Object3D>()
   private bladeEvolvedBuilt = false
-  private bladeWindRing: THREE.Mesh
+  private bladeWindRing: THREE.Group
+  private bladeWindOuter: THREE.Mesh
+  private bladeWindInner: THREE.Mesh
   private bladeArcLines: THREE.Line[] = []
   private turretEntries = new Map<number, TurretEntry>()
   private zoneMeshes = new Map<number, ZoneEntry>()
-  private enemyZoneMeshes = new Map<number, THREE.Mesh>()
+  private enemyZoneMeshes = new Map<number, EnemyZoneEntry>()
   private hazardMeshes = new Map<number, THREE.Group>()
   private triggeredHazardIds = new Set<number>()
   private corruptionWalls: THREE.Group | null = null
@@ -294,26 +624,139 @@ export class BattleRenderer3D {
   private projVec = new THREE.Vector3()
   private disposed = false
 
-  // Shared lightweight geometries for fast 60fps spawning
+  // Shared lightweight geometries for fast 60fps spawning (tagged userData.sharedGeo = true on meshes)
   private readonly xpGeo = new THREE.OctahedronGeometry(0.32, 0)
   private readonly coinGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.09, 14)
   private readonly peachGeo = new THREE.SphereGeometry(0.32, 12, 10)
-  private readonly projLeafGeo = new THREE.ConeGeometry(0.22, 0.92, 5)
   private readonly enemyShotGeo = new THREE.OctahedronGeometry(0.26, 1)
   private readonly hpBgGeo = new THREE.PlaneGeometry(1.5, 0.16)
   private readonly hpFillGeo = new THREE.PlaneGeometry(1.44, 0.11)
   private readonly shieldBgGeo = new THREE.PlaneGeometry(1.5, 0.11)
   private readonly shieldFillGeo = new THREE.PlaneGeometry(1.44, 0.075)
   private readonly partGeo = new THREE.OctahedronGeometry(0.16, 0)
-  private readonly ringGeo = new THREE.RingGeometry(0.88, 1.0, 32)
+  private readonly ringGeo = new THREE.RingGeometry(0.84, 1.0, 36)
   private readonly ghostGeo = new THREE.CapsuleGeometry(0.46, 0.9, 6, 12)
   private readonly fissureGeo = new THREE.PlaneGeometry(1, 1)
+
+  // Shared crafted 3D weapon & projectile geometries (ZERO plain boxes or flat discs!)
+  private readonly crescentBladeBaseGeo = createCrescentBladeGeometry(1.0)
+  private readonly crescentBladeEvoGeo = createCrescentBladeGeometry(1.32)
+  private readonly crescentEdgeBaseGeo = createCrescentEdgeGeometry(1.0)
+  private readonly crescentEdgeEvoGeo = createCrescentEdgeGeometry(1.32)
+  private readonly crescentTrailBaseGeo = createSlashArcGeometry(0.55, 1.08, 1.12, 16, 0.1)
+  private readonly crescentTrailEvoGeo = createSlashArcGeometry(0.7, 1.48, 1.38, 18, 0.14)
+  private readonly leafKunaiBaseGeo = createLeafKunaiGeometry(1.0)
+  private readonly leafKunaiEvoGeo = createLeafKunaiGeometry(1.3)
+  private readonly pommelRingGeo = new THREE.TorusGeometry(0.1, 0.026, 6, 12)
+  private readonly cometRibbonGeo = new THREE.PlaneGeometry(0.44, 1.55)
+  private readonly cometRibbonWideGeo = new THREE.PlaneGeometry(0.62, 2.05)
+  private readonly firecrackerCanGeo = new THREE.CylinderGeometry(0.18, 0.19, 0.68, 12)
+  private readonly firecrackerCapGeo = new THREE.CylinderGeometry(0.205, 0.205, 0.08, 12)
+  private readonly firecrackerBandGeo = new THREE.TorusGeometry(0.195, 0.025, 6, 14)
+  private readonly firecrackerFuseGeo = new THREE.TubeGeometry(
+    new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, -0.34),
+      new THREE.Vector3(0.05, 0.09, -0.45),
+      new THREE.Vector3(-0.04, 0.15, -0.56),
+      new THREE.Vector3(0.03, 0.12, -0.66),
+    ]),
+    8,
+    0.022,
+    6,
+    false,
+  )
+  private readonly thunderOrbCoreGeo = new THREE.OctahedronGeometry(0.32, 1)
+  private readonly thunderOrbBandGeo = new THREE.TorusGeometry(0.33, 0.042, 8, 18)
+  private readonly thunderArcRingGeo = new THREE.TorusGeometry(0.46, 0.018, 6, 18)
+  private readonly boltShaftGeo = new THREE.CylinderGeometry(0.036, 0.03, 1.02, 6)
+  private readonly boltShaftEvoGeo = new THREE.CylinderGeometry(0.048, 0.038, 1.44, 6)
+  private readonly boltHeadGeo = new THREE.ConeGeometry(0.11, 0.34, 4)
+  private readonly boltHeadEvoGeo = new THREE.ConeGeometry(0.15, 0.48, 4)
+  private readonly boltFletchGeo = new THREE.BoxGeometry(0.16, 0.016, 0.22)
+  private readonly flameTongueGeo = createFlameTongueGeometry()
+  private readonly stoneSpikeGeo = new THREE.ConeGeometry(0.28, 1.35, 5)
+  private readonly sparkDiamondGeo = new THREE.OctahedronGeometry(0.1, 0)
 
   private readonly xpMat = createFigurineMaterial({ color: 0x7ef58a, emissive: 0x24a84c, emissiveIntensity: 0.9, roughness: 0.2 })
   private readonly coinMat = createFigurineMaterial({ color: 0xffd24c, emissive: 0x8a5c0e, emissiveIntensity: 0.55, roughness: 0.22, metalness: 0.85 })
   private readonly peachMat = createFigurineMaterial({ color: 0xff9296, emissive: 0xb83848, emissiveIntensity: 0.45, roughness: 0.34 })
   private readonly enemyShotMat = new THREE.MeshBasicMaterial({ color: 0xff5a68 })
   private enemyShotGlowMat!: THREE.SpriteMaterial
+
+  // Shared crafted 3D projectile materials (marked userData.sharedMat = true on meshes)
+  private readonly leafJadeMat = createFigurineMaterial({
+    color: 0x4ef598,
+    emissive: 0x16b85e,
+    emissiveIntensity: 1.05,
+    roughness: 0.14,
+    metalness: 0.24,
+    flatShading: true,
+    rimColor: 0xd8ffea,
+    rimStrength: 0.65,
+  })
+  private readonly leafGoldMat = createFigurineMaterial({
+    color: 0xffe268,
+    emissive: 0xc88e16,
+    emissiveIntensity: 1.15,
+    roughness: 0.14,
+    metalness: 0.42,
+    flatShading: true,
+    rimColor: 0xfff8cc,
+    rimStrength: 0.72,
+  })
+  private readonly bronzeMat = createFigurineMaterial({
+    color: 0xd9a844,
+    emissive: 0x4f3208,
+    emissiveIntensity: 0.32,
+    roughness: 0.24,
+    metalness: 0.84,
+    rimColor: 0xfff2b0,
+    rimStrength: 0.44,
+  })
+  private readonly lacquerRedMat = createFigurineMaterial({
+    color: 0xd92824,
+    emissive: 0x6b100c,
+    emissiveIntensity: 0.45,
+    roughness: 0.22,
+    metalness: 0.14,
+    rimColor: 0xff9c78,
+    rimStrength: 0.42,
+  })
+  private readonly fuseCordMat = new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.88 })
+  private readonly fuseSparkMat = new THREE.MeshBasicMaterial({ color: 0xfff08a })
+  private readonly darkBronzeMat = createFigurineMaterial({
+    color: 0x2c2824,
+    emissive: 0x1a384a,
+    emissiveIntensity: 0.42,
+    roughness: 0.28,
+    metalness: 0.88,
+    rimColor: 0x86f5ff,
+    rimStrength: 0.56,
+  })
+  private readonly azureEnergyMat = new THREE.MeshBasicMaterial({
+    color: 0x7ef7ff,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  })
+  private readonly boltBambooMat = createFigurineMaterial({
+    color: 0xd4ad5a,
+    emissive: 0x452c08,
+    emissiveIntensity: 0.25,
+    roughness: 0.34,
+    metalness: 0.28,
+  })
+  private readonly boltFeatherMat = new THREE.MeshBasicMaterial({ color: 0xf4f0d8 })
+  private readonly boltFeatherEvoMat = new THREE.MeshBasicMaterial({ color: 0x82f7ff })
+  private leafCometMat!: THREE.MeshBasicMaterial
+  private leafCometEvoMat!: THREE.MeshBasicMaterial
+  private boltCometMat!: THREE.MeshBasicMaterial
+  private boltCometEvoMat!: THREE.MeshBasicMaterial
+  private projGlowGreenMat!: THREE.SpriteMaterial
+  private projGlowGoldMat!: THREE.SpriteMaterial
+  private projGlowAzureMat!: THREE.SpriteMaterial
+  private projGlowFireMat!: THREE.SpriteMaterial
 
   constructor(container: HTMLElement, assetRoot: string, characterId: CharacterId) {
     this.container = container
@@ -355,6 +798,13 @@ export class BattleRenderer3D {
 
     this.slashTex = getSlashRibbonTexture()
     this.glowTex = getSoftGlowTexture()
+    this.fissureTex = getInkFissureTexture()
+    this.baguaTex = getBaguaSealTexture()
+    this.chargeChevronTex = getChargeChevronTexture()
+    this.sacredHaloTex = getSacredHaloTexture()
+    this.firePoolTex = getFirePoolTexture()
+    this.cometTrailTex = getCometTrailTexture()
+
     this.enemyShotGlowMat = new THREE.SpriteMaterial({
       map: this.glowTex,
       color: 0xb05cff,
@@ -363,9 +813,75 @@ export class BattleRenderer3D {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
-    this.fissureTex = getInkFissureTexture()
-    this.baguaTex = getBaguaSealTexture()
-    this.chargeChevronTex = getChargeChevronTexture()
+    this.leafCometMat = new THREE.MeshBasicMaterial({
+      map: this.cometTrailTex,
+      color: 0x52f5a4,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.leafCometEvoMat = new THREE.MeshBasicMaterial({
+      map: this.cometTrailTex,
+      color: 0xffe268,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.boltCometMat = new THREE.MeshBasicMaterial({
+      map: this.cometTrailTex,
+      color: 0x98f7b8,
+      transparent: true,
+      opacity: 0.74,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.boltCometEvoMat = new THREE.MeshBasicMaterial({
+      map: this.cometTrailTex,
+      color: 0x72f5ff,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.projGlowGreenMat = new THREE.SpriteMaterial({
+      map: this.glowTex,
+      color: 0x62f5a8,
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.projGlowGoldMat = new THREE.SpriteMaterial({
+      map: this.glowTex,
+      color: 0xffe066,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.projGlowAzureMat = new THREE.SpriteMaterial({
+      map: this.glowTex,
+      color: 0x76f5ff,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.projGlowFireMat = new THREE.SpriteMaterial({
+      map: this.glowTex,
+      color: 0xffa838,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+
     this.world = buildSanctuaryWorld(this.scene, assetRoot)
 
     // Build Hero 3D Articulated Rig (scaled 1.18x for bold Pop-Mart figurine presence!)
@@ -373,34 +889,137 @@ export class BattleRenderer3D {
     this.heroRig.root.scale.setScalar(1.18)
     this.scene.add(this.heroRig.root)
 
-    // Hades-style 3D Martial Stance Ground Ring + Golden Aim Pointer
+    // Crafted Multi-Layer Sacred Wuxia Ground Aura + Counter-Rotating Bagua Array + 3D Floating Golden Jade Compass Crystal
     this.heroRingGroup = new THREE.Group()
-    this.heroRingGroup.position.y = 0.05
-    const ringColor = characterId === 'qingtuan' ? 0x52e0aa : characterId === 'shimo' ? 0x67dce3 : 0xf0be54
-    this.heroRingMat = new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false })
-    const ringMesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.95, 1.08, 32),
-      this.heroRingMat,
+    this.heroRingGroup.position.y = 0.055
+    this.heroRingColor = characterId === 'qingtuan' ? 0x58f0b4 : characterId === 'shimo' ? 0x6ce8f2 : 0xf6cf68
+
+    // Layer 1: Soft radial spiritual ground glow disc
+    const baseGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 3.2),
+      new THREE.MeshBasicMaterial({
+        map: this.glowTex,
+        color: this.heroRingColor,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
     )
-    ringMesh.rotation.x = -Math.PI / 2
-    this.heroRingGroup.add(ringMesh)
-    const ptr = new THREE.Mesh(
-      new THREE.ConeGeometry(0.18, 0.42, 4),
-      new THREE.MeshBasicMaterial({ color: 0xffe488, transparent: true, opacity: 0.85 }),
+    baseGlow.rotation.x = -Math.PI / 2
+    baseGlow.position.y = -0.008
+    this.heroRingGroup.add(baseGlow)
+
+    // Layer 2: Outer Luminous Jade-Gold Halo Ring (carved lotus filigree texture + subtle golden 3D torus rim)
+    this.heroRingMat = new THREE.MeshBasicMaterial({
+      map: this.sacredHaloTex,
+      color: this.heroRingColor,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.heroOuterHaloMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.76, 2.76), this.heroRingMat)
+    this.heroOuterHaloMesh.rotation.x = -Math.PI / 2
+    this.heroRingGroup.add(this.heroOuterHaloMesh)
+
+    this.heroOuterTorusMat = new THREE.MeshBasicMaterial({
+      color: 0xf7d87c,
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const outerGoldRim = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.022, 8, 40), this.heroOuterTorusMat)
+    outerGoldRim.rotation.x = Math.PI / 2
+    outerGoldRim.position.y = 0.012
+    this.heroRingGroup.add(outerGoldRim)
+
+    // Layer 3: Counter-Rotating Inner Sacred Bagua / Cloud-Scroll Array (crisp 0.42 opacity)
+    this.heroBaguaMat = new THREE.MeshBasicMaterial({
+      map: this.baguaTex,
+      color: this.heroRingColor,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.heroBaguaMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.05, 2.05), this.heroBaguaMat)
+    this.heroBaguaMesh.rotation.x = -Math.PI / 2
+    this.heroBaguaMesh.position.y = 0.008
+    this.heroRingGroup.add(this.heroBaguaMesh)
+
+    // Layer 4: Yaw-Aligned Sculpted 3D Floating Golden Jade Compass Crystal (floating at y = 0.16!)
+    this.heroPointerGroup = new THREE.Group()
+    this.heroCompassCrystal = new THREE.Group()
+    this.heroCompassCrystal.position.set(0, 0.16, 1.34)
+
+    const compassGoldMat = createFigurineMaterial({
+      color: 0xf8d45c,
+      emissive: 0x9e6c12,
+      emissiveIntensity: 0.65,
+      roughness: 0.18,
+      metalness: 0.85,
+      rimColor: 0xfff8c8,
+      rimStrength: 0.6,
+    })
+    const compassJadeMat = createFigurineMaterial({
+      color: 0x5ef7b4,
+      emissive: 0x22d48a,
+      emissiveIntensity: 1.2,
+      roughness: 0.12,
+      metalness: 0.22,
+      flatShading: true,
+      rimColor: 0xd8fff0,
+      rimStrength: 0.65,
+    })
+
+    // Layered faceted diamond-spearhead crystal pointing +Z
+    const spearCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), compassJadeMat)
+    spearCore.scale.set(0.95, 0.58, 2.45)
+    spearCore.position.z = 0.08
+    this.heroCompassCrystal.add(spearCore)
+
+    // Twin swept golden chevron cradle wings framing the compass crystal
+    const wingGeo = new THREE.ConeGeometry(0.085, 0.34, 4)
+    for (const dir of [-1, 1]) {
+      const wing = new THREE.Mesh(wingGeo, compassGoldMat)
+      wing.position.set(dir * 0.13, 0, -0.08)
+      wing.rotation.set(-Math.PI / 2 + 0.12, dir * 0.42, 0)
+      wing.scale.set(0.75, 1, 0.45)
+      this.heroCompassCrystal.add(wing)
+    }
+
+    const compassRing = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.022, 6, 12), compassGoldMat)
+    compassRing.rotation.x = Math.PI / 2
+    compassRing.position.z = -0.14
+    this.heroCompassCrystal.add(compassRing)
+
+    const compassGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.glowTex,
+        color: 0xffe888,
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
     )
-    ptr.rotation.x = Math.PI / 2
-    ptr.position.set(0, 0.04, 1.24)
-    this.heroRingGroup.add(ptr)
+    compassGlow.scale.set(0.78, 0.78, 1)
+    this.heroCompassCrystal.add(compassGlow)
+
+    this.heroPointerGroup.add(this.heroCompassCrystal)
+    this.heroRingGroup.add(this.heroPointerGroup)
     this.scene.add(this.heroRingGroup)
 
     // Pre-allocated Rotating Cyan-Jade Magnet Attraction Ring around Hero
     this.heroMagnetRing = new THREE.Mesh(
-      new THREE.RingGeometry(1.75, 2.08, 36),
+      new THREE.PlaneGeometry(4.1, 4.1),
       new THREE.MeshBasicMaterial({
+        map: this.sacredHaloTex,
         color: 0x62f5e6,
         transparent: true,
         opacity: 0,
-        side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -412,7 +1031,7 @@ export class BattleRenderer3D {
 
     // Pre-allocated Directional 3D Crimson Hurt Arc around Hero (points toward incoming hit angle!)
     this.heroHurtArc = new THREE.Mesh(
-      createSlashArcGeometry(1.35, 1.88, Math.PI * 0.72, 22),
+      createSlashArcGeometry(1.35, 1.92, Math.PI * 0.72, 22, 0.24),
       new THREE.MeshBasicMaterial({
         map: this.slashTex,
         color: 0xff3b48,
@@ -426,30 +1045,47 @@ export class BattleRenderer3D {
     this.heroHurtArc.visible = false
     this.scene.add(this.heroHurtArc)
 
-    // Pre-allocated Evolved Spinning Bamboo Blade Wind Ring + Crackling Lightning Arc Lines
-    this.bladeWindRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.86, 1.04, 40),
+    // Pre-allocated Evolved Spinning Bamboo Blade Wind-Thunder Vortex Aura Ring + Crackling Lightning Arc Lines
+    this.bladeWindRing = new THREE.Group()
+    this.bladeWindRing.position.y = 0.1
+    this.bladeWindRing.visible = false
+    this.bladeWindOuter = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.26, 2.26),
       new THREE.MeshBasicMaterial({
-        color: 0x72f5c8,
+        map: this.sacredHaloTex,
+        color: 0xffe066,
         transparent: true,
-        opacity: 0.34,
-        side: THREE.DoubleSide,
+        opacity: 0.48,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
     )
-    this.bladeWindRing.rotation.x = -Math.PI / 2
-    this.bladeWindRing.position.y = 0.1
-    this.bladeWindRing.visible = false
+    this.bladeWindOuter.rotation.x = -Math.PI / 2
+    this.bladeWindRing.add(this.bladeWindOuter)
+
+    this.bladeWindInner = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.02, 2.02),
+      new THREE.MeshBasicMaterial({
+        map: this.firePoolTex,
+        color: 0x62f5d8,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    this.bladeWindInner.rotation.x = -Math.PI / 2
+    this.bladeWindInner.position.y = 0.01
+    this.bladeWindRing.add(this.bladeWindInner)
     this.scene.add(this.bladeWindRing)
 
     for (let i = 0; i < MAX_BLADE_ARC_SEGMENTS; i += 1) {
       const lineGeo = new THREE.BufferGeometry()
-      lineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(5 * 3), 3))
+      lineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(7 * 3), 3))
       const lineMat = new THREE.LineBasicMaterial({
-        color: i % 2 === 0 ? 0x7cf5ff : 0xffe478,
+        color: i % 2 === 0 ? 0x7cf7ff : 0xffe478,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -459,40 +1095,55 @@ export class BattleRenderer3D {
       this.bladeArcLines.push(line)
     }
 
-    // Shimo 3D Translucent Jade-Cyan Energy Shield Bubble
-    this.heroShieldBubble = new THREE.Mesh(
-      new THREE.SphereGeometry(1.55, 24, 18),
-      new THREE.MeshStandardMaterial({
-        color: 0x67dce3,
-        emissive: 0x2ec4d6,
-        emissiveIntensity: 0.75,
-        transparent: true,
-        opacity: 0.22,
-        roughness: 0.15,
-        depthWrite: false,
-      }),
-    )
-    this.heroShieldBubble.visible = false
-    this.scene.add(this.heroShieldBubble)
+    // Luminous Faceted Crystalline Cyan-Jade Octagonal Taiji Barrier Shell (Shield Aura!)
+    this.heroShieldGroup = new THREE.Group()
+    this.heroShieldGroup.visible = false
 
-    // Pre-allocated 3D Fever Mode Golden-Jade Aura Group (Zero GC during Unmatched Fever!)
-    this.heroFeverAura = new THREE.Group()
-    this.heroFeverAura.position.y = 0.09
-    this.heroFeverAura.visible = false
-    this.feverOuterRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.52, 0.055, 8, 36),
+    const shieldIcoGeo = new THREE.IcosahedronGeometry(1.52, 1)
+    this.heroShieldShellMat = createFigurineMaterial({
+      color: 0x5cf5f0,
+      emissive: 0x1cb8d4,
+      emissiveIntensity: 0.95,
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.1,
+      metalness: 0.2,
+      flatShading: true,
+      depthWrite: false,
+      rimColor: 0xc2ffff,
+      rimStrength: 1.45,
+    })
+    const shieldDome = new THREE.Mesh(shieldIcoGeo, this.heroShieldShellMat)
+    this.heroShieldGroup.add(shieldDome)
+
+    this.heroShieldWireMat = new THREE.LineBasicMaterial({
+      color: 0x9cfaff,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const shieldWire = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(1.55, 1)), this.heroShieldWireMat)
+    this.heroShieldGroup.add(shieldWire)
+
+    // Orbiting Octagonal Jade Rune Ring + 4 Floating Faceted Jade Talisman Crystals
+    this.heroShieldRuneRing = new THREE.Group()
+    const shieldOctRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.72, 0.034, 6, 8),
       new THREE.MeshBasicMaterial({
-        color: 0xffd84d,
+        color: 0x7cf7ff,
         transparent: true,
-        opacity: 0.86,
+        opacity: 0.78,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
     )
-    this.feverOuterRing.rotation.x = Math.PI / 2
-    const nodeGeo = new THREE.OctahedronGeometry(0.1, 0)
-    const nodeMat = new THREE.MeshBasicMaterial({
-      color: 0xfff2a6,
+    shieldOctRing.rotation.x = Math.PI / 2
+    this.heroShieldRuneRing.add(shieldOctRing)
+
+    const shieldNodeGeo = new THREE.OctahedronGeometry(0.11, 0)
+    const shieldNodeMat = new THREE.MeshBasicMaterial({
+      color: 0xd8ffff,
       transparent: true,
       opacity: 0.92,
       blending: THREE.AdditiveBlending,
@@ -500,19 +1151,98 @@ export class BattleRenderer3D {
     })
     for (let i = 0; i < 4; i += 1) {
       const a = (i / 4) * Math.PI * 2
-      const node = new THREE.Mesh(nodeGeo, nodeMat)
-      node.position.set(Math.cos(a) * 1.52, Math.sin(a) * 1.52, 0)
-      this.feverOuterRing.add(node)
+      const crystal = new THREE.Mesh(shieldNodeGeo, shieldNodeMat)
+      crystal.position.set(Math.cos(a) * 1.72, 0, Math.sin(a) * 1.72)
+      crystal.scale.set(0.75, 1.5, 0.75)
+      this.heroShieldRuneRing.add(crystal)
+    }
+    this.heroShieldGroup.add(this.heroShieldRuneRing)
+
+    // Tilted counter-orbiting Taiji energy band
+    this.heroShieldTiltRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.62, 0.022, 6, 8),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe488,
+        transparent: true,
+        opacity: 0.56,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    this.heroShieldTiltRing.rotation.set(Math.PI * 0.36, 0, 0.32)
+    this.heroShieldGroup.add(this.heroShieldTiltRing)
+    this.scene.add(this.heroShieldGroup)
+
+    // Pre-allocated 3D Fever Mode Blazing Golden-Amber Double-Ring Lotus Array (`无双狂热`!)
+    this.heroFeverAura = new THREE.Group()
+    this.heroFeverAura.position.y = 0.09
+    this.heroFeverAura.visible = false
+
+    this.feverOuterRing = new THREE.Group()
+    const feverTorusOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(1.66, 0.058, 8, 40),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd242,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    feverTorusOuter.rotation.x = Math.PI / 2
+    this.feverOuterRing.add(feverTorusOuter)
+
+    const feverTorusMid = new THREE.Mesh(
+      new THREE.TorusGeometry(1.36, 0.036, 8, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xff9426,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    feverTorusMid.rotation.x = Math.PI / 2
+    feverTorusMid.position.y = 0.02
+    this.feverOuterRing.add(feverTorusMid)
+
+    // 8 Sculpted 3D Golden Lotus Petals arrayed radially around the outer ring!
+    const petalGeo = new THREE.ConeGeometry(0.18, 0.52, 4)
+    const petalGoldMat = new THREE.MeshBasicMaterial({
+      color: 0xffe468,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const petalAmberMat = new THREE.MeshBasicMaterial({
+      color: 0xff9a2e,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i / 8) * Math.PI * 2
+      const petalPivot = new THREE.Group()
+      petalPivot.rotation.y = a
+      const petal = new THREE.Mesh(petalGeo, i % 2 === 0 ? petalGoldMat : petalAmberMat)
+      petal.position.set(0, 0.14, 1.66)
+      petal.rotation.x = 1.08
+      petal.scale.set(1.05, 1.0, 0.36)
+      petalPivot.add(petal)
+      this.feverOuterRing.add(petalPivot)
     }
     this.heroFeverAura.add(this.feverOuterRing)
 
+    // Counter-rotating Blazing Golden-Amber Sacred Bagua & Halo Discs
     this.feverInnerRing = new THREE.Mesh(
-      new THREE.RingGeometry(1.12, 1.34, 8),
+      new THREE.PlaneGeometry(3.65, 3.65),
       new THREE.MeshBasicMaterial({
-        color: 0x62f5a4,
+        map: this.sacredHaloTex,
+        color: 0xffae32,
         transparent: true,
-        opacity: 0.48,
-        side: THREE.DoubleSide,
+        opacity: 0.76,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -521,34 +1251,49 @@ export class BattleRenderer3D {
     this.feverInnerRing.position.y = 0.01
     this.heroFeverAura.add(this.feverInnerRing)
 
+    this.feverBaguaDisc = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.85, 2.85),
+      new THREE.MeshBasicMaterial({
+        map: this.baguaTex,
+        color: 0xffd24c,
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    this.feverBaguaDisc.rotation.x = -Math.PI / 2
+    this.feverBaguaDisc.position.y = 0.02
+    this.heroFeverAura.add(this.feverBaguaDisc)
+
     this.feverOrbGroup = new THREE.Group()
     const emberGeo = new THREE.OctahedronGeometry(0.15, 0)
     const emberGoldMat = new THREE.MeshBasicMaterial({
-      color: 0xffe46b,
+      color: 0xffe872,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
     const emberAmberMat = new THREE.MeshBasicMaterial({
-      color: 0xffae38,
+      color: 0xff8c24,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
-    for (let i = 0; i < 6; i += 1) {
-      const ang = (i / 6) * Math.PI * 2
+    for (let i = 0; i < 8; i += 1) {
+      const ang = (i / 8) * Math.PI * 2
       const ember = new THREE.Mesh(emberGeo, i % 2 === 0 ? emberGoldMat : emberAmberMat)
-      ember.position.set(Math.cos(ang) * 1.42, 0.42 + (i % 2) * 0.16, Math.sin(ang) * 1.42)
-      ember.scale.set(0.85, 1.5, 0.85)
+      ember.position.set(Math.cos(ang) * 1.54, 0.44 + (i % 2) * 0.22, Math.sin(ang) * 1.54)
+      ember.scale.set(0.85, 1.65, 0.85)
       this.feverOrbGroup.add(ember)
     }
     this.heroFeverAura.add(this.feverOrbGroup)
     this.scene.add(this.heroFeverAura)
 
     // Pre-allocate 3D Particle Pool (Zero GC spikes in combat!)
-    for (let i = 0; i < 180; i += 1) {
+    for (let i = 0; i < 220; i += 1) {
       const mat = new THREE.MeshBasicMaterial({ color: 0xffe084, transparent: true, opacity: 0.95 })
       const mesh = new THREE.Mesh(this.partGeo, mat)
       mesh.visible = false
@@ -557,7 +1302,7 @@ export class BattleRenderer3D {
     }
 
     // Pre-allocate 3D Ground Shockwave Ring Pool (Razor-sleek Hades-style energy ripples!)
-    for (let i = 0; i < 28; i += 1) {
+    for (let i = 0; i < 40; i += 1) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xffe066,
         transparent: true,
@@ -895,9 +1640,13 @@ export class BattleRenderer3D {
       this.spawnShockwave(wx, wz, 0x67dce3, 0.7, 4.6, 0.34)
       this.flashImpactLight(wx, wz, 0x67dce3, 16)
     } else if (kind === 'boss-slam') {
-      this.spawnShockwave(wx, wz, 0xc864ff, 0.8, 5.2 * scale, 0.38)
-      this.flashImpactLight(wx, wz, 0xd068ff, 18)
-      this.spawnGroundFissure(wx, wz, 1.65 * scale, 0x7e38c4, 2.8)
+      // Heavy multi-ring concentric boss ground slam waves + rhythmic camera punch!
+      this.spawnShockwave(wx, wz, 0xff5a68, 0.55, 3.6 * scale, 0.3)
+      this.spawnShockwave(wx, wz, 0xc864ff, 0.9, 5.8 * scale, 0.44)
+      this.spawnShockwave(wx, wz, 0xffd066, 0.4, 7.2 * scale, 0.54)
+      this.flashImpactLight(wx, wz, 0xd468ff, 22)
+      this.spawnGroundFissure(wx, wz, 1.95 * scale, 0x7e38c4, 3.2)
+      this.triggerShake(0.62 * scale, 0.28)
     } else if (kind === 'level-up') {
       this.spawnShockwave(wx, wz, 0xffe478, 0.6, 5.0, 0.45)
       this.flashImpactLight(wx, wz, 0xffe478, 18)
@@ -1268,170 +2017,335 @@ export class BattleRenderer3D {
 
   private buildBladeMesh(evolved: boolean): THREE.Object3D {
     const group = new THREE.Group()
+    const s = evolved ? 1.32 : 1.0
+
+    // 1. Crafted 3D Curved Jade-and-Gold Crescent Scimitar Blade (ZERO plain rectangles!)
+    const bladeMat = createFigurineMaterial(
+      evolved
+        ? {
+            color: 0xffe46b,
+            emissive: 0xc28a14,
+            emissiveIntensity: 0.92,
+            roughness: 0.16,
+            metalness: 0.78,
+            rimColor: 0xfff8cc,
+            rimStrength: 0.65,
+          }
+        : {
+            color: 0x5ef5a0,
+            emissive: 0x1eb05a,
+            emissiveIntensity: 0.82,
+            roughness: 0.2,
+            metalness: 0.32,
+            rimColor: 0xd8ffe6,
+            rimStrength: 0.58,
+          },
+    )
+    const bladeMesh = new THREE.Mesh(evolved ? this.crescentBladeEvoGeo : this.crescentBladeBaseGeo, bladeMat)
+    bladeMesh.userData.sharedGeo = true
+    group.add(bladeMesh)
+
+    // 2. Glowing Beveled Razor Cutting Edge hugging the outer crescent curve
+    const edgeMat = new THREE.MeshBasicMaterial({
+      color: evolved ? 0x8ef8ff : 0xd8ffe6,
+      transparent: true,
+      opacity: evolved ? 0.96 : 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const edgeMesh = new THREE.Mesh(evolved ? this.crescentEdgeEvoGeo : this.crescentEdgeBaseGeo, edgeMat)
+    edgeMesh.userData.sharedGeo = true
+    group.add(edgeMesh)
+
+    // 3. Bronze Lotus Crossguard + Wrapped Hilt + Pommel Ring
+    const guardMat = createFigurineMaterial({
+      color: evolved ? 0xf7ca4c : 0xc89a3c,
+      emissive: evolved ? 0x784808 : 0x3b2406,
+      emissiveIntensity: evolved ? 0.52 : 0.24,
+      roughness: 0.22,
+      metalness: 0.85,
+      rimColor: 0xfff2a8,
+      rimStrength: 0.48,
+    })
+    const lotusGuard = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * s, 0.13 * s, 0.08 * s, 8), guardMat)
+    lotusGuard.rotation.x = Math.PI / 2
+    lotusGuard.scale.set(1.25, 1, 0.72)
+    lotusGuard.position.set(-0.04 * s, 0, -0.24 * s)
+    group.add(lotusGuard)
+
+    const hiltMat = createFigurineMaterial({
+      color: evolved ? 0x266b4e : 0x54361c,
+      roughness: 0.58,
+      metalness: 0.12,
+    })
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.052 * s, 0.046 * s, 0.34 * s, 8), hiltMat)
+    hilt.rotation.x = Math.PI / 2
+    hilt.position.set(-0.05 * s, 0, -0.44 * s)
+    group.add(hilt)
+
+    const pommel = new THREE.Mesh(this.pommelRingGeo, guardMat)
+    pommel.userData.sharedGeo = true
+    pommel.rotation.x = Math.PI / 2
+    pommel.position.set(-0.05 * s, 0, -0.64 * s)
+    pommel.scale.setScalar(0.85 * s)
+    group.add(pommel)
+
+    // 4. Sweeping Translucent Curved Energy Trail Ribbon trailing behind each orbiting blade along the orbit arc!
+    const trailMat = new THREE.MeshBasicMaterial({
+      map: this.slashTex,
+      color: evolved ? 0xffe268 : 0x62f5a8,
+      transparent: true,
+      opacity: evolved ? 0.84 : 0.7,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const trailSpan = evolved ? 1.38 : 1.12
+    const trailMidR = evolved ? 1.09 : 0.815
+    const trailMesh = new THREE.Mesh(evolved ? this.crescentTrailEvoGeo : this.crescentTrailBaseGeo, trailMat)
+    trailMesh.userData.sharedGeo = true
+    trailMesh.scale.z = -1
+    trailMesh.rotation.y = trailSpan * 0.5
+    trailMesh.position.set(-trailMidR + 0.08 * s, 0, 0.2 * s)
+    group.add(trailMesh)
+
+    // 5. Evolved 万竹风雷阵: Emerald Fuller Inlay + Crackling Azure-Gold Lightning Edge Arc + Luminous Sprite
     if (evolved) {
-      // 万竹风雷阵 — Larger radiant golden-jade curved blade with glowing wind edge!
-      const bladeMat = createFigurineMaterial({
-        color: 0xffe066,
-        emissive: 0xc28a18,
-        emissiveIntensity: 0.9,
-        roughness: 0.18,
-        metalness: 0.72,
-        rimColor: 0xfff8c8,
-        rimStrength: 0.55,
-      })
-      const jadeCoreMat = createFigurineMaterial({
-        color: 0x5ef5a8,
-        emissive: 0x26b872,
-        emissiveIntensity: 1.0,
-        roughness: 0.16,
-      })
-      const outer = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 1.85), bladeMat)
-      const inner = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 1.38), jadeCoreMat)
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.55, 4), bladeMat)
-      tip.rotation.x = Math.PI / 2
-      tip.position.z = 1.12
+      const jadeGem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.11, 0),
+        createFigurineMaterial({
+          color: 0x5ef5b0,
+          emissive: 0x1fc47a,
+          emissiveIntensity: 1.35,
+          roughness: 0.12,
+          flatShading: true,
+        }),
+      )
+      jadeGem.position.set(0.08 * s, 0.04, 0.32 * s)
+      jadeGem.scale.set(0.75, 0.55, 2.2)
+      group.add(jadeGem)
+
+      // Crackling azure lightning filament coiled along the evolved crescent blade edge
+      const arcPts = [
+        new THREE.Vector3(-0.02 * s, 0.08, -0.14 * s),
+        new THREE.Vector3(0.32 * s, 0.14, 0.18 * s),
+        new THREE.Vector3(0.18 * s, -0.08, 0.5 * s),
+        new THREE.Vector3(0.36 * s, 0.12, 0.82 * s),
+        new THREE.Vector3(0.08 * s, 0.02, 1.2 * s),
+      ]
+      const arcLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(arcPts),
+        new THREE.LineBasicMaterial({
+          color: 0x7ef8ff,
+          transparent: true,
+          opacity: 0.94,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      )
+      arcLine.name = 'bladeLightning'
+      group.add(arcLine)
+
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: this.glowTex,
-          color: 0x7cf5ff,
-          transparent: true,
-          opacity: 0.65,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      )
-      glow.scale.set(1.6, 1.6, 1)
-      group.add(outer, inner, tip, glow)
-    } else {
-      const bladeMat = createFigurineMaterial({
-        color: 0x8ef588,
-        emissive: 0x2da648,
-        emissiveIntensity: 0.75,
-        roughness: 0.28,
-      })
-      const bMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 1.32), bladeMat)
-      group.add(bMesh)
-    }
-    return group
-  }
-
-  private buildPlayerProjectileMesh(proj: PlayerProjectileState, leafEvolved: boolean): THREE.Object3D {
-    const group = new THREE.Group()
-    if (proj.kind === 'thunder-firecracker') {
-      // 九天惊雷炮 — Larger glowing crimson-gold rocket with golden nose cone & electric aura!
-      const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.24, 0.26, 0.92, 12),
-        createFigurineMaterial({ color: 0xe6362e, emissive: 0x8a1812, emissiveIntensity: 0.7, roughness: 0.28 }),
-      )
-      body.rotation.x = Math.PI / 2
-      const nose = new THREE.Mesh(
-        new THREE.ConeGeometry(0.24, 0.44, 10),
-        createFigurineMaterial({ color: 0xffd84d, emissive: 0xb87c10, emissiveIntensity: 0.85, roughness: 0.2, metalness: 0.8 }),
-      )
-      nose.rotation.x = Math.PI / 2
-      nose.position.z = 0.66
-      const band = new THREE.Mesh(
-        new THREE.TorusGeometry(0.25, 0.045, 8, 16),
-        new THREE.MeshBasicMaterial({ color: 0x7ef5ff }),
-      )
-      band.position.z = 0.1
-      const aura = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: this.glowTex,
-          color: 0x86f5ff,
-          transparent: true,
-          opacity: 0.82,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      )
-      aura.scale.setScalar(1.9)
-      group.add(body, nose, band, aura)
-      return group
-    }
-
-    if (proj.kind === 'pierce-bolt') {
-      // 诸葛连珠神机 — Elongated bright cyan-gold glowing piercing bolt with luminous streak!
-      const shaft = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.08, 1.45, 8),
-        new THREE.MeshBasicMaterial({ color: 0x7ef5ff }),
-      )
-      shaft.rotation.x = Math.PI / 2
-      const tip = new THREE.Mesh(
-        new THREE.ConeGeometry(0.18, 0.48, 6),
-        new THREE.MeshBasicMaterial({ color: 0xffe478 }),
-      )
-      tip.rotation.x = Math.PI / 2
-      tip.position.z = 0.88
-      const streak = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.32, 1.85),
-        new THREE.MeshBasicMaterial({
-          color: 0x62f0ff,
-          transparent: true,
-          opacity: 0.65,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      )
-      streak.rotation.x = -Math.PI / 2
-      streak.position.z = -0.3
-      const glow = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: this.glowTex,
-          color: 0x86f7ff,
+          color: 0x82f7ff,
           transparent: true,
           opacity: 0.72,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         }),
       )
-      glow.scale.setScalar(1.25)
-      group.add(shaft, tip, streak, glow)
-      return group
-    }
-
-    if (proj.kind === 'leaf' && (leafEvolved || proj.returning)) {
-      // 万叶归宗 — Gleaming emerald-gold leaf dart with luminous trailing fin!
-      const blade = new THREE.Mesh(
-        new THREE.ConeGeometry(0.28, 1.18, 5),
-        new THREE.MeshBasicMaterial({ color: proj.returning ? 0xffe478 : 0x5ef5a8 }),
-      )
-      blade.scale.set(1, 1, 0.42)
-      blade.rotation.x = Math.PI / 2
-      const fin = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.38, 1.25),
-        new THREE.MeshBasicMaterial({
-          color: 0xffe066,
-          transparent: true,
-          opacity: 0.7,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      )
-      fin.rotation.x = -Math.PI / 2
-      fin.position.z = -0.35
+      glow.position.set(0.12 * s, 0, 0.45 * s)
+      glow.scale.set(1.85, 1.85, 1)
+      group.add(glow)
+    } else {
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: this.glowTex,
-          color: 0x86f5b0,
+          color: 0x6ef5a4,
           transparent: true,
-          opacity: 0.7,
+          opacity: 0.48,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         }),
       )
-      glow.scale.setScalar(1.3)
-      group.add(blade, fin, glow)
+      glow.position.set(0.08, 0, 0.35)
+      glow.scale.set(1.25, 1.25, 1)
+      group.add(glow)
+    }
+
+    return group
+  }
+
+  private buildPlayerProjectileMesh(proj: PlayerProjectileState, leafEvolved: boolean): THREE.Object3D {
+    const group = new THREE.Group()
+    const tagShared = <T extends THREE.Object3D>(obj: T, sharedGeo = true, sharedMat = true): T => {
+      if (sharedGeo) obj.userData.sharedGeo = true
+      if (sharedMat) obj.userData.sharedMat = true
+      return obj
+    }
+
+    if (proj.kind === 'thunder-firecracker') {
+      // 九天惊雷炮 — Ornate Dark-Bronze & Gold Thunder-Orb Cannonball wreathed in crackling azure arcs!
+      const orb = tagShared(new THREE.Mesh(this.thunderOrbCoreGeo, this.darkBronzeMat))
+      group.add(orb)
+
+      const bandA = tagShared(new THREE.Mesh(this.thunderOrbBandGeo, this.bronzeMat))
+      const bandB = tagShared(new THREE.Mesh(this.thunderOrbBandGeo, this.bronzeMat))
+      bandB.rotation.y = Math.PI / 2
+      const bandC = tagShared(new THREE.Mesh(this.thunderOrbBandGeo, this.bronzeMat))
+      bandC.rotation.x = Math.PI / 2
+      group.add(bandA, bandB, bandC)
+
+      // Glowing azure thunder core nodes peeking at poles
+      const coreNode = tagShared(new THREE.Mesh(this.sparkDiamondGeo, this.azureEnergyMat))
+      coreNode.scale.setScalar(1.65)
+      coreNode.position.z = 0.24
+      group.add(coreNode)
+
+      // Crackling rotating azure electric arc rings (`thunderArcs` animated in sync!)
+      const arcsGroup = new THREE.Group()
+      arcsGroup.name = 'thunderArcs'
+      const arcRing1 = tagShared(new THREE.Mesh(this.thunderArcRingGeo, this.azureEnergyMat))
+      arcRing1.rotation.set(0.55, 0.35, 0)
+      const arcRing2 = tagShared(new THREE.Mesh(this.thunderArcRingGeo, this.azureEnergyMat))
+      arcRing2.rotation.set(-0.62, 1.15, 0.4)
+      arcRing2.scale.setScalar(1.14)
+      arcsGroup.add(arcRing1, arcRing2)
+      group.add(arcsGroup)
+
+      const trail = tagShared(new THREE.Mesh(this.cometRibbonWideGeo, this.boltCometEvoMat))
+      trail.rotation.x = Math.PI / 2
+      trail.position.z = -0.88
+      group.add(trail)
+
+      const aura = tagShared(new THREE.Sprite(this.projGlowAzureMat), false, true)
+      aura.scale.setScalar(2.1)
+      group.add(aura)
       return group
     }
 
-    const col = proj.critical ? 0xffe066 : proj.kind === 'firecracker' ? 0xff5a45 : proj.kind === 'bolt' ? 0xffd05c : 0x62f5a4
-    const geo = proj.kind === 'firecracker' ? new THREE.CylinderGeometry(0.18, 0.18, 0.65, 10) : this.projLeafGeo.clone()
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col }))
-    m.rotation.x = Math.PI / 2
-    group.add(m)
+    if (proj.kind === 'firecracker') {
+      // Crafted 3D Lacquered Red-and-Gold Bamboo Bomb Canister with Brass End-Caps, Coiled Fuse & Sputtering Spark Core!
+      const body = tagShared(new THREE.Mesh(this.firecrackerCanGeo, this.lacquerRedMat))
+      body.rotation.x = Math.PI / 2
+      group.add(body)
+
+      const frontCap = tagShared(new THREE.Mesh(this.firecrackerCapGeo, this.bronzeMat))
+      frontCap.rotation.x = Math.PI / 2
+      frontCap.position.z = 0.34
+      const rearCap = tagShared(new THREE.Mesh(this.firecrackerCapGeo, this.bronzeMat))
+      rearCap.rotation.x = Math.PI / 2
+      rearCap.position.z = -0.34
+      const waistHoops = tagShared(new THREE.Mesh(this.firecrackerBandGeo, this.bronzeMat))
+      waistHoops.position.z = 0.04
+      group.add(frontCap, rearCap, waistHoops)
+
+      const fuse = tagShared(new THREE.Mesh(this.firecrackerFuseGeo, this.fuseCordMat))
+      group.add(fuse)
+
+      // Blazing sputtering golden spark core at the fuse tip (`fuseSpark` flickers dynamically in sync!)
+      const sparkGroup = new THREE.Group()
+      sparkGroup.name = 'fuseSpark'
+      sparkGroup.position.set(0.03, 0.12, -0.66)
+      const sparkCore = tagShared(new THREE.Mesh(this.sparkDiamondGeo, this.fuseSparkMat))
+      sparkCore.scale.setScalar(1.25)
+      const sparkHalo = tagShared(new THREE.Sprite(this.projGlowFireMat), false, true)
+      sparkHalo.scale.setScalar(1.15)
+      sparkGroup.add(sparkCore, sparkHalo)
+      group.add(sparkGroup)
+      return group
+    }
+
+    if (proj.kind === 'pierce-bolt' || proj.kind === 'bolt') {
+      // Feathered 3D Jade-Tipped Crossbow Quarrels (Base & Evolved 诸葛连珠神机!)
+      const isEvo = proj.kind === 'pierce-bolt'
+      const shaft = tagShared(new THREE.Mesh(isEvo ? this.boltShaftEvoGeo : this.boltShaftGeo, isEvo ? this.bronzeMat : this.boltBambooMat))
+      shaft.rotation.x = Math.PI / 2
+      group.add(shaft)
+
+      const head = tagShared(new THREE.Mesh(isEvo ? this.boltHeadEvoGeo : this.boltHeadGeo, isEvo ? this.leafGoldMat : this.leafJadeMat))
+      head.rotation.x = Math.PI / 2
+      head.position.z = isEvo ? 0.88 : 0.62
+      group.add(head)
+
+      // Bronze socket collar behind broadhead
+      const collar = tagShared(new THREE.Mesh(this.pommelRingGeo, this.bronzeMat))
+      collar.position.z = isEvo ? 0.64 : 0.44
+      collar.scale.setScalar(isEvo ? 0.95 : 0.68)
+      group.add(collar)
+
+      // 3 crisp angled fletching feather fins at tail
+      const finMat = isEvo ? this.boltFeatherEvoMat : this.boltFeatherMat
+      for (let f = 0; f < 3; f += 1) {
+        const fa = (f / 3) * Math.PI * 2
+        const fin = tagShared(new THREE.Mesh(this.boltFletchGeo, finMat))
+        fin.position.set(Math.cos(fa) * 0.06, Math.sin(fa) * 0.06, isEvo ? -0.56 : -0.4)
+        fin.rotation.z = fa
+        if (isEvo) fin.scale.set(1.2, 1.2, 1.3)
+        group.add(fin)
+      }
+
+      // Luminous supersonic streak tail ribbon (bright head attached to shaft, feathering toward -Z tail!)
+      const streak = tagShared(new THREE.Mesh(isEvo ? this.cometRibbonWideGeo : this.cometRibbonGeo, isEvo ? this.boltCometEvoMat : this.boltCometMat))
+      streak.rotation.x = Math.PI / 2
+      streak.position.z = isEvo ? -0.95 : -0.68
+      group.add(streak)
+
+      if (isEvo) {
+        // Spinning azure shock-ring near evolved broadhead
+        const shockRing = tagShared(new THREE.Mesh(this.pommelRingGeo, this.azureEnergyMat))
+        shockRing.position.z = 0.56
+        shockRing.scale.setScalar(2.1)
+        group.add(shockRing)
+
+        const glow = tagShared(new THREE.Sprite(this.projGlowAzureMat), false, true)
+        glow.position.z = 0.68
+        glow.scale.setScalar(1.45)
+        group.add(glow)
+      } else {
+        const glow = tagShared(new THREE.Sprite(this.projGlowGreenMat), false, true)
+        glow.position.z = 0.52
+        glow.scale.setScalar(0.85)
+        group.add(glow)
+      }
+      return group
+    }
+
+    // Leaf Darts (`leaf` & Evolved `万叶归宗`): Faceted 3D Crystalline Emerald Leaf-Kunai + Bronze Ring Pommel + Comet-Tail Ribbon!
+    const isEvoLeaf = leafEvolved || Boolean(proj.returning)
+    const kunaiMat = isEvoLeaf || proj.critical ? this.leafGoldMat : this.leafJadeMat
+    const kunai = tagShared(new THREE.Mesh(isEvoLeaf ? this.leafKunaiEvoGeo : this.leafKunaiBaseGeo, kunaiMat))
+    group.add(kunai)
+
+    // Bronze ring pommel at tang
+    const ringPommel = tagShared(new THREE.Mesh(this.pommelRingGeo, this.bronzeMat))
+    ringPommel.rotation.x = Math.PI / 2
+    ringPommel.position.z = isEvoLeaf ? -0.52 : -0.4
+    ringPommel.scale.setScalar(isEvoLeaf ? 1.15 : 0.9)
+    group.add(ringPommel)
+
+    // Luminous stretching emerald / golden-emerald comet-tail ribbon (horizontal + vertical cross plane!)
+    const ribbonGeo = isEvoLeaf ? this.cometRibbonWideGeo : this.cometRibbonGeo
+    const ribbonMat = isEvoLeaf ? this.leafCometEvoMat : this.leafCometMat
+    const tailH = tagShared(new THREE.Mesh(ribbonGeo, ribbonMat))
+    tailH.rotation.x = Math.PI / 2
+    tailH.position.z = isEvoLeaf ? -0.92 : -0.7
+    group.add(tailH)
+
+    const tailV = tagShared(new THREE.Mesh(ribbonGeo, ribbonMat))
+    tailV.rotation.order = 'ZYX'
+    tailV.rotation.set(Math.PI / 2, 0, Math.PI / 2)
+    tailV.scale.set(0.65, 0.9, 1)
+    tailV.position.z = isEvoLeaf ? -0.86 : -0.64
+    group.add(tailV)
+
+    const glow = tagShared(new THREE.Sprite(isEvoLeaf ? this.projGlowGoldMat : this.projGlowGreenMat), false, true)
+    glow.position.z = 0.14
+    glow.scale.setScalar(isEvoLeaf ? 1.48 : 1.05)
+    group.add(glow)
+
     return group
   }
 
@@ -1506,9 +2420,9 @@ export class BattleRenderer3D {
     }
     this.zoneMeshes.clear()
 
-    for (const m of this.enemyZoneMeshes.values()) {
-      this.scene.remove(m)
-      disposeObject3D(m)
+    for (const ez of this.enemyZoneMeshes.values()) {
+      this.scene.remove(ez.root)
+      disposeObject3D(ez.root)
     }
     this.enemyZoneMeshes.clear()
 
@@ -1541,20 +2455,26 @@ export class BattleRenderer3D {
       this.heroRig = buildHeroRig(characterId)
       this.heroRig.root.scale.setScalar(1.18)
       this.scene.add(this.heroRig.root)
-      const ringColor = characterId === 'qingtuan' ? 0x52e0aa : characterId === 'shimo' ? 0x67dce3 : 0xf0be54
-      this.heroRingMat.color.setHex(ringColor)
+      this.heroRingColor = characterId === 'qingtuan' ? 0x58f0b4 : characterId === 'shimo' ? 0x6ce8f2 : 0xf6cf68
+      this.heroRingMat.color.setHex(this.heroRingColor)
+      this.heroBaguaMat.color.setHex(this.heroRingColor)
     }
     for (const p of this.particles) { p.active = false; p.mesh.visible = false }
     for (const sw of this.shockwaves) { sw.active = false; sw.mesh.visible = false }
     for (const g of this.dashGhosts) { g.active = false; g.mesh.visible = false }
     for (const f of this.fissures) { f.active = false; f.mesh.visible = false }
+    this.heroShieldGroup.visible = false
     this.heroFeverAura.visible = false
     this.heroMagnetRing.visible = false
     this.heroHurtArc.visible = false
     this.hurtArcLife = 0
     this.feverSparkTimer = 0
+    this.bossCamBlend = 0
+    this.bossAuraParticleTimer = 0
     this.heroRingGroup.scale.setScalar(1)
-    this.heroRingMat.opacity = 0.65
+    this.heroRingMat.opacity = 0.72
+    this.heroBaguaMat.opacity = 0.42
+    this.heroBaguaMat.color.setHex(this.heroRingColor)
     this.impactLight.intensity = 0
     this.impactLightLife = 0
     this.levelUpPillar.visible = false
@@ -1642,7 +2562,15 @@ export class BattleRenderer3D {
     }
     this.heroYaw = lerpAngle(this.heroYaw, targetYaw, opts.battleActive ? Math.min(1, safeDt * 18) : 1)
     this.heroRig.root.rotation.y = this.heroYaw
-    this.heroRingGroup.rotation.y = this.heroYaw
+    this.heroPointerGroup.rotation.y = this.heroYaw
+
+    const feverActive = Boolean(opts.feverActive)
+    if (!opts.reducedMotion) {
+      const auraSpin = feverActive ? 2.6 : 1.0
+      this.heroOuterHaloMesh.rotation.z = state.time * 0.42 * auraSpin
+      this.heroBaguaMesh.rotation.z = -state.time * 0.56 * auraSpin
+      this.heroCompassCrystal.position.y = 0.16 + Math.sin(state.time * 4.4) * 0.032
+    }
 
     const playerHit = state.effects.find((e) => e.kind === 'player-hit' && e.life > 0.2)
     const hitFlash = playerHit ? (playerHit.life - 0.2) / 0.15 : 0
@@ -1660,14 +2588,22 @@ export class BattleRenderer3D {
       reducedMotion: opts.reducedMotion,
     })
 
-    // Shimo 3D Shield Dome
-    const shieldRatio = state.player.shieldMax > 0 ? state.player.shield / state.player.shieldMax : 0
-    this.heroShieldBubble.visible = shieldRatio > 0
-    if (shieldRatio > 0) {
-      const sp = 1 + (opts.reducedMotion ? 0 : Math.sin(state.time * 4) * 0.03)
-      this.heroShieldBubble.position.set(hx, 1.15, hz)
-      this.heroShieldBubble.scale.setScalar(sp)
-      ;(this.heroShieldBubble.material as THREE.MeshStandardMaterial).opacity = 0.14 + shieldRatio * 0.16
+    // Luminous Faceted Crystalline Cyan-Jade Octagonal Taiji Barrier Shell (active whenever hero shield > 0!)
+    const shieldActive = state.player.shield > 0
+    const shieldRatio = shieldActive
+      ? Math.min(1, state.player.shield / Math.max(1, state.player.shieldMax || state.player.shield))
+      : 0
+    this.heroShieldGroup.visible = shieldActive
+    if (shieldActive) {
+      const sp = 1 + (opts.reducedMotion ? 0 : Math.sin(state.time * 4.2) * 0.028)
+      this.heroShieldGroup.position.set(hx, 1.15, hz)
+      this.heroShieldGroup.scale.setScalar(sp)
+      this.heroShieldShellMat.opacity = 0.16 + shieldRatio * 0.16
+      this.heroShieldWireMat.opacity = 0.42 + shieldRatio * 0.34
+      if (!opts.reducedMotion) {
+        this.heroShieldRuneRing.rotation.y = state.time * 1.9
+        this.heroShieldTiltRing.rotation.z = -state.time * 1.45
+      }
     }
 
     // Active Magnet Burst Rotating Cyan-Jade Ring around Hero
@@ -1678,7 +2614,7 @@ export class BattleRenderer3D {
       const pulse = opts.reducedMotion ? 1 : 1 + Math.sin(state.time * 8.5) * 0.08
       this.heroMagnetRing.scale.setScalar(pulse)
       if (!opts.reducedMotion) this.heroMagnetRing.rotation.z = state.time * 3.8
-      ;(this.heroMagnetRing.material as THREE.MeshBasicMaterial).opacity = Math.min(0.68, (state.magnetBurstTimer ?? 0) * 0.45 + 0.22)
+      ;(this.heroMagnetRing.material as THREE.MeshBasicMaterial).opacity = Math.min(0.76, (state.magnetBurstTimer ?? 0) * 0.48 + 0.24)
     }
 
     // Directional 3D Crimson Hurt Arc around Hero
@@ -1694,57 +2630,76 @@ export class BattleRenderer3D {
       this.heroHurtArc.visible = false
     }
 
-    // Subtle Hero Ground Stance Ring pulse scaled by Combo Milestone Tier
+    // Sacred Ground Aura pulse scaled by Combo Milestone Tier + Fever Flare
     const comboTier = opts.comboTier ? Math.max(0, Math.min(5, opts.comboTier)) : 0
-    if (comboTier > 0) {
+    if (feverActive) {
+      const fPulse = opts.reducedMotion ? 0 : Math.sin(state.time * 9.0) * 0.045
+      this.heroRingGroup.scale.setScalar(1.12 + fPulse)
+      this.heroRingMat.color.setHex(0xffd24c)
+      this.heroRingMat.opacity = 0.92
+      this.heroBaguaMat.color.setHex(0xffb438)
+      this.heroBaguaMat.opacity = 0.62
+      this.heroOuterTorusMat.color.setHex(0xffe878)
+      this.heroOuterTorusMat.opacity = 0.85
+    } else if (comboTier > 0) {
       const tierPulse = opts.reducedMotion ? 0 : Math.sin(state.time * (5 + comboTier * 1.1)) * 0.03
       this.heroRingGroup.scale.setScalar(1 + comboTier * 0.03 + tierPulse)
-      this.heroRingMat.opacity = Math.min(0.95, 0.65 + comboTier * 0.055)
+      this.heroRingMat.color.setHex(this.heroRingColor)
+      this.heroRingMat.opacity = Math.min(0.95, 0.72 + comboTier * 0.048)
+      this.heroBaguaMat.color.setHex(this.heroRingColor)
+      this.heroBaguaMat.opacity = Math.min(0.56, 0.42 + comboTier * 0.025)
+      this.heroOuterTorusMat.color.setHex(0xf7d87c)
+      this.heroOuterTorusMat.opacity = 0.56 + comboTier * 0.05
     } else {
       this.heroRingGroup.scale.setScalar(1)
-      this.heroRingMat.opacity = 0.65
+      this.heroRingMat.color.setHex(this.heroRingColor)
+      this.heroRingMat.opacity = 0.72
+      this.heroBaguaMat.color.setHex(this.heroRingColor)
+      this.heroBaguaMat.opacity = 0.42
+      this.heroOuterTorusMat.color.setHex(0xf7d87c)
+      this.heroOuterTorusMat.opacity = 0.52
     }
 
-    // 3D Momentum Fever Mode Golden-Jade Aura + Orbiting Ember Crystals + Rising Flame Sparks!
-    const feverActive = Boolean(opts.feverActive)
+    // 3D Momentum Fever Mode Blazing Golden-Amber Double-Ring Lotus Array + Rising Golden Ember Sparks!
     this.heroFeverAura.visible = feverActive
     if (feverActive) {
       this.heroFeverAura.position.set(hx, 0.09, hz)
-      const auraPulse = opts.reducedMotion ? 1 : 1 + Math.sin(state.time * 9.5) * 0.055
+      const auraPulse = opts.reducedMotion ? 1 : 1 + Math.sin(state.time * 9.5) * 0.06
       this.feverOuterRing.scale.setScalar(auraPulse)
       if (!opts.reducedMotion) {
-        this.feverOuterRing.rotation.z = -state.time * 2.8
-        this.feverInnerRing.rotation.z = state.time * 3.6
-        this.feverOrbGroup.rotation.y = state.time * 5.2
+        this.feverOuterRing.rotation.y = state.time * 3.1
+        this.feverInnerRing.rotation.z = -state.time * 4.2
+        this.feverBaguaDisc.rotation.z = state.time * 2.4
+        this.feverOrbGroup.rotation.y = -state.time * 5.4
         for (let i = 0; i < this.feverOrbGroup.children.length; i += 1) {
           const orb = this.feverOrbGroup.children[i]
-          orb.position.y = 0.44 + Math.sin(state.time * 6.5 + i * 1.05) * 0.18
-          orb.rotation.y = state.time * 7 + i
-          orb.rotation.x = state.time * 4 + i
+          orb.position.y = 0.48 + Math.sin(state.time * 7.2 + i * 0.9) * 0.22
+          orb.rotation.y = state.time * 7.5 + i
+          orb.rotation.x = state.time * 4.5 + i
         }
       }
       if (opts.battleActive && !opts.reducedMotion) {
         this.feverSparkTimer -= safeDt
         if (this.feverSparkTimer <= 0) {
-          this.feverSparkTimer = 0.07
+          this.feverSparkTimer = 0.052
           for (const p of this.particles) {
             if (p.active) continue
             const ang = Math.random() * Math.PI * 2
-            const r = 0.65 + Math.random() * 0.85
+            const r = 0.7 + Math.random() * 0.98
             p.active = true
             p.mesh.visible = true
-            p.mesh.position.set(hx + Math.cos(ang) * r, 0.18 + Math.random() * 0.35, hz + Math.sin(ang) * r)
-            p.vx = Math.cos(ang) * (0.35 + Math.random() * 0.65)
-            p.vy = 2.6 + Math.random() * 2.2
-            p.vz = Math.sin(ang) * (0.35 + Math.random() * 0.65)
-            p.gravity = -0.8
-            p.maxLife = 0.38 + Math.random() * 0.22
+            p.mesh.position.set(hx + Math.cos(ang) * r, 0.18 + Math.random() * 0.4, hz + Math.sin(ang) * r)
+            p.vx = Math.cos(ang) * (0.4 + Math.random() * 0.7)
+            p.vy = 2.9 + Math.random() * 2.6
+            p.vz = Math.sin(ang) * (0.4 + Math.random() * 0.7)
+            p.gravity = -1.2
+            p.maxLife = 0.42 + Math.random() * 0.24
             p.life = p.maxLife
-            p.baseScale = 0.78 + Math.random() * 0.52
-            p.spin = (Math.random() - 0.5) * 10
+            p.baseScale = 0.82 + Math.random() * 0.56
+            p.spin = (Math.random() - 0.5) * 12
             const pm = p.mesh.material as THREE.MeshBasicMaterial
-            pm.color.setHex(Math.random() < 0.75 ? 0xffdf5c : 0x7ef5a6)
-            pm.opacity = 0.95
+            pm.color.setHex(Math.random() < 0.62 ? 0xffe054 : Math.random() < 0.85 ? 0xff9a2e : 0xfff8c8)
+            pm.opacity = 0.96
             break
           }
         }
@@ -2186,74 +3141,275 @@ export class BattleRenderer3D {
       }
     }
 
-    // 6. Sync 3D Attack Slash Ribbon Arcs (Including Evolved Dragon Staff & Tiger Fists!)
+    // 5b. Continuous Boss Ambient Threat Particles (variant-matched atmospheric pressure, intensified in Phase 2 & Enraged!)
+    if (bossNow && opts.battleActive && !opts.reducedMotion) {
+      const variant: BossVariant = bossNow.bossVariant ?? 'bamboo-giant'
+      const palette = BOSS_AURA_PALETTES[variant]
+      const isEnraged = Boolean(bossNow.enraged)
+      const isPhase2 = bossNow.phase === 2
+      const interval = isEnraged ? 0.032 : isPhase2 ? 0.052 : 0.088
+      this.bossAuraParticleTimer -= safeDt
+      if (this.bossAuraParticleTimer <= 0) {
+        this.bossAuraParticleTimer = interval
+        const bx = simToWorldX(bossNow.x)
+        const bz = simToWorldZ(bossNow.y)
+        const emitCount = isEnraged ? 3 : isPhase2 ? 2 : 1
+        let emitted = 0
+        for (const p of this.particles) {
+          if (p.active) continue
+          const ang = Math.random() * Math.PI * 2
+          const rad = 1.45 + Math.random() * (isEnraged ? 2.6 : 2.0)
+          p.active = true
+          p.mesh.visible = true
+          p.mesh.position.set(bx + Math.cos(ang) * rad, 0.2 + Math.random() * 1.4, bz + Math.sin(ang) * rad)
+          const tangentX = -Math.sin(ang)
+          const tangentZ = Math.cos(ang)
+          const swirlSpd = variant === 'thunder-sovereign' ? 1.8 : 0.85
+          p.vx = Math.cos(ang) * 0.5 + tangentX * swirlSpd
+          p.vy = (variant === 'asura-bull' ? 3.2 : 2.3) + Math.random() * (isEnraged ? 2.8 : 1.6)
+          p.vz = Math.sin(ang) * 0.5 + tangentZ * swirlSpd
+          p.gravity = variant === 'thunder-sovereign' ? 0.5 : -0.9
+          p.maxLife = 0.52 + Math.random() * 0.36
+          p.life = p.maxLife
+          p.baseScale = (isEnraged ? 1.38 : isPhase2 ? 1.15 : 0.92) * (0.75 + Math.random() * 0.5)
+          p.spin = (Math.random() - 0.5) * 12
+          const pm = p.mesh.material as THREE.MeshBasicMaterial
+          pm.color.setHex(palette[Math.floor(Math.random() * palette.length)])
+          pm.opacity = 0.94
+          emitted += 1
+          if (emitted >= emitCount) break
+        }
+        // Thunder Sovereign crackles ambient lightning arcs around its towering frame in Phase 2 / Enraged!
+        if (variant === 'thunder-sovereign' && (isPhase2 || isEnraged) && Math.random() < (isEnraged ? 0.24 : 0.12)) {
+          const arcAng = Math.random() * Math.PI * 2
+          this.spawnChainLightningArc(
+            bossNow.x + Math.cos(arcAng) * 24,
+            bossNow.y + Math.sin(arcAng) * 24,
+            arcAng + 1.3,
+            isEnraged ? 85 : 62,
+          )
+        }
+      }
+    } else {
+      this.bossAuraParticleTimer = 0
+    }
+
+    // 6. Sync 3D Attack Slash Ribbon Arcs (Thick Dual-Layered Crescent Blade Waves + Tiger-Fist & Bagua Bash Crests!)
     const liveAttacks = new Set<number>()
     for (const atk of state.attacks) {
       liveAttacks.add(atk.id)
       let obj = this.attackMeshes.get(atk.id)
       const rWorld = Math.max(1.4, atk.radius * WORLD_SCALE)
       if (!obj) {
-        const arcSpan = Math.min(Math.PI * 1.98, Math.max(0.85, atk.arc * 2))
+        const group = new THREE.Group()
+        const arcSpan = Math.min(Math.PI * 1.98, Math.max(0.88, atk.arc * 2))
         const isTiger = atk.kind === 'tiger-fists'
+        const isFists = atk.kind === 'fists' || isTiger
         const isDragon = atk.kind === 'dragon-staff'
-        const outerR = isTiger ? rWorld * 1.18 : rWorld * 1.06
-        const innerR = isTiger ? rWorld * 0.34 : rWorld * 0.44
-        const geo = createSlashArcGeometry(innerR, outerR, arcSpan, 30)
-        const color =
+        const isShield = atk.kind === 'shield' || atk.kind === 'mountain-shield'
+        const isMountainShield = atk.kind === 'mountain-shield'
+
+        const outerR = isTiger ? rWorld * 1.2 : isDragon ? rWorld * 1.14 : rWorld * 1.08
+        const innerR = isFists ? rWorld * 0.28 : rWorld * 0.36
+
+        const primaryColor =
           isDragon || atk.kind === 'whirlwind' || atk.critical
-            ? 0xffe066
+            ? 0xffe25e
             : isTiger
-              ? 0xffcf40
-              : atk.kind === 'mountain-shield'
-                ? 0x7ef7ff
-                : atk.kind === 'shield'
-                  ? 0x67dce3
+              ? 0xffc636
+              : isMountainShield
+                ? 0x72f8ff
+                : isShield
+                  ? 0x56dce8
                   : atk.kind === 'fists'
-                    ? 0xffa64d
-                    : 0x9cf086
-        const mat = new THREE.MeshBasicMaterial({
+                    ? 0xff9e3c
+                    : 0x72f598
+        const coreColor = isShield ? 0xe4ffff : isFists ? 0xfff4b8 : 0xfff8d6
+
+        // Layer 1: Thick Calligraphic Outer Curved Energy Wave
+        const outerGeo = createSlashArcGeometry(innerR, outerR, arcSpan, 30, isDragon || isTiger ? 0.36 : 0.28)
+        const outerMat = new THREE.MeshBasicMaterial({
           map: this.slashTex,
-          color,
+          color: primaryColor,
           transparent: true,
-          opacity: 0.94,
+          opacity: 0.95,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
-        const mainMesh = new THREE.Mesh(geo, mat)
-        if (isDragon || isTiger) {
-          const group = new THREE.Group()
-          group.add(mainMesh)
-          // Secondary inner radiant crescent ribbon for Evolved Dragon Staff (emerald-gold) / Tiger Fists (hot amber)!
-          const innerGeo = createSlashArcGeometry(innerR * 0.72, outerR * 0.82, arcSpan * 0.92, 26)
-          const innerMat = new THREE.MeshBasicMaterial({
+        const mainMesh = new THREE.Mesh(outerGeo, outerMat)
+        group.add(mainMesh)
+
+        // Layer 2: Inner Razor-Bright Luminous Core Arc hugging the outer blade rim!
+        const razorGeo = createSlashArcGeometry(outerR * 0.78, outerR * 1.03, arcSpan * 0.96, 26, isDragon || isTiger ? 0.38 : 0.3)
+        const razorMat = new THREE.MeshBasicMaterial({
+          map: this.slashTex,
+          color: coreColor,
+          transparent: true,
+          opacity: 0.96,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+        const razorMesh = new THREE.Mesh(razorGeo, razorMat)
+        razorMesh.position.y = 0.05
+        group.add(razorMesh)
+
+        // Layer 3: Secondary Contrasting Energy Under-Arc (emerald-gold for Dragon Staff, blazing crimson-amber for Tiger Fists, gold for Mountain Shield!)
+        if (isDragon || isTiger || isMountainShield || atk.kind === 'whirlwind') {
+          const subColor = isDragon ? 0x52f5a8 : isTiger ? 0xff6222 : isMountainShield ? 0xffe066 : 0x62f5a4
+          const subGeo = createSlashArcGeometry(innerR * 0.68, outerR * 0.84, arcSpan * 0.9, 24, 0.2)
+          const subMat = new THREE.MeshBasicMaterial({
             map: this.slashTex,
-            color: isDragon ? 0x5ef5a4 : 0xff7e26,
+            color: subColor,
             transparent: true,
-            opacity: 0.9,
+            opacity: 0.88,
             side: THREE.DoubleSide,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           })
-          const innerMesh = new THREE.Mesh(innerGeo, innerMat)
-          innerMesh.position.y = 0.14
-          group.add(innerMesh)
-          obj = group
-        } else {
-          obj = mainMesh
+          const subMesh = new THREE.Mesh(subGeo, subMat)
+          subMesh.position.y = 0.16
+          group.add(subMesh)
         }
+
+        // Layer 4: Golden Shock-Sparks arrayed along the crescent's leading edge!
+        const sparkCount = isDragon || isTiger || isMountainShield ? 7 : 5
+        const sparkMat = new THREE.MeshBasicMaterial({
+          color: isShield ? 0xb4ffff : 0xfff096,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+        for (let s = 0; s < sparkCount; s += 1) {
+          const u = (s + 0.5) / sparkCount
+          const theta = -arcSpan * 0.44 + u * arcSpan * 0.88
+          const spark = new THREE.Mesh(this.sparkDiamondGeo, sparkMat)
+          spark.userData.sharedGeo = true
+          spark.position.set(
+            Math.cos(theta) * (outerR * 0.97),
+            0.12 + Math.sin(u * Math.PI) * 0.24,
+            -Math.sin(theta) * (outerR * 0.97),
+          )
+          spark.rotation.y = theta
+          spark.scale.set(0.65, 0.65, 2.6)
+          group.add(spark)
+        }
+
+        // Layer 5a: Iron Pot Gauntlets (`fists` / `tiger-fists`) — 3D Glowing Sculpted Tiger-Fist / Golden Palm Shockwave Punch Crest!
+        if (isFists) {
+          const punchCrest = new THREE.Group()
+          punchCrest.name = 'punchCrest'
+          punchCrest.position.set(outerR * 0.68, 0.14, 0)
+
+          const palmDome = new THREE.Mesh(
+            new THREE.SphereGeometry(isTiger ? 0.62 : 0.44, 12, 8, 0, Math.PI, 0, Math.PI),
+            new THREE.MeshBasicMaterial({
+              color: isTiger ? 0xffd242 : 0xffaa44,
+              transparent: true,
+              opacity: 0.86,
+              side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          palmDome.rotation.y = Math.PI / 2
+          palmDome.scale.set(1.18, 0.92, 0.72)
+          punchCrest.add(palmDome)
+
+          // 4 Sculpted Golden Knuckle / Roaring Tiger-Claw Energy Ridges surging forward along +X!
+          const ridgeMat = new THREE.MeshBasicMaterial({
+            color: isTiger ? 0xfff4a8 : 0xffe488,
+            transparent: true,
+            opacity: 0.94,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+          const ridgeGeo = new THREE.ConeGeometry(isTiger ? 0.11 : 0.08, isTiger ? 0.78 : 0.54, 4)
+          for (let k = 0; k < 4; k += 1) {
+            const zOff = (k - 1.5) * (isTiger ? 0.24 : 0.18)
+            const yOff = k === 1 || k === 2 ? 0.1 : -0.02
+            const ridge = new THREE.Mesh(ridgeGeo, ridgeMat)
+            ridge.rotation.z = -Math.PI / 2
+            ridge.position.set(isTiger ? 0.34 : 0.22, yOff, zOff)
+            punchCrest.add(ridge)
+          }
+
+          // Tiger-Fists roaring outer golden pressure ring
+          if (isTiger) {
+            const roarRing = new THREE.Mesh(
+              new THREE.TorusGeometry(0.68, 0.05, 6, 20),
+              new THREE.MeshBasicMaterial({
+                color: 0xff8424,
+                transparent: true,
+                opacity: 0.9,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+              }),
+            )
+            roarRing.rotation.y = Math.PI / 2
+            roarRing.position.x = 0.06
+            punchCrest.add(roarRing)
+          }
+          group.add(punchCrest)
+        }
+
+        // Layer 5b: Iron Bamboo Shield (`shield` / `mountain-shield`) — Ornate Cyan-Gold Carved Bagua Bash Wave!
+        if (isShield) {
+          const bashWave = new THREE.Group()
+          bashWave.name = 'bashWave'
+          bashWave.position.set(outerR * 0.72, 0.16, 0)
+
+          const baguaWall = new THREE.Mesh(
+            new THREE.PlaneGeometry(isMountainShield ? 1.95 : 1.48, isMountainShield ? 1.55 : 1.18),
+            new THREE.MeshBasicMaterial({
+              map: this.baguaTex,
+              color: isMountainShield ? 0xffe478 : 0x7ef8ff,
+              transparent: true,
+              opacity: 0.9,
+              side: THREE.DoubleSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          baguaWall.rotation.y = Math.PI / 2
+          baguaWall.rotation.z = 0.16
+          bashWave.add(baguaWall)
+
+          const bashRim = new THREE.Mesh(
+            new THREE.TorusGeometry(isMountainShield ? 0.88 : 0.66, 0.055, 6, 8),
+            new THREE.MeshBasicMaterial({
+              color: isMountainShield ? 0x7cf7ff : 0xffe278,
+              transparent: true,
+              opacity: 0.92,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          bashRim.rotation.y = Math.PI / 2
+          bashWave.add(bashRim)
+          group.add(bashWave)
+        }
+
+        obj = group
         this.scene.add(obj)
         this.attackMeshes.set(atk.id, obj)
       }
       obj.position.set(simToWorldX(atk.x), 1.02, simToWorldZ(atk.y))
       obj.rotation.y = -atk.angle
-      const maxLife = atk.kind === 'tiger-fists' || atk.kind === 'dragon-staff' ? 0.24 : 0.18
+      const maxLife = atk.kind === 'tiger-fists' || atk.kind === 'dragon-staff' || atk.kind === 'mountain-shield' ? 0.24 : 0.18
       const lifeRatio = Math.min(1, atk.life / maxLife)
-      const swingScale = (atk.kind === 'tiger-fists' ? 1.04 : 0.88) + (1 - lifeRatio) * 0.18
+      const prog = 1 - lifeRatio
+      const swingScale = (atk.kind === 'tiger-fists' ? 1.02 : 0.88) + prog * 0.22
       obj.scale.set(swingScale, 1, swingScale)
+      const punchCrest = obj.getObjectByName('punchCrest')
+      if (punchCrest) punchCrest.position.x = rWorld * (0.58 + prog * 0.42)
+      const bashWave = obj.getObjectByName('bashWave')
+      if (bashWave) bashWave.position.x = rWorld * (0.62 + prog * 0.34)
       obj.traverse((child) => {
         if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
-          child.material.opacity = lifeRatio * 0.94
+          child.material.opacity = lifeRatio * 0.95
         }
       })
     }
@@ -2322,6 +3478,22 @@ export class BattleRenderer3D {
       }
       obj.position.set(simToWorldX(proj.x), 1.0, simToWorldZ(proj.y))
       obj.rotation.y = Math.atan2(proj.vx, proj.vy)
+      if (!opts.reducedMotion) {
+        if (proj.kind === 'firecracker') {
+          const spark = obj.getObjectByName('fuseSpark')
+          if (spark) {
+            const flicker = 0.78 + Math.sin(state.time * 42 + proj.id * 3.1) * 0.34
+            spark.scale.setScalar(flicker)
+            spark.rotation.z = state.time * 18 + proj.id
+          }
+        } else if (proj.kind === 'thunder-firecracker') {
+          const arcs = obj.getObjectByName('thunderArcs')
+          if (arcs) {
+            arcs.rotation.x = state.time * 14 + proj.id
+            arcs.rotation.y = -state.time * 11 + proj.id
+          }
+        }
+      }
     }
     for (const [id, obj] of this.playerProjMeshes) {
       if (!livePProj.has(id)) {
@@ -2382,6 +3554,10 @@ export class BattleRenderer3D {
       const bz = hz + Math.sin(ang) * bladeRadius
       bObj.position.set(bx, 0.96, bz)
       bObj.rotation.y = -ang
+      if (bladeEvolved && !opts.reducedMotion) {
+        const bLightning = bObj.getObjectByName('bladeLightning')
+        if (bLightning) bLightning.visible = Math.sin(state.time * 28 + i * 2.1) > -0.35
+      }
       bladeCoords.push([bx, bz])
     }
     for (const [i, obj] of this.bladeMeshes) {
@@ -2392,13 +3568,16 @@ export class BattleRenderer3D {
       }
     }
 
-    // Evolved 万竹风雷阵 swirling ground wind ring + crackling cyan-gold lightning arcs between blades!
+    // Evolved 万竹风雷阵 swirling ground wind-thunder vortex ring + crackling cyan-gold lightning arcs between blades!
     const showBladeEvolvedFx = bladeEvolved && bladeCount >= 2
     this.bladeWindRing.visible = showBladeEvolvedFx
     if (showBladeEvolvedFx) {
-      this.bladeWindRing.position.set(hx, 0.09, hz)
+      this.bladeWindRing.position.set(hx, 0.095, hz)
       this.bladeWindRing.scale.setScalar(bladeRadius)
-      if (!opts.reducedMotion) this.bladeWindRing.rotation.z = -state.time * 4.5
+      if (!opts.reducedMotion) {
+        this.bladeWindOuter.rotation.z = -state.time * 3.8
+        this.bladeWindInner.rotation.z = state.time * 5.2
+      }
       for (let i = 0; i < this.bladeArcLines.length; i += 1) {
         const line = this.bladeArcLines[i]
         if (i >= bladeCoords.length) {
@@ -2409,12 +3588,13 @@ export class BattleRenderer3D {
         const [x1, z1] = bladeCoords[i]
         const [x2, z2] = bladeCoords[(i + 1) % bladeCoords.length]
         const posAttr = line.geometry.getAttribute('position') as THREE.BufferAttribute
-        const jitterAmp = opts.reducedMotion ? 0.08 : 0.32
-        for (let s = 0; s < 5; s += 1) {
-          const u = s / 4
-          const jx = s === 0 || s === 4 ? 0 : (Math.random() - 0.5) * jitterAmp
-          const jy = s === 0 || s === 4 ? 0 : (Math.random() - 0.5) * jitterAmp
-          const jz = s === 0 || s === 4 ? 0 : (Math.random() - 0.5) * jitterAmp
+        const jitterAmp = opts.reducedMotion ? 0.08 : 0.36
+        for (let s = 0; s < 7; s += 1) {
+          const u = s / 6
+          const env = Math.sin(u * Math.PI)
+          const jx = s === 0 || s === 6 ? 0 : (Math.random() - 0.5) * jitterAmp * env
+          const jy = s === 0 || s === 6 ? 0 : (Math.random() - 0.5) * jitterAmp * env
+          const jz = s === 0 || s === 6 ? 0 : (Math.random() - 0.5) * jitterAmp * env
           posAttr.setXYZ(s, x1 + (x2 - x1) * u + jx, 0.98 + jy, z1 + (z2 - z1) * u + jz)
         }
         posAttr.needsUpdate = true
@@ -2440,6 +3620,16 @@ export class BattleRenderer3D {
       }
       tEntry.group.position.set(simToWorldX(turret.x), 0, simToWorldZ(turret.y))
       tEntry.group.rotation.y = Math.atan2(Math.cos(turret.angle), Math.sin(turret.angle))
+      if (!opts.reducedMotion) {
+        const runeRing = tEntry.group.userData.runeRing as THREE.Object3D | undefined
+        if (runeRing) runeRing.rotation.y = state.time * 1.65 + turret.id
+        const sights = tEntry.group.userData.sightCrystals as THREE.Object3D[] | undefined
+        if (sights) {
+          for (let s = 0; s < sights.length; s += 1) {
+            sights[s].rotation.y = state.time * 3.2 + s * 1.4
+          }
+        }
+      }
     }
     for (const [id, tEntry] of this.turretEntries) {
       if (!liveTurrets.has(id)) {
@@ -2449,7 +3639,7 @@ export class BattleRenderer3D {
       }
     }
 
-    // 10. Ground Zones (Bagua Seal Mountain Zone, Celestial Flame Evolved Wine Zone, & Fox Slowing Mist)
+    // 10. Ground Zones (Mystic Fire Cauldron Pool, Immortal Phoenix Cauldron, & Tectonic Mountain Earth-Seal — ZERO flat discs!)
     const evolvedGourd = Boolean(state.evolvedWeapons?.['panda-wine-gourd'])
     const liveZones = new Set<number>()
     for (const z of state.groundZones) {
@@ -2466,69 +3656,231 @@ export class BattleRenderer3D {
         const rW = z.radius * WORLD_SCALE
         let mainMat: THREE.MeshBasicMaterial
         let spinMesh: THREE.Object3D | undefined
+        let innerSpin: THREE.Object3D | undefined
         let ringMat: THREE.MeshBasicMaterial | undefined
+        const extraMats: THREE.MeshBasicMaterial[] = []
+        const flames: ZoneEntry['flames'] = []
+        let spikes: THREE.Object3D | undefined
 
         if (isMountain) {
-          // 不动熊山 — Rotating Bagua Seal Ground Formation!
+          // 不动熊山 — Expanding Carved Earth-Seal + Jagged Glowing Jade-Gold Tectonic Stone Spikes!
           mainMat = new THREE.MeshBasicMaterial({
             map: this.baguaTex,
-            color: 0x7ef5ff,
+            color: 0x7ef7ff,
             transparent: true,
-            opacity: 0.62,
+            opacity: 0.72,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           })
-          const seal = new THREE.Mesh(new THREE.PlaneGeometry(rW * 2.1, rW * 2.1), mainMat)
+          const seal = new THREE.Mesh(new THREE.PlaneGeometry(rW * 2.15, rW * 2.15), mainMat)
           seal.rotation.x = -Math.PI / 2
           root.add(seal)
           spinMesh = seal
-        } else if (isEvoWine) {
-          // 仙火焚天鼎 — Golden-Jade Phoenix Flame with Spinning Glow Ring!
-          mainMat = new THREE.MeshBasicMaterial({
-            color: 0x52f29c,
-            transparent: true,
-            opacity: 0.48,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          })
-          const disc = new THREE.Mesh(new THREE.CircleGeometry(rW, 32), mainMat)
-          disc.rotation.x = -Math.PI / 2
-          root.add(disc)
 
           ringMat = new THREE.MeshBasicMaterial({
-            color: 0xffd858,
+            map: this.sacredHaloTex,
+            color: 0xffe066,
             transparent: true,
-            opacity: 0.85,
-            side: THREE.DoubleSide,
+            opacity: 0.78,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           })
-          const outerRing = new THREE.Mesh(new THREE.RingGeometry(rW * 0.86, rW * 1.02, 12), ringMat)
-          outerRing.rotation.x = -Math.PI / 2
-          outerRing.position.y = 0.02
-          root.add(outerRing)
-          spinMesh = outerRing
-        } else {
-          mainMat = new THREE.MeshBasicMaterial({
-            color: 0xf59238,
+          const outerHalo = new THREE.Mesh(new THREE.PlaneGeometry(rW * 2.35, rW * 2.35), ringMat)
+          outerHalo.rotation.x = -Math.PI / 2
+          outerHalo.position.y = 0.015
+          root.add(outerHalo)
+          innerSpin = outerHalo
+
+          // 7 Jagged Glowing Jade-Gold Tectonic Stone Spikes erupting around the perimeter!
+          const spikesGroup = new THREE.Group()
+          const stoneMat = createFigurineMaterial({
+            color: 0x3b5856,
+            emissive: 0x26b8c4,
+            emissiveIntensity: 0.65,
+            roughness: 0.45,
+            metalness: 0.25,
+            flatShading: true,
+            rimColor: 0xffe484,
+            rimStrength: 0.72,
+          })
+          const runeGoldMat = new THREE.MeshBasicMaterial({
+            color: 0xffe478,
             transparent: true,
-            opacity: 0.36,
+            opacity: 0.85,
+            blending: THREE.AdditiveBlending,
             depthWrite: false,
           })
-          const disc = new THREE.Mesh(new THREE.CircleGeometry(rW, 28), mainMat)
-          disc.rotation.x = -Math.PI / 2
-          root.add(disc)
+          extraMats.push(runeGoldMat)
+          const spikeCount = 7
+          for (let s = 0; s < spikeCount; s += 1) {
+            const ang = (s / spikeCount) * Math.PI * 2 + 0.25
+            const dist = rW * (0.72 + (s % 2) * 0.14)
+            const hScale = 0.72 + (s % 3) * 0.24
+            const spike = new THREE.Mesh(this.stoneSpikeGeo, stoneMat)
+            spike.userData.sharedGeo = true
+            spike.position.set(Math.cos(ang) * dist, 0.56 * hScale, Math.sin(ang) * dist)
+            spike.scale.set(0.85 + (s % 2) * 0.28, hScale, 0.85 + (s % 2) * 0.28)
+            spike.rotation.set(Math.sin(ang) * 0.26, ang, -Math.cos(ang) * 0.26)
+            spikesGroup.add(spike)
+
+            const baseGem = new THREE.Mesh(this.sparkDiamondGeo, runeGoldMat)
+            baseGem.userData.sharedGeo = true
+            baseGem.position.set(Math.cos(ang) * (dist - 0.12), 0.18, Math.sin(ang) * (dist - 0.12))
+            baseGem.scale.set(1.2, 1.8, 1.2)
+            spikesGroup.add(baseGem)
+          }
+          root.add(spikesGroup)
+          spikes = spikesGroup
+        } else {
+          // Wine Gourd (`wine`) & Evolved Immortal Fire Cauldron (`仙火焚天鼎`):
+          // Rotating painted fiery rune pool + counter-rotating outer rune ring + 5-7 animated flickering 3D tapered flame tongues!
+          mainMat = new THREE.MeshBasicMaterial({
+            map: this.firePoolTex,
+            color: isEvoWine ? 0x58f7a6 : 0xff8c28,
+            transparent: true,
+            opacity: isEvoWine ? 0.82 : 0.74,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+          const pool = new THREE.Mesh(new THREE.PlaneGeometry(rW * 2.18, rW * 2.18), mainMat)
+          pool.rotation.x = -Math.PI / 2
+          root.add(pool)
+          spinMesh = pool
+
+          ringMat = new THREE.MeshBasicMaterial({
+            map: isEvoWine ? this.baguaTex : this.sacredHaloTex,
+            color: isEvoWine ? 0xffdc54 : 0xffb842,
+            transparent: true,
+            opacity: isEvoWine ? 0.78 : 0.66,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+          const runeRing = new THREE.Mesh(new THREE.PlaneGeometry(rW * 2.28, rW * 2.28), ringMat)
+          runeRing.rotation.x = -Math.PI / 2
+          runeRing.position.y = 0.015
+          root.add(runeRing)
+          innerSpin = runeRing
+
+          // 3D Sculpted Animated Flickering Flame Tongues (5 for base wine gourd, 7 for evolved Immortal Fire Cauldron!)
+          const flameCount = isEvoWine ? 7 : 5
+          const outerFlameMat = new THREE.MeshBasicMaterial({
+            color: isEvoWine ? 0x4ef59e : 0xff6218,
+            transparent: true,
+            opacity: 0.78,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+          const coreFlameMat = new THREE.MeshBasicMaterial({
+            color: isEvoWine ? 0xffe468 : 0xffe266,
+            transparent: true,
+            opacity: 0.92,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+          extraMats.push(outerFlameMat, coreFlameMat)
+
+          for (let f = 0; f < flameCount; f += 1) {
+            const isCenter = f === 0
+            const ang = (f / Math.max(1, flameCount - 1)) * Math.PI * 2 + z.id * 0.7
+            const dist = isCenter ? 0 : rW * (0.44 + (f % 2) * 0.24)
+            const flameCluster = new THREE.Group()
+            const baseScale = isCenter ? (isEvoWine ? 1.38 : 1.15) : (isEvoWine ? 1.05 : 0.84) + (f % 2) * 0.16
+
+            const outerTongue = new THREE.Mesh(this.flameTongueGeo, outerFlameMat)
+            outerTongue.userData.sharedGeo = true
+            flameCluster.add(outerTongue)
+
+            const coreTongue = new THREE.Mesh(this.flameTongueGeo, coreFlameMat)
+            coreTongue.userData.sharedGeo = true
+            coreTongue.scale.set(0.56, 0.74, 0.56)
+            coreTongue.position.y = 0.04
+            flameCluster.add(coreTongue)
+
+            flameCluster.position.set(Math.cos(ang) * dist, 0.02, Math.sin(ang) * dist)
+            flameCluster.rotation.y = ang
+            flameCluster.scale.set(baseScale, baseScale, baseScale)
+            root.add(flameCluster)
+            flames.push({
+              mesh: flameCluster,
+              baseY: 0.02,
+              phase: f * 1.35 + z.id * 0.9,
+              speed: 7.4 + (f % 3) * 1.4,
+              scaleY: baseScale,
+            })
+          }
         }
         this.scene.add(root)
-        zEntry = { root, mainMat, spinMesh, ringMat, kind: z.kind, evolved: isEvoWine }
+        zEntry = {
+          root,
+          mainMat,
+          spinMesh,
+          innerSpin,
+          ringMat,
+          extraMats,
+          flames,
+          spikes,
+          age: 0,
+          emberTimer: 0,
+          kind: z.kind,
+          evolved: isEvoWine,
+        }
         this.zoneMeshes.set(z.id, zEntry)
       }
-      zEntry.root.position.set(simToWorldX(z.x), 0.045, simToWorldZ(z.y))
+
+      const zwx = simToWorldX(z.x)
+      const zwz = simToWorldZ(z.y)
+      zEntry.root.position.set(zwx, 0.045, zwz)
+      if (opts.battleActive) zEntry.age += safeDt
       const fade = Math.min(1, z.life * 2, (z.duration - z.life) * 4)
-      zEntry.mainMat.opacity = fade * (isMountain ? 0.68 : isEvoWine ? 0.52 : 0.36)
-      if (zEntry.ringMat) zEntry.ringMat.opacity = fade * 0.86
-      if (zEntry.spinMesh && !opts.reducedMotion) {
-        zEntry.spinMesh.rotation.z = state.time * (isMountain ? 0.85 : 2.1) + z.id
+      zEntry.mainMat.opacity = fade * (isMountain ? 0.74 : isEvoWine ? 0.84 : 0.74)
+      if (zEntry.ringMat) zEntry.ringMat.opacity = fade * (isMountain ? 0.82 : 0.72)
+      for (const em of zEntry.extraMats) em.opacity = fade * 0.86
+
+      if (!opts.reducedMotion) {
+        if (zEntry.spinMesh) zEntry.spinMesh.rotation.z = state.time * (isMountain ? 0.78 : isEvoWine ? 1.85 : 1.4) + z.id
+        if (zEntry.innerSpin) zEntry.innerSpin.rotation.z = -state.time * (isMountain ? 1.15 : 1.25) - z.id
+      }
+      if (zEntry.spikes) {
+        const pop = Math.min(1, zEntry.age / 0.18)
+        const easeOut = 1 - Math.pow(1 - pop, 3)
+        zEntry.spikes.scale.set(1, Math.max(0.08, easeOut * fade), 1)
+      }
+      if (zEntry.flames.length > 0) {
+        for (const fl of zEntry.flames) {
+          const flick = opts.reducedMotion ? 1 : 0.82 + Math.sin(state.time * fl.speed + fl.phase) * 0.24
+          const lean = opts.reducedMotion ? 0 : Math.cos(state.time * (fl.speed * 0.7) + fl.phase) * 0.16
+          fl.mesh.scale.set(fl.scaleY * (0.94 + (1 - flick) * 0.18), fl.scaleY * flick * Math.max(0.12, fade), fl.scaleY * (0.94 + (1 - flick) * 0.18))
+          fl.mesh.rotation.z = lean
+          if (!opts.reducedMotion) fl.mesh.rotation.y += safeDt * 1.4
+        }
+        // Emit rising ember sparks from the cauldron fire pool!
+        if (opts.battleActive && !opts.reducedMotion) {
+          zEntry.emberTimer -= safeDt
+          if (zEntry.emberTimer <= 0) {
+            zEntry.emberTimer = isEvoWine ? 0.12 : 0.19
+            const rW = z.radius * WORLD_SCALE
+            for (const p of this.particles) {
+              if (p.active) continue
+              const ang = Math.random() * Math.PI * 2
+              const dist = Math.random() * rW * 0.78
+              p.active = true
+              p.mesh.visible = true
+              p.mesh.position.set(zwx + Math.cos(ang) * dist, 0.25 + Math.random() * 0.4, zwz + Math.sin(ang) * dist)
+              p.vx = (Math.random() - 0.5) * 0.7
+              p.vy = 2.4 + Math.random() * 2.1
+              p.vz = (Math.random() - 0.5) * 0.7
+              p.gravity = -0.6
+              p.maxLife = 0.42 + Math.random() * 0.24
+              p.life = p.maxLife
+              p.baseScale = isEvoWine ? 0.85 : 0.72
+              p.spin = (Math.random() - 0.5) * 9
+              const pm = p.mesh.material as THREE.MeshBasicMaterial
+              pm.color.setHex(isEvoWine ? (Math.random() < 0.5 ? 0x62f5a8 : 0xffe468) : (Math.random() < 0.55 ? 0xff9228 : 0xffe066))
+              pm.opacity = 0.94
+              break
+            }
+          }
+        }
       }
     }
     for (const [id, zEntry] of this.zoneMeshes) {
@@ -2539,27 +3891,53 @@ export class BattleRenderer3D {
       }
     }
 
+    // Enemy Slowing Mist Zones — Swirling Mystical Violet Rune Pool (ZERO flat circles!)
     const liveEnemyZones = new Set<number>()
     for (const z of state.enemyZones) {
       liveEnemyZones.add(z.id)
-      let m = this.enemyZoneMeshes.get(z.id)
-      if (!m) {
-        m = new THREE.Mesh(
-          new THREE.CircleGeometry(z.radius * WORLD_SCALE, 28),
-          new THREE.MeshBasicMaterial({ color: 0x9b52e0, transparent: true, opacity: 0.28, depthWrite: false }),
-        )
-        m.rotation.x = -Math.PI / 2
-        this.scene.add(m)
-        this.enemyZoneMeshes.set(z.id, m)
+      let ezEntry = this.enemyZoneMeshes.get(z.id)
+      if (!ezEntry) {
+        const root = new THREE.Group()
+        const rW = z.radius * WORLD_SCALE
+        const poolMat = new THREE.MeshBasicMaterial({
+          map: this.firePoolTex,
+          color: 0xa44cf2,
+          transparent: true,
+          opacity: 0.42,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+        const pool = new THREE.Mesh(new THREE.PlaneGeometry(rW * 2.1, rW * 2.1), poolMat)
+        pool.rotation.x = -Math.PI / 2
+        root.add(pool)
+
+        const ringMat = new THREE.MeshBasicMaterial({
+          map: this.sacredHaloTex,
+          color: 0xd078ff,
+          transparent: true,
+          opacity: 0.48,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+        const ring = new THREE.Mesh(new THREE.PlaneGeometry(rW * 2.2, rW * 2.2), ringMat)
+        ring.rotation.x = -Math.PI / 2
+        ring.position.y = 0.01
+        root.add(ring)
+
+        this.scene.add(root)
+        ezEntry = { root, poolMat, ringMat, spinMesh: pool }
+        this.enemyZoneMeshes.set(z.id, ezEntry)
       }
-      m.position.set(simToWorldX(z.x), 0.04, simToWorldZ(z.y))
+      ezEntry.root.position.set(simToWorldX(z.x), 0.04, simToWorldZ(z.y))
       const fade = Math.min(1, z.life * 2, (z.duration - z.life) * 4)
-      ;(m.material as THREE.MeshBasicMaterial).opacity = fade * 0.28
+      ezEntry.poolMat.opacity = fade * 0.44
+      ezEntry.ringMat.opacity = fade * 0.5
+      if (!opts.reducedMotion) ezEntry.spinMesh.rotation.z = -state.time * 1.15 + z.id
     }
-    for (const [id, m] of this.enemyZoneMeshes) {
+    for (const [id, ezEntry] of this.enemyZoneMeshes) {
       if (!liveEnemyZones.has(id)) {
-        this.scene.remove(m)
-        disposeObject3D(m)
+        this.scene.remove(ezEntry.root)
+        disposeObject3D(ezEntry.root)
         this.enemyZoneMeshes.delete(id)
       }
     }
@@ -2746,40 +4124,88 @@ export class BattleRenderer3D {
 
           hg.add(outerRing, fill, bubbles, magmaBurst)
         } else {
-          // Existing Root Spikes & Shockwave hazard rings
-          const ring = new THREE.Mesh(
-            new THREE.RingGeometry(rW * 0.85, rW, 32),
+          // Heavy Boss Root Spikes & Shockwave Multi-Ring Ground Telegraphs + Eruption Meshes!
+          const isShock = h.kind === 'shockwave'
+          const outerHalo = new THREE.Mesh(
+            new THREE.PlaneGeometry(rW * 2.18, rW * 2.18),
             new THREE.MeshBasicMaterial({
-              color: h.kind === 'shockwave' ? 0xff4858 : 0xb852f5,
+              map: this.sacredHaloTex,
+              color: isShock ? 0xff4658 : 0xc058ff,
               transparent: true,
-              opacity: 0.82,
-              side: THREE.DoubleSide,
+              opacity: 0.9,
+              blending: THREE.AdditiveBlending,
               depthWrite: false,
             }),
           )
-          ring.rotation.x = -Math.PI / 2
-          ring.position.y = 0.06
-          const fill = new THREE.Mesh(
-            new THREE.CircleGeometry(rW, 28),
-            new THREE.MeshBasicMaterial({ color: 0x7024a8, transparent: true, opacity: 0.24, depthWrite: false }),
-          )
-          fill.rotation.x = -Math.PI / 2
-          fill.position.y = 0.05
-          hg.add(ring, fill)
+          outerHalo.name = 'warnRing'
+          outerHalo.rotation.x = -Math.PI / 2
+          outerHalo.position.y = 0.065
 
-          const spikes = new THREE.Group()
-          spikes.name = 'spikes'
-          spikes.visible = false
-          const spikeMat = createFigurineMaterial({ color: 0x5c2c7a, emissive: 0xa838f5, emissiveIntensity: 0.85 })
-          for (let s = 0; s < 5; s += 1) {
-            const ang = (s / 5) * Math.PI * 2
-            const cone = new THREE.Mesh(new THREE.ConeGeometry(0.28, s === 0 ? 3.2 : 2.1, 6), spikeMat)
-            cone.position.set(s === 0 ? 0 : Math.cos(ang) * rW * 0.42, s === 0 ? 1.5 : 1.0, s === 0 ? 0 : Math.sin(ang) * rW * 0.42)
-            cone.rotation.z = s === 0 ? 0 : -Math.cos(ang) * 0.28
-            cone.castShadow = true
-            spikes.add(cone)
+          const innerPulse = new THREE.Mesh(
+            new THREE.PlaneGeometry(rW * 1.9, rW * 1.9),
+            new THREE.MeshBasicMaterial({
+              map: this.firePoolTex,
+              color: isShock ? 0xff3248 : 0x8628c8,
+              transparent: true,
+              opacity: 0.38,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          )
+          innerPulse.name = 'warnFill'
+          innerPulse.rotation.x = -Math.PI / 2
+          innerPulse.position.y = 0.052
+          hg.add(outerHalo, innerPulse)
+
+          if (!isShock) {
+            const spikes = new THREE.Group()
+            spikes.name = 'spikes'
+            spikes.visible = false
+            const spikeMat = createFigurineMaterial({
+              color: 0x421d5e,
+              emissive: 0xb438ff,
+              emissiveIntensity: 1.05,
+              roughness: 0.36,
+              flatShading: true,
+              rimColor: 0xff86ff,
+              rimStrength: 0.72,
+            })
+            const collarMat = createFigurineMaterial({
+              color: 0x261a2e,
+              emissive: 0x7220a8,
+              emissiveIntensity: 0.6,
+              roughness: 0.55,
+              flatShading: true,
+            })
+            // 7 Jagged Faceted Corrupted Thorny Root Spikes + Shattered Obsidian Collar!
+            for (let s = 0; s < 7; s += 1) {
+              const isCenter = s === 0
+              const ang = ((s - 1) / 6) * Math.PI * 2
+              const cone = new THREE.Mesh(
+                new THREE.ConeGeometry(isCenter ? 0.36 : 0.24, isCenter ? 3.7 : 2.35 + (s % 2) * 0.55, 5),
+                spikeMat,
+              )
+              cone.position.set(
+                isCenter ? 0 : Math.cos(ang) * rW * 0.46,
+                isCenter ? 1.75 : 1.08,
+                isCenter ? 0 : Math.sin(ang) * rW * 0.46,
+              )
+              cone.rotation.set(
+                isCenter ? 0 : Math.sin(ang) * 0.34,
+                ang,
+                isCenter ? 0 : -Math.cos(ang) * 0.34,
+              )
+              cone.castShadow = true
+              spikes.add(cone)
+
+              if (!isCenter) {
+                const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), collarMat)
+                rock.position.set(Math.cos(ang) * rW * 0.62, 0.16, Math.sin(ang) * rW * 0.62)
+                spikes.add(rock)
+              }
+            }
+            hg.add(spikes)
           }
-          hg.add(spikes)
         }
 
         this.scene.add(hg)
@@ -2877,11 +4303,54 @@ export class BattleRenderer3D {
           }
         }
       } else {
+        const warnProg = Math.max(0, Math.min(1, 1 - h.life / Math.max(0.05, h.duration)))
+        const warnRing = hg.getObjectByName('warnRing')
+        if (warnRing && !opts.reducedMotion) {
+          warnRing.rotation.z = state.time * (h.kind === 'shockwave' ? 2.8 : 1.8) + h.id
+        }
+        const warnFill = hg.getObjectByName('warnFill') as THREE.Mesh | undefined
+        if (warnFill) {
+          warnFill.scale.setScalar(h.triggered ? 1.06 : 0.25 + warnProg * 0.78)
+          ;(warnFill.material as THREE.MeshBasicMaterial).opacity = h.triggered ? 0.56 : 0.24 + warnProg * 0.36
+        }
+        if (h.triggered && !this.triggeredHazardIds.has(h.id)) {
+          this.triggeredHazardIds.add(h.id)
+          if (h.kind === 'shockwave') {
+            // Heavy multi-ring concentric Boss shockwave slam + strong rhythmic camera punch!
+            this.spawnShockwave(hwx, hwz, 0xff4658, 0.45, Math.max(3.6, rW * 1.15), 0.36)
+            this.spawnShockwave(hwx, hwz, 0xffc858, 0.3, Math.max(2.6, rW * 0.82), 0.28)
+            this.spawnShockwave(hwx, hwz, 0xd058ff, 0.75, Math.max(4.6, rW * 1.38), 0.48)
+            this.spawnGroundFissure(hwx, hwz, Math.min(2.1, rW * 0.52), 0x7c1f36, 3.0)
+            this.flashImpactLight(hwx, hwz, 0xff5268, 20)
+            this.triggerShake(0.48, 0.22)
+            this.spawnParticlesPalette(hwx, hwz, [0xff4858, 0xffc858, 0xd058ff], 14, {
+              speedMin: 2.8,
+              speedMax: 7.4,
+              vyMin: 3.4,
+              vyMax: 7.8,
+              scale: 1.32,
+            })
+          } else {
+            // Heavy Boss corrupted root eruption: twin concentric waves + fissure + camera punch!
+            this.spawnShockwave(hwx, hwz, 0xc858ff, 0.4, Math.max(2.6, rW * 1.18), 0.34)
+            this.spawnShockwave(hwx, hwz, 0xff5888, 0.25, Math.max(1.9, rW * 0.85), 0.26)
+            this.spawnGroundFissure(hwx, hwz, Math.min(1.6, rW * 0.45), 0x5c1e86, 2.8)
+            this.flashImpactLight(hwx, hwz, 0xc058ff, 17)
+            this.triggerShake(0.38, 0.18)
+            this.spawnParticlesPalette(hwx, hwz, [0xc058ff, 0x7624b8, 0xff86d0], 12, {
+              speedMin: 2.2,
+              speedMax: 5.8,
+              vyMin: 4.2,
+              vyMax: 8.6,
+              scale: 1.22,
+            })
+          }
+        }
         const spikes = hg.getObjectByName('spikes')
         if (spikes) {
           spikes.visible = h.triggered && h.kind === 'root'
           if (h.triggered) {
-            const a = Math.max(0, (h.life + 0.28) / 0.28)
+            const a = Math.max(0, Math.min(1, (h.life + 0.28) / 0.28))
             spikes.scale.set(1, Math.max(0.1, a), 1)
           }
         }
@@ -3014,22 +4483,40 @@ export class BattleRenderer3D {
     // 13. Update World Atmosphere (Bamboo Sway, Lanterns, Leaves, Fireflies, Wave + Fever Lighting)
     this.world.update(state.time, safeDt, state.wave, bossNow?.phase ?? 0, Boolean(bossNow?.enraged), opts.reducedMotion, feverActive)
 
-    // 14. Smooth Isometric 3D Camera Follow + Boss Framing + Fever Pull-In + Screen Shake
+    // 14. Smooth Isometric 3D Camera Follow + Cinematic Boss Dual-Focus Framing + Fever Pull-In + Screen Shake
     const clampX = THREE.MathUtils.clamp(hx, -24, 24)
     const clampZ = THREE.MathUtils.clamp(hz, -12, 13)
-    const bossZoom = bossNow ? 2.5 : 0
+    const bossBlendTarget = bossNow ? 1 : 0
+    this.bossCamBlend += (bossBlendTarget - this.bossCamBlend) * (opts.battleActive ? Math.min(1, safeDt * 3.2) : 1)
+    const bossIntroActive = Boolean(bossNow && state.bossIntroTime > 0)
+    const bossDistMul = 1 + this.bossCamBlend * (bossIntroActive ? 0.22 : 0.16)
     const feverPullY = feverActive ? -0.75 : 0
     const feverPullZ = feverActive ? -0.68 : 0
-    const desiredCamX = clampX
-    const desiredCamY = 16.8 + bossZoom + feverPullY
-    const desiredCamZ = clampZ + 17.0 + bossZoom * 0.88 + feverPullZ
-    const camLerp = opts.battleActive ? Math.min(1, safeDt * 7.5) : 1
+
+    // Cinematic dual-focus framing: during Boss intro pan halfway toward the Boss so its full towering silhouette
+    // & rotating ground domain ring dominate the screen; during combat keep a generous 28% Boss bias!
+    let bossBiasX = 0
+    let bossBiasZ = 0
+    if (bossNow) {
+      const bwx = simToWorldX(bossNow.x)
+      const bwz = simToWorldZ(bossNow.y)
+      const biasFactor = bossIntroActive ? 0.56 : 0.28
+      const maxBiasX = bossIntroActive ? 10.5 : 5.5
+      const maxBiasZ = bossIntroActive ? 6.5 : 3.6
+      bossBiasX = THREE.MathUtils.clamp((bwx - clampX) * biasFactor, -maxBiasX, maxBiasX) * this.bossCamBlend
+      bossBiasZ = THREE.MathUtils.clamp((bwz - clampZ) * biasFactor, -maxBiasZ, maxBiasZ) * this.bossCamBlend
+    }
+
+    const desiredCamX = clampX + bossBiasX
+    const desiredCamY = (17.0 + feverPullY) * bossDistMul
+    const desiredCamZ = clampZ + bossBiasZ + (17.2 + feverPullZ) * bossDistMul
+    const camLerp = bossIntroActive && opts.battleActive ? Math.min(1, safeDt * 9.5) : opts.battleActive ? Math.min(1, safeDt * 7.5) : 1
     this.camPos.x += (desiredCamX - this.camPos.x) * camLerp
     this.camPos.y += (desiredCamY - this.camPos.y) * camLerp
     this.camPos.z += (desiredCamZ - this.camPos.z) * camLerp
-    this.camTarget.x += (clampX - this.camTarget.x) * camLerp
+    this.camTarget.x += (clampX + bossBiasX - this.camTarget.x) * camLerp
     this.camTarget.y = 0.65
-    this.camTarget.z += (clampZ - 0.55 - this.camTarget.z) * camLerp
+    this.camTarget.z += (clampZ + bossBiasZ - 0.55 - this.camTarget.z) * camLerp
 
     let sx = 0
     let sy = 0
@@ -3121,7 +4608,7 @@ export class BattleRenderer3D {
     this.turretEntries.clear()
     for (const entry of this.zoneMeshes.values()) disposeObject3D(entry.root)
     this.zoneMeshes.clear()
-    for (const m of this.enemyZoneMeshes.values()) disposeObject3D(m)
+    for (const ez of this.enemyZoneMeshes.values()) disposeObject3D(ez.root)
     this.enemyZoneMeshes.clear()
     for (const hg of this.hazardMeshes.values()) disposeObject3D(hg)
     this.hazardMeshes.clear()
@@ -3131,10 +4618,17 @@ export class BattleRenderer3D {
     for (const ft of this.floatingTexts) ft.el.remove()
     this.floatingTexts = []
     disposeObject3D(this.heroRig.root)
+    disposeObject3D(this.heroRingGroup)
+    disposeObject3D(this.heroShieldGroup)
+    disposeObject3D(this.heroFeverAura)
+    disposeObject3D(this.bladeWindRing)
+    for (const line of this.bladeArcLines) {
+      line.geometry.dispose()
+      if (line.material instanceof THREE.Material) line.material.dispose()
+    }
     this.xpGeo.dispose()
     this.coinGeo.dispose()
     this.peachGeo.dispose()
-    this.projLeafGeo.dispose()
     this.enemyShotGeo.dispose()
     this.hpBgGeo.dispose()
     this.hpFillGeo.dispose()
@@ -3144,13 +4638,60 @@ export class BattleRenderer3D {
     this.ringGeo.dispose()
     this.ghostGeo.dispose()
     this.fissureGeo.dispose()
+    this.crescentBladeBaseGeo.dispose()
+    this.crescentBladeEvoGeo.dispose()
+    this.crescentEdgeBaseGeo.dispose()
+    this.crescentEdgeEvoGeo.dispose()
+    this.crescentTrailBaseGeo.dispose()
+    this.crescentTrailEvoGeo.dispose()
+    this.leafKunaiBaseGeo.dispose()
+    this.leafKunaiEvoGeo.dispose()
+    this.pommelRingGeo.dispose()
+    this.cometRibbonGeo.dispose()
+    this.cometRibbonWideGeo.dispose()
+    this.firecrackerCanGeo.dispose()
+    this.firecrackerCapGeo.dispose()
+    this.firecrackerBandGeo.dispose()
+    this.firecrackerFuseGeo.dispose()
+    this.thunderOrbCoreGeo.dispose()
+    this.thunderOrbBandGeo.dispose()
+    this.thunderArcRingGeo.dispose()
+    this.boltShaftGeo.dispose()
+    this.boltShaftEvoGeo.dispose()
+    this.boltHeadGeo.dispose()
+    this.boltHeadEvoGeo.dispose()
+    this.boltFletchGeo.dispose()
+    this.flameTongueGeo.dispose()
+    this.stoneSpikeGeo.dispose()
+    this.sparkDiamondGeo.dispose()
     this.xpMat.dispose()
     this.coinMat.dispose()
     this.peachMat.dispose()
     this.enemyShotMat.dispose()
     this.enemyShotGlowMat.dispose()
+    this.leafJadeMat.dispose()
+    this.leafGoldMat.dispose()
+    this.bronzeMat.dispose()
+    this.lacquerRedMat.dispose()
+    this.fuseCordMat.dispose()
+    this.fuseSparkMat.dispose()
+    this.darkBronzeMat.dispose()
+    this.azureEnergyMat.dispose()
+    this.boltBambooMat.dispose()
+    this.boltFeatherMat.dispose()
+    this.boltFeatherEvoMat.dispose()
+    this.leafCometMat.dispose()
+    this.leafCometEvoMat.dispose()
+    this.boltCometMat.dispose()
+    this.boltCometEvoMat.dispose()
+    this.projGlowGreenMat.dispose()
+    this.projGlowGoldMat.dispose()
+    this.projGlowAzureMat.dispose()
+    this.projGlowFireMat.dispose()
     this.world.dispose()
     this.renderer.dispose()
     this.container.innerHTML = ''
   }
 }
+
+export { BattleRenderer3D as BattleEngine3D }
