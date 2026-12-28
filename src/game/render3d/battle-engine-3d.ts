@@ -41,7 +41,7 @@ export type Burst3DKind =
 export type DamageTextTier3D = 'normal' | 'crit' | 'evolved' | 'thunder' | 'heal'
 
 export interface OffscreenIndicator3D {
-  kind: 'boss' | 'chest' | 'goblin'
+  kind: 'boss' | 'chest' | 'goblin' | 'shrine'
   screenX: number
   screenY: number
   angleRad: number
@@ -777,6 +777,19 @@ export class BattleRenderer3D {
   private projGlowGoldMat!: THREE.SpriteMaterial
   private projGlowAzureMat!: THREE.SpriteMaterial
   private projGlowFireMat!: THREE.SpriteMaterial
+  private shrineVisual: {
+    root: THREE.Group
+    crystal: THREE.Mesh
+    talismanRing: THREE.Group
+    outerZoneMat: THREE.MeshBasicMaterial
+    progressFillMesh: THREE.Mesh
+    progressFillMat: THREE.MeshBasicMaterial
+    beaconMesh: THREE.Mesh
+    beaconMat: THREE.MeshBasicMaterial
+    coreMat: THREE.MeshStandardMaterial
+    fadeMaterials: Array<{ mat: THREE.Material; baseOpacity: number }>
+  } | null = null
+  private shrineFade = 0
 
   constructor(container: HTMLElement, assetRoot: string, characterId: CharacterId) {
     this.container = container
@@ -2404,7 +2417,7 @@ export class BattleRenderer3D {
 
     const results: OffscreenIndicator3D[] = []
     const pushTarget = (
-      kind: 'boss' | 'chest' | 'goblin',
+      kind: 'boss' | 'chest' | 'goblin' | 'shrine',
       simX: number,
       simY: number,
       wy: number,
@@ -2445,7 +2458,221 @@ export class BattleRenderer3D {
       if (chest.life <= 0) continue
       pushTarget('chest', chest.x, chest.y, 1.0, t('天机宝箱'))
     }
+    if (state.v4?.shrine && state.v4.shrine.state === 'active') {
+      pushTarget('shrine', state.v4.shrine.x, state.v4.shrine.y, 1.6, t('灵竹古坛'))
+    }
     return results
+  }
+
+  private ensureShrineVisual(): NonNullable<BattleRenderer3D['shrineVisual']> {
+    if (this.shrineVisual) return this.shrineVisual
+    const root = new THREE.Group()
+    const fadeMaterials: Array<{ mat: THREE.Material; baseOpacity: number }> = []
+    const trackMat = <T extends THREE.Material>(mat: T, baseOpacity = 1): T => {
+      mat.transparent = true
+      fadeMaterials.push({ mat, baseOpacity })
+      return mat
+    }
+
+    // 1. Carved Octagonal Jade-Stone Stepped Pedestal
+    const stoneMat = trackMat(createFigurineMaterial({
+      color: 0x3b4d44,
+      emissive: 0x10291e,
+      emissiveIntensity: 0.35,
+      roughness: 0.65,
+      metalness: 0.16,
+      flatShading: true,
+      rimColor: 0x9ef5cc,
+      rimStrength: 0.42,
+    }))
+    const baseStep = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.38, 0.36, 8), stoneMat)
+    baseStep.position.y = 0.18
+    baseStep.castShadow = true
+    baseStep.receiveShadow = true
+    root.add(baseStep)
+
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.96, 0.72, 8), stoneMat)
+    plinth.position.y = 0.7
+    plinth.castShadow = true
+    root.add(plinth)
+
+    const goldRimMat = trackMat(createFigurineMaterial({
+      color: 0xe6be54,
+      emissive: 0x6b470c,
+      emissiveIntensity: 0.45,
+      roughness: 0.28,
+      metalness: 0.82,
+      flatShading: true,
+      rimColor: 0xfff5c0,
+      rimStrength: 0.55,
+    }))
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.075, 8, 24), goldRimMat)
+    collar.rotation.x = Math.PI / 2
+    collar.position.y = 1.06
+    root.add(collar)
+
+    // 2. Hovering Jade-Gold Spirit Obelisk Core
+    const coreMat = trackMat(new THREE.MeshStandardMaterial({
+      color: 0x62f5b4,
+      emissive: 0x2fd888,
+      emissiveIntensity: 1.15,
+      roughness: 0.18,
+      metalness: 0.3,
+      flatShading: true,
+    }))
+    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), coreMat)
+    crystal.scale.set(0.85, 1.55, 0.85)
+    crystal.position.y = 2.05
+    root.add(crystal)
+
+    // 3. Hovering Rotating Talisman Ring (Golden-Jade Halo + 4 Cardinal Rune Plates)
+    const talismanRing = new THREE.Group()
+    talismanRing.position.y = 2.05
+    const hoopMat = trackMat(new THREE.MeshBasicMaterial({
+      color: 0xffe47a,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }), 0.88)
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.045, 8, 36), hoopMat)
+    hoop.rotation.x = Math.PI * 0.42
+    talismanRing.add(hoop)
+
+    const talismanMat = trackMat(new THREE.MeshBasicMaterial({
+      color: 0x8efad0,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }), 0.92)
+    const talismanGeo = new THREE.BoxGeometry(0.18, 0.42, 0.04)
+    for (let i = 0; i < 4; i += 1) {
+      const ang = (i * Math.PI) / 2
+      const plate = new THREE.Mesh(talismanGeo, talismanMat)
+      plate.position.set(Math.cos(ang) * 1.12, Math.sin(ang) * 0.18, Math.sin(ang) * 1.12)
+      plate.rotation.y = -ang + Math.PI / 2
+      talismanRing.add(plate)
+    }
+    root.add(talismanRing)
+
+    // 4. Soft Vertical Jade-Gold Beacon Pillar
+    const beaconMat = trackMat(new THREE.MeshBasicMaterial({
+      color: 0x72f5be,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }), 0.16)
+    const beaconMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.95, 7.2, 16, 1, true), beaconMat)
+    beaconMesh.position.y = 3.6
+    root.add(beaconMesh)
+
+    // 5. Ground Activation Boundary Circle (76px sim radius) + Smooth Fill Progress Ring
+    const activationRadius = 76 * WORLD_SCALE
+    const outerZoneMat = trackMat(new THREE.MeshBasicMaterial({
+      map: this.sacredHaloTex,
+      color: 0x62f5b4,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }), 0.72)
+    const outerZone = new THREE.Mesh(new THREE.PlaneGeometry(activationRadius * 2.12, activationRadius * 2.12), outerZoneMat)
+    outerZone.rotation.x = -Math.PI / 2
+    outerZone.position.y = 0.06
+    root.add(outerZone)
+
+    const progressFillMat = trackMat(new THREE.MeshBasicMaterial({
+      color: 0xffe066,
+      transparent: true,
+      opacity: 0.46,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }), 0.46)
+    const progressFillMesh = new THREE.Mesh(
+      new THREE.RingGeometry(activationRadius * 0.16, activationRadius * 0.94, 48),
+      progressFillMat,
+    )
+    progressFillMesh.rotation.x = -Math.PI / 2
+    progressFillMesh.position.y = 0.075
+    progressFillMesh.scale.setScalar(0.01)
+    progressFillMesh.visible = false
+    root.add(progressFillMesh)
+
+    root.visible = false
+    this.scene.add(root)
+    this.shrineVisual = {
+      root,
+      crystal,
+      talismanRing,
+      outerZoneMat,
+      progressFillMesh,
+      progressFillMat,
+      beaconMesh,
+      beaconMat,
+      coreMat,
+      fadeMaterials,
+    }
+    return this.shrineVisual
+  }
+
+  private syncSpiritShrine(state: GameState, safeDt: number, reducedMotion: boolean): void {
+    const shrine = state.v4?.shrine ?? null
+    if (!shrine) {
+      this.shrineFade = 0
+      if (this.shrineVisual) this.shrineVisual.root.visible = false
+      return
+    }
+    if (shrine.state === 'done') {
+      if (!this.shrineVisual || !this.shrineVisual.root.visible) return
+      this.shrineFade = Math.max(0, this.shrineFade - (safeDt > 0 ? safeDt * 2.4 : 0.08))
+      if (this.shrineFade <= 0.01) {
+        this.shrineVisual.root.visible = false
+        return
+      }
+      for (const entry of this.shrineVisual.fadeMaterials) {
+        entry.mat.opacity = entry.baseOpacity * this.shrineFade
+      }
+      this.shrineVisual.root.scale.setScalar(0.92 + 0.08 * this.shrineFade)
+      return
+    }
+
+    const vis = this.ensureShrineVisual()
+    this.shrineFade = 1
+    vis.root.visible = true
+    vis.root.scale.setScalar(1)
+    vis.root.position.set(simToWorldX(shrine.x), 0, simToWorldZ(shrine.y))
+    for (const entry of vis.fadeMaterials) {
+      entry.mat.opacity = entry.baseOpacity
+    }
+
+    const progress = THREE.MathUtils.clamp(shrine.progress, 0, 1)
+    const pulse = reducedMotion ? 0 : Math.sin(state.time * 3.8)
+    vis.crystal.position.y = 2.05 + pulse * 0.14
+    if (!reducedMotion) {
+      vis.crystal.rotation.y = state.time * 1.8
+      vis.talismanRing.rotation.y = -state.time * (1.5 + progress * 2.8)
+      vis.talismanRing.rotation.z = Math.sin(state.time * 2.1) * 0.12
+    }
+    vis.coreMat.emissive.setHex(progress > 0.05 ? 0xf6cf58 : 0x2fd888)
+    vis.coreMat.emissiveIntensity = 1.05 + progress * 1.15
+    vis.outerZoneMat.color.setHex(progress > 0.05 ? 0xffe478 : 0x62f5b4)
+    vis.outerZoneMat.opacity = 0.56 + progress * 0.34 + pulse * 0.08
+    vis.beaconMat.opacity = 0.14 + progress * 0.18
+
+    if (progress > 0.005) {
+      vis.progressFillMesh.visible = true
+      vis.progressFillMesh.scale.setScalar(Math.max(0.08, progress))
+      vis.progressFillMat.opacity = 0.28 + progress * 0.42
+      vis.progressFillMat.color.setHex(progress > 0.72 ? 0xffe478 : 0x5ef5b4)
+    } else {
+      vis.progressFillMesh.visible = false
+    }
   }
 
   spawnDamageText(
@@ -3075,6 +3302,10 @@ export class BattleRenderer3D {
       disposeObject3D(this.corruptionWalls)
       this.corruptionWalls = null
     }
+    if (this.shrineVisual) {
+      this.shrineVisual.root.visible = false
+      this.shrineFade = 0
+    }
 
     for (const bolt of this.transientBolts) {
       this.scene.remove(bolt.group)
@@ -3471,6 +3702,39 @@ export class BattleRenderer3D {
           vyMax: 6.2,
           gravity: 6.0,
         })
+      } else if (eff.kind === 'shrine-spawn') {
+        this.spawnShockwave(ex, ez, 0x6ef5b8, 0.6, 5.2, 0.52)
+        this.spawnShockwave(ex, ez, 0xffe478, 0.4, 3.8, 0.42)
+        this.flashImpactLight(ex, ez, 0x72f5be, 18)
+        this.spawnParticlesPalette(ex, ez, [0x6ef5b8, 0xffe478, 0xd8ffef], 20, {
+          speedMin: 1.5,
+          speedMax: 4.2,
+          vyMin: 3.5,
+          vyMax: 7.4,
+          gravity: 5.5,
+        })
+      } else if (eff.kind === 'shrine-blessing') {
+        this.spawnShockwave(ex, ez, 0x5ef5a8, 0.55, 6.2, 0.55)
+        this.spawnShockwave(ex, ez, 0xffe478, 0.45, 4.4, 0.44)
+        this.flashImpactLight(ex, ez, 0x6ef5b4, 20)
+        this.spawnParticlesPalette(ex, ez, [0x62f5a8, 0xffe878, 0xe4fff2, 0x86f6ff], 26, {
+          speedMin: 1.8,
+          speedMax: 5.0,
+          vyMin: 4.2,
+          vyMax: 8.6,
+          gravity: 6.5,
+        })
+      } else if (eff.kind === 'shrine-pact') {
+        this.spawnShockwave(ex, ez, 0xff4858, 0.55, 6.4, 0.52)
+        this.spawnShockwave(ex, ez, 0xffc848, 0.45, 4.6, 0.42)
+        this.flashImpactLight(ex, ez, 0xff4858, 22)
+        this.spawnParticlesPalette(ex, ez, [0xff4858, 0xff9838, 0xffe478, 0xd82848], 28, {
+          speedMin: 2.4,
+          speedMax: 6.8,
+          vyMin: 3.6,
+          vyMax: 8.4,
+          gravity: 8.5,
+        })
       }
     }
     for (const id of this.seenSimEffectIds) {
@@ -3591,6 +3855,9 @@ export class BattleRenderer3D {
         this.chestEntries.delete(id)
       }
     }
+
+    // 4b. Sync V5 Spirit Shrine (Hades Risk-Reward Courtyard Event)
+    this.syncSpiritShrine(state, safeDt, opts.reducedMotion)
 
     // 5. Sync 3D Enemies, Boss, Shield Bars, Affix Pills, and Ground Telegraphs
     const bossNow = state.enemies.find((e) => e.kind === 'boss')
@@ -5310,6 +5577,10 @@ export class BattleRenderer3D {
     for (const hg of this.hazardMeshes.values()) disposeObject3D(hg)
     this.hazardMeshes.clear()
     if (this.corruptionWalls) disposeObject3D(this.corruptionWalls)
+    if (this.shrineVisual) {
+      disposeObject3D(this.shrineVisual.root)
+      this.shrineVisual = null
+    }
     for (const bolt of this.transientBolts) this.disposeBoltGroup(bolt.group)
     this.transientBolts = []
     for (const ult of this.ultimateEffects) disposeObject3D(ult.group)

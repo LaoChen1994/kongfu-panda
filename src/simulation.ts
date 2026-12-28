@@ -164,7 +164,7 @@ const dealEnemyDamage = (state: GameState, enemy: EnemyState, rawDamage: number,
     comboDamage += Math.min(5, state.comboHits) * 0.04
     state.comboHits = Math.min(5, state.comboHits + 1)
   }
-  let damage = Math.max(1, Math.round(rawDamage * (1 + battleFury) * (1 + state.totemBonus) * comboDamage * (state.player.overflowDamageTime > 0 ? 1.2 : 1) * (enemy.kind === 'boss' || enemy.elite ? state.player.eliteDamage : state.player.normalDamage)))
+  let damage = Math.max(1, Math.round(rawDamage * (1 + battleFury) * (1 + state.totemBonus) * comboDamage * (state.player.overflowDamageTime > 0 ? 1.2 : 1) * (state.v4 && state.v4.shrineDamageBonus > 0 ? 1 + state.v4.shrineDamageBonus : 1) * (enemy.kind === 'boss' || enemy.elite ? state.player.eliteDamage : state.player.normalDamage)))
   if (enemy.kind === 'boar') {
     const sourceDistance = Math.max(0.001, Math.hypot(sourceX - enemy.x, sourceY - enemy.y))
     const sourceXDirection = (sourceX - enemy.x) / sourceDistance
@@ -332,7 +332,7 @@ export const triggerFeverShockwave = (
 }
 
 export const triggerHeroUltimate = (state: GameState): boolean => {
-  if (!state.v4 || state.gameOver || state.victory || state.pendingUpgrade || state.shopOpen) return false
+  if (!state.v4 || state.gameOver || state.victory || state.pendingUpgrade || state.shopOpen || state.v4.shrine?.state === 'pending-choice') return false
   if (state.v4.ultGauge < 100 || state.v4.ultCooldown > 0) return false
 
   state.v4.ultGauge = 0
@@ -484,6 +484,64 @@ export const spawnTreasureGoblin = (state: GameState, pos?: { x: number; y: numb
   return goblin
 }
 
+export const resolveShrineChoice = (state: GameState, choice: 'blessing' | 'pact'): boolean => {
+  if (!state.v4?.shrine || state.v4.shrine.state !== 'pending-choice') return false
+  const shrine = state.v4.shrine
+  if (choice === 'blessing') {
+    applyHealing(state, Math.round(state.player.maxHp * 0.35))
+    state.player.coins += 25 + state.wave * 5
+    state.magnetBurstTimer = Math.max(state.magnetBurstTimer, 2.2)
+    state.v4.shrineBlessings += 1
+    state.effects.push({ id: state.nextId++, kind: 'shrine-blessing', x: shrine.x, y: shrine.y, value: 0, life: 0.9, angle: 0 })
+    shrine.state = 'done'
+    return true
+  }
+  const hpCost = Math.max(1, Math.floor(state.player.hp * 0.15))
+  state.player.hp = Math.max(1, state.player.hp - hpCost)
+  state.v4.shrineDamageBonus = Number((state.v4.shrineDamageBonus + 0.12).toFixed(8))
+  state.v4.shrineCritBonus = Number((state.v4.shrineCritBonus + 0.06).toFixed(8))
+  state.v4.ultGauge = Math.min(100, Number((state.v4.ultGauge + 45).toFixed(4)))
+  const chestX = Math.min(1520, Math.max(80, shrine.x + 38))
+  const chestY = Math.min(920, Math.max(100, shrine.y - 22))
+  state.chests.push({ id: state.nextId++, x: chestX, y: chestY, life: 36, age: 0 })
+
+  const angle = random(state) * Math.PI * 2
+  let gx = Math.min(1520, Math.max(80, shrine.x + Math.cos(angle) * 135))
+  let gy = Math.min(920, Math.max(100, shrine.y + Math.sin(angle) * 135))
+  if (Math.hypot(gx - state.player.x, gy - state.player.y) < 95) {
+    const awayAngle = Math.atan2(gy - state.player.y || 1, gx - state.player.x || 1)
+    gx = Math.min(1520, Math.max(80, state.player.x + Math.cos(awayAngle) * 135))
+    gy = Math.min(920, Math.max(100, state.player.y + Math.sin(awayAngle) * 135))
+  }
+  const guardDef = getEnemyDef('chaser')
+  const guardHp = Math.round(guardDef.baseHp * getEnemyHpScale(state) * 3)
+  const guardAffixes: EliteAffix[] = state.wave >= 6 ? ['swift', 'shielded'] : ['shielded']
+  const guardShield = Math.round(guardHp * 0.45)
+  state.enemies.push({
+    id: state.nextId++,
+    kind: 'chaser',
+    x: gx,
+    y: gy,
+    hp: guardHp,
+    maxHp: guardHp,
+    cooldown: getInitialEnemyCooldown('chaser', true),
+    dashTime: 0,
+    vx: 0,
+    vy: 0,
+    telegraph: 0,
+    facingX: -Math.cos(angle),
+    facingY: -Math.sin(angle),
+    elite: true,
+    affixes: guardAffixes,
+    shield: guardShield,
+    maxShield: guardShield,
+  })
+  state.v4.shrinePacts += 1
+  state.effects.push({ id: state.nextId++, kind: 'shrine-pact', x: shrine.x, y: shrine.y, value: 0, life: 0.9, angle: 0 })
+  shrine.state = 'done'
+  return true
+}
+
 const damageProp = (state: GameState, prop: ArenaPropState, rawDamage: number): void => {
   if (prop.hp <= 0) return
   prop.hp -= Math.max(1, Math.round(rawDamage))
@@ -626,6 +684,11 @@ export const createGameState = (
       goblinSpawnedWave: 0,
       goblinCoinTimer: 0,
       goblinsSlain: 0,
+      shrine: null,
+      shrineBlessings: 0,
+      shrinePacts: 0,
+      shrineDamageBonus: 0,
+      shrineCritBonus: 0,
     }
     state.waveDuration = getWaveDuration(state)
   }
@@ -1097,13 +1160,14 @@ export const continueWave = (state: GameState): boolean => {
     state.v4.perfectDodgeTimer = 0
     state.v4.perfectDodgeSlowmo = 0
     state.v4.goblinCoinTimer = 0
+    state.v4.shrine = null
   }
   applyHealing(state, Math.ceil(state.player.maxHp * (0.35 + state.player.waveHealing)))
   return true
 }
 
 export const stepGame = (state: GameState, input: PlayerInput, elapsed: number): void => {
-  if (state.gameOver || state.victory || state.pendingUpgrade || state.shopOpen) return
+  if (state.gameOver || state.victory || state.pendingUpgrade || state.shopOpen || state.v4?.shrine?.state === 'pending-choice') return
   const dt = Math.min(elapsed, 0.05)
   const shieldBeforeStep = state.player.shield
   state.time += dt
@@ -1248,6 +1312,38 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     for (const prop of state.props) {
       if (prop.hitFlash === 0 && Math.hypot(prop.x - state.player.x, prop.y - state.player.y) < 48) {
         damageProp(state, prop, 30)
+      }
+    }
+  }
+
+  if (state.v4) {
+    if (
+      !state.v4.shrine
+      && state.wave >= 2
+      && (state.wave - 2) % 3 === 0
+      && state.waveTime >= 4
+    ) {
+      const angle = random(state) * Math.PI * 2
+      const dist = 170 + random(state) * 40
+      const sx = Math.min(1440, Math.max(160, Math.round(800 + Math.cos(angle) * dist)))
+      const sy = Math.min(860, Math.max(160, Math.round(500 + Math.sin(angle) * dist)))
+      state.v4.shrine = {
+        id: state.nextId++,
+        x: sx,
+        y: sy,
+        progress: 0,
+        state: 'active',
+        spawnedWave: state.wave,
+      }
+      state.effects.push({ id: state.nextId++, kind: 'shrine-spawn', x: sx, y: sy, value: 0, life: 0.9, angle: 0 })
+    }
+    if (state.v4.shrine && state.v4.shrine.state === 'active') {
+      if (Math.hypot(state.player.x - state.v4.shrine.x, state.player.y - state.v4.shrine.y) <= 76) {
+        state.v4.shrine.progress = Math.min(1, state.v4.shrine.progress + dt / 1.5)
+        if (state.v4.shrine.progress >= 1 - 1e-6) {
+          state.v4.shrine.progress = 1
+          state.v4.shrine.state = 'pending-choice'
+        }
       }
     }
   }
@@ -1800,8 +1896,10 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
     }
   }
 
-  const effectiveCritChance = state.v4 && state.v4.perfectDodgeTimer > 0
-    ? Math.min(1, state.player.criticalChance + 0.35)
+  const shrineCrit = state.v4 ? state.v4.shrineCritBonus : 0
+  const perfectDodgeCrit = state.v4 && state.v4.perfectDodgeTimer > 0 ? 0.35 : 0
+  const effectiveCritChance = shrineCrit > 0 || perfectDodgeCrit > 0
+    ? Math.min(1, state.player.criticalChance + shrineCrit + perfectDodgeCrit)
     : state.player.criticalChance
 
   if (state.characterId !== 'qingtuan' && state.bambooCooldown <= 0) {
@@ -2367,7 +2465,8 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
   state.chests = state.chests.filter((chest) => chest.life > 0)
   state.effects = state.effects.filter((effect) => effect.life > 0).slice(-100)
 
-  if (!state.victory && !state.shopOpen && state.player.xp >= state.player.nextXp) {
+  const shrinePending = state.v4?.shrine?.state === 'pending-choice'
+  if (!state.victory && !state.shopOpen && !shrinePending && state.player.xp >= state.player.nextXp) {
     state.player.xp -= state.player.nextXp
     state.player.level += 1
     state.player.nextXp = Math.round(state.player.nextXp * 1.24 + 6)
@@ -2387,10 +2486,10 @@ export const stepGame = (state: GameState, input: PlayerInput, elapsed: number):
       if (!state.upgradeChoices.includes(choice)) state.upgradeChoices.push(choice)
     }
     state.pendingUpgrade = true
-  } else if (!state.victory && !state.shopOpen && state.waveTime >= state.waveDuration && isAnyBossWave(state)) {
+  } else if (!state.victory && !state.shopOpen && !shrinePending && state.waveTime >= state.waveDuration && isAnyBossWave(state)) {
     const boss = state.enemies.find((enemy) => enemy.kind === 'boss')
     if (boss) boss.enraged = true
-  } else if (!state.victory && !state.shopOpen && state.waveTime >= state.waveDuration) {
+  } else if (!state.victory && !state.shopOpen && !shrinePending && state.waveTime >= state.waveDuration) {
     populateShopChoices(state)
     state.shopOpen = true
   }

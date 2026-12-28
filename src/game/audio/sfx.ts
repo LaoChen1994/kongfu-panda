@@ -987,6 +987,35 @@ export class SoundEngine {
       this.spawnTone(ctx, this.sfxBus, now + 0.06 + index * 0.032, 'triangle', freq, freq * 1.004, 0.46, 0.075, 3600)
     })
   }
+
+  public playShrineBlessing(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'shrine-blessing', 240, 7)) return
+
+    const now = ctx.currentTime
+    // 灵泉赐福：清澈玉磬上扬五声琶音 + 温润灵泉高泛音
+    const springNotes = [523.25, 659.25, 783.99, 880.0, 1046.5] as const
+    springNotes.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + index * 0.056, 'sine', freq, freq * 1.005, 0.48, 0.078, 3600)
+    })
+    this.spawnTone(ctx, this.sfxBus, now + 0.16, 'triangle', 1567.98, 1560.0, 0.52, 0.042, 4200)
+    this.spawnTone(ctx, this.sfxBus, now + 0.28, 'sine', 2093.0, 2080.0, 0.46, 0.03, 5000)
+  }
+
+  public playShrinePact(): void {
+    const ctx = this.readySfxContext(true)
+    if (!ctx || !this.canPlay(ctx, 'shrine-pact', 260, 7)) return
+
+    const now = ctx.currentTime
+    // 血契破境：沉重古铜钟鸣 + 炽热赤焰低吟 + 锐利破境金音
+    this.spawnTone(ctx, this.sfxBus, now, 'sine', 110.0, 58.0, 0.72, 0.24, 480)
+    this.spawnTone(ctx, this.sfxBus, now, 'sawtooth', 164.81, 146.83, 0.58, 0.072, 620)
+    this.spawnNoise(ctx, this.sfxBus, now, 0.22, 'bandpass', 1400, 380, 1.4, 0.13)
+    const pactChord = [329.63, 440.0, 659.25, 987.77] as const
+    pactChord.forEach((freq, index) => {
+      this.spawnTone(ctx, this.sfxBus, now + 0.04 + index * 0.036, 'triangle', freq, freq * 0.994, 0.56, 0.074, 3000)
+    })
+  }
 }
 
 export const soundEngine = new SoundEngine()
