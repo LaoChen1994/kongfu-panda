@@ -15,6 +15,15 @@ export type StageRunConfig = {
 
 export type DamageSource = WeaponId | SignatureWeaponId | 'panda-roller' | 'thorn-fur' | 'panda-roll' | 'barbed-backplate' | 'army-breaker-token' | 'thunder-drum' | 'taiji-jade' | 'thunder-talisman' | 'weapon-evolution' | 'hero-ultimate'
 
+export type SpiritShrineState = {
+  id: number
+  x: number
+  y: number
+  progress: number
+  state: 'active' | 'pending-choice' | 'done'
+  spawnedWave: number
+}
+
 export type V4CombatState = {
   ultGauge: number
   ultCooldown: number
@@ -26,6 +35,11 @@ export type V4CombatState = {
   goblinSpawnedWave: number
   goblinCoinTimer: number
   goblinsSlain: number
+  shrine?: SpiritShrineState | null
+  shrineBlessings: number
+  shrinePacts: number
+  shrineDamageBonus: number
+  shrineCritBonus: number
 }
 
 export type RunStats = {
@@ -117,7 +131,7 @@ export type ChestOpenResult = { tier: 1 | 3 | 5; tierLabel: string; rewards: Che
 
 export type EvolutionEvent = { id: number; weaponId: WeaponId | SignatureWeaponId; name: string; description: string; image: string }
 
-export type EffectState = { id: number; kind: 'hit' | 'crit' | 'projectile-hit' | 'projectile-crit' | 'firecracker-hit' | 'firecracker-crit' | 'firecracker-blast' | 'kill' | 'player-hit' | 'dash-burst' | 'shield-break' | 'last-stand' | 'enemy-shot' | 'boss-summon' | 'armor-block' | 'army-blast' | 'chain-lightning' | 'taiji-wave' | 'thunder-smite' | 'prop-break' | 'weapon-evolve' | 'heal-pulse' | 'poison-boom' | 'enemy-split' | 'chest-drop' | 'evolved-crit' | 'magnet-burst' | 'perfect-dodge' | 'ult-shanlan' | 'ult-qingtuan' | 'ult-shimo' | 'goblin-spawn' | 'goblin-escape' | 'goblin-kill'; x: number; y: number; value: number; life: number; angle: number }
+export type EffectState = { id: number; kind: 'hit' | 'crit' | 'projectile-hit' | 'projectile-crit' | 'firecracker-hit' | 'firecracker-crit' | 'firecracker-blast' | 'kill' | 'player-hit' | 'dash-burst' | 'shield-break' | 'last-stand' | 'enemy-shot' | 'boss-summon' | 'armor-block' | 'army-blast' | 'chain-lightning' | 'taiji-wave' | 'thunder-smite' | 'prop-break' | 'weapon-evolve' | 'heal-pulse' | 'poison-boom' | 'enemy-split' | 'chest-drop' | 'evolved-crit' | 'magnet-burst' | 'perfect-dodge' | 'ult-shanlan' | 'ult-qingtuan' | 'ult-shimo' | 'goblin-spawn' | 'goblin-escape' | 'goblin-kill' | 'shrine-spawn' | 'shrine-blessing' | 'shrine-pact'; x: number; y: number; value: number; life: number; angle: number }
 
 export type GameState = {
   characterId: CharacterId

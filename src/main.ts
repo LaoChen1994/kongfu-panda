@@ -1,6 +1,6 @@
 import { t, locale, setLocale, resolveLocale, applyStaticTranslations } from './i18n.js'
 import './style.css'
-import { buyItem, chooseUpgrade, continueWave, createGameState, enterEndlessMode, getBambooWeaponCount, getWeaponGrowth, getShopPrice, isAnyBossWave, isFinalBossWave, isMidBossWave, openTreasureChest, refreshShop, refreshUpgrades, sellItem, sellWeapon, spawnTreasureGoblin, stepGame, toggleShopLock, triggerFeverShockwave } from './simulation.js'
+import { buyItem, chooseUpgrade, continueWave, createGameState, enterEndlessMode, getBambooWeaponCount, getWeaponGrowth, getShopPrice, isAnyBossWave, isFinalBossWave, isMidBossWave, openTreasureChest, refreshShop, refreshUpgrades, resolveShrineChoice, sellItem, sellWeapon, spawnTreasureGoblin, stepGame, toggleShopLock, triggerFeverShockwave } from './simulation.js'
 import { characters, type CharacterId } from './game/content/characters.js'
 import type { ChestOpenResult, ChestReward, DamageSource, GameState } from './game/simulation/state.js'
 import { HERO_ULTIMATES, evaluateSchoolSynergies, getProductSchools, weaponSchools } from './game/content/synergies.js'
@@ -212,6 +212,13 @@ const shopCodexBtn = document.querySelector<HTMLButtonElement>('#shop-codex-btn'
 const pendingChestPill = document.querySelector<HTMLElement>('#pending-chest-pill')
 const pendingChestCount = document.querySelector<HTMLElement>('#pending-chest-count')
 const chestOverlay = document.querySelector<HTMLElement>('#chest-overlay')
+const shrineModal = document.querySelector<HTMLElement>('#shrine-modal')
+const shrineBlessingBtn = document.querySelector<HTMLButtonElement>('#shrine-choice-blessing')
+const shrinePactBtn = document.querySelector<HTMLButtonElement>('#shrine-choice-pact')
+const shrineBlessingList = document.querySelector<HTMLElement>('#shrine-blessing-list')
+const shrinePactList = document.querySelector<HTMLElement>('#shrine-pact-list')
+const resultBadgesEl = document.querySelector<HTMLElement>('#result-badges')
+const resultCopyBtn = document.querySelector<HTMLButtonElement>('#result-copy-btn')
 const rewardToastEl = document.querySelector<HTMLElement>('#reward-toast')
 const bountyCardEl = document.querySelector<HTMLElement>('#bounty-card')
 const comboHudEl = document.querySelector<HTMLElement>('#combo-hud')
@@ -241,6 +248,7 @@ const isAnyBlockingOverlayVisible = (): boolean => {
     (pauseOverlay && !pauseOverlay.hidden)
     || (resultOverlay && !resultOverlay.hidden)
     || (chestOverlay && !chestOverlay.hidden)
+    || (shrineModal && !shrineModal.hidden)
     || (dojoOverlay && !dojoOverlay.hidden)
     || (achievementsOverlay && !achievementsOverlay.hidden)
     || (codexOverlay && !codexOverlay.hidden)
@@ -820,6 +828,8 @@ class BattleController3D {
   private hudSynergyKey = ''
   private radarPool: HTMLElement[] = []
   private overlayMode = ''
+  private shrineModalMode = ''
+  private copyResetTimer: ReturnType<typeof setTimeout> | null = null
   private lastAttackId = 0
   private lastPlayerProjectileId = 0
   private weaponHudMode = ''
@@ -907,6 +917,7 @@ class BattleController3D {
 
   public onLocaleChanged(): void {
     this.overlayMode = ''
+    this.shrineModalMode = ''
     this.weaponHudMode = ''
     this.buildHudMode = ''
     this.hudSynergyKey = ''
@@ -919,6 +930,12 @@ class BattleController3D {
       this.renderPauseAnalytics()
     }
     if (this.chestOpen && this.chestResult) this.renderChestCeremonyContent()
+    if (this.resultShown) {
+      this.renderResultBadges()
+      if (resultCopyBtn && !resultCopyBtn.classList.contains('is-copied')) {
+        resultCopyBtn.textContent = t('复制战报')
+      }
+    }
   }
 
   private syncPauseMapPill(): void {
@@ -1403,10 +1420,27 @@ class BattleController3D {
           goblinSpawnedWave: 0,
           goblinCoinTimer: 0,
           goblinsSlain: 0,
+          shrine: null,
+          shrineBlessings: 0,
+          shrinePacts: 0,
+          shrineDamageBonus: 0,
+          shrineCritBonus: 0,
         }
       } else {
         this.state.v4.ultGauge = 100
         this.state.v4.ultCooldown = 0
+      }
+    }
+    const qaShrine = params.get('qa-shrine')
+    if ((qaShrine === '1' || qaShrine === 'modal') && this.state.v4) {
+      this.state.wave = Math.max(this.state.wave, 2)
+      this.state.v4.shrine = {
+        id: this.state.nextId++,
+        x: Math.min(1440, Math.max(160, Math.round(this.state.player.x + 150))),
+        y: Math.min(860, Math.max(160, Math.round(this.state.player.y))),
+        progress: qaShrine === 'modal' ? 1 : 0.45,
+        state: qaShrine === 'modal' ? 'pending-choice' : 'active',
+        spawnedWave: this.state.wave,
       }
     }
     if (params.get('qa-goblin') === '1') {
@@ -1459,7 +1493,8 @@ class BattleController3D {
   private renderOnboarding = (): void => {
     const hint = document.querySelector<HTMLElement>('#onboarding-hint')!
     const hasBoss = this.state.enemies.some((e) => e.kind === 'boss')
-    hint.hidden = onboardingStep >= 4 || this.loading || this.paused || this.chestOpen || hasBoss || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory || isAnyBlockingOverlayVisible()
+    const shrinePending = this.state.v4?.shrine?.state === 'pending-choice'
+    hint.hidden = onboardingStep >= 4 || this.loading || this.paused || this.chestOpen || shrinePending || hasBoss || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory || isAnyBlockingOverlayVisible()
     if (hint.hidden) return
     const mobileLayout = matchMedia('(max-width: 960px) and (orientation: landscape)').matches
     const mode = `${locale}-${onboardingStep}-${mobileLayout}`
@@ -1480,7 +1515,7 @@ class BattleController3D {
     this.ultQueued = false
     if (this.adTransition) return
     poki.setPlaying(false)
-    if (this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
+    if (this.chestOpen || this.state.v4?.shrine?.state === 'pending-choice' || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
     this.paused = true
     pauseOverlay.hidden = false
     document.querySelector<HTMLElement>('#overlay-title')!.textContent = t('竹息凝神')
@@ -1535,7 +1570,7 @@ class BattleController3D {
     this.setMobileShopTab('market')
 
     mobileJoystick.addEventListener('pointerdown', (e) => {
-      if (this.paused || this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
+      if (this.paused || this.chestOpen || this.state.v4?.shrine?.state === 'pending-choice' || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
       e.preventDefault()
       this.mobilePointerId = e.pointerId
       mobileJoystick.setPointerCapture(e.pointerId)
@@ -1568,14 +1603,14 @@ class BattleController3D {
 
     mobileDash.addEventListener('pointerdown', (e) => {
       e.preventDefault()
-      if (this.paused || this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
+      if (this.paused || this.chestOpen || this.state.v4?.shrine?.state === 'pending-choice' || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
       this.dashQueued = true
       if (onboardingStep === 1) this.setOnboardingStep(2)
     })
     if (ultHudBtn) {
       const queueUlt = (e: Event): void => {
         e.preventDefault()
-        if (this.paused || this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
+        if (this.paused || this.chestOpen || this.state.v4?.shrine?.state === 'pending-choice' || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory) return
         soundEngine.unlock()
         this.ultQueued = true
         ultHudBtn.blur()
@@ -1585,6 +1620,8 @@ class BattleController3D {
         if ((e as MouseEvent).detail === 0) queueUlt(e)
       })
     }
+    if (shrineBlessingBtn) shrineBlessingBtn.onclick = () => this.chooseShrine('blessing')
+    if (shrinePactBtn) shrinePactBtn.onclick = () => this.chooseShrine('pact')
     mobilePause.onclick = this.pauseBattle
     if (desktopPause) desktopPause.onclick = () => { desktopPause.blur(); this.pauseBattle() }
     window.addEventListener('blur', this.pauseBattle)
@@ -1605,9 +1642,19 @@ class BattleController3D {
       this.perfectDodgeFlashTimer = 0
       this.paused = false
       this.overlayMode = ''
+      this.shrineModalMode = ''
       this.weaponHudMode = ''
       this.buildHudMode = ''
       this.hudSynergyKey = ''
+      if (shrineModal) shrineModal.hidden = true
+      if (this.copyResetTimer) {
+        clearTimeout(this.copyResetTimer)
+        this.copyResetTimer = null
+      }
+      if (resultCopyBtn) {
+        resultCopyBtn.classList.remove('is-copied')
+        resultCopyBtn.textContent = t('复制战报')
+      }
       if (dodgeVignetteEl) dodgeVignetteEl.classList.remove('is-active')
       if (radarLayerEl) radarLayerEl.hidden = true
       this.lastWaveHudKey = ''
@@ -1697,6 +1744,18 @@ class BattleController3D {
         }
         return
       }
+      if (this.state.v4?.shrine?.state === 'pending-choice') {
+        if (event.code === 'Digit1') {
+          event.preventDefault()
+          this.chooseShrine('blessing')
+        } else if (event.code === 'Digit2') {
+          event.preventDefault()
+          this.chooseShrine('pact')
+        } else if (event.code === 'Space' || event.code === 'Escape') {
+          event.preventDefault()
+        }
+        return
+      }
       if (this.state.gameOver || this.state.victory) {
         if (event.code === 'KeyR') { event.preventDefault(); resultRetry.click() }
         return
@@ -1731,6 +1790,75 @@ class BattleController3D {
         else { pauseContinue.blur(); this.renderOnboarding() }
       }
     })
+  }
+
+  private chooseShrine(choice: 'blessing' | 'pact'): void {
+    if (!resolveShrineChoice(this.state, choice)) return
+    this.shrineModalMode = ''
+    this.overlayMode = ''
+    this.heldKeys.clear()
+    this.dashQueued = false
+    this.ultQueued = false
+    if (shrineModal) shrineModal.hidden = true
+    soundEngine.unlock()
+    if (choice === 'blessing') {
+      soundEngine.playShrineBlessing()
+      pushRewardToast({
+        kicker: t('✨ 灵泉赐福'),
+        title: t('灵泉贯体，财气自来！'),
+        sub: t('生命已恢复，铜钱入囊并触发全场磁吸'),
+        tone: 'jade',
+      })
+    } else {
+      soundEngine.playShrinePact()
+      this.renderer3d.triggerShake(0.48, 0.22)
+      pushRewardToast({
+        kicker: t('🩸 血契破境'),
+        title: t('以血铸锋，秘宝现世！'),
+        sub: t('永久全伤 +12% · 暴击 +6% · 宝箱与精英守卫现身'),
+        tone: 'gold',
+      })
+    }
+    this.renderOnboarding()
+  }
+
+  private renderShrineOverlay(): void {
+    if (!shrineModal) return
+    const shrine = this.state.v4?.shrine
+    const shouldShow = Boolean(shrine && shrine.state === 'pending-choice' && !this.state.gameOver && !this.state.victory)
+    if (!shouldShow || !shrine) {
+      if (!shrineModal.hidden) shrineModal.hidden = true
+      this.shrineModalMode = ''
+      return
+    }
+    const modeKey = `${locale}-${shrine.id}-${Math.ceil(this.state.player.hp)}-${this.state.player.maxHp}-${this.state.wave}`
+    if (shrineModal.hidden) {
+      this.resetMobileJoystick()
+      this.heldKeys.clear()
+      this.dashQueued = false
+      this.ultQueued = false
+      shrineModal.hidden = false
+      shrineBlessingBtn?.focus({ preventScroll: true })
+    }
+    if (modeKey === this.shrineModalMode) return
+    this.shrineModalMode = modeKey
+    const healAmount = Math.round(this.state.player.maxHp * 0.35)
+    const coinGrant = 25 + this.state.wave * 5
+    const hpSacrifice = Math.max(1, Math.floor(this.state.player.hp * 0.15))
+    if (shrineBlessingList) {
+      shrineBlessingList.innerHTML = [
+        t('恢复 35% 最大生命（+{0} HP）', healAmount),
+        t('获赠古坛铜钱（+{0} 铜钱）', coinGrant),
+        t('触发全场灵气磁吸（2.2 秒）'),
+      ].map((line) => `<li>${line}</li>`).join('')
+    }
+    if (shrinePactList) {
+      shrinePactList.innerHTML = [
+        t('献祭 15% 当前生命（-{0} HP，不致命）', hpSacrifice),
+        t('本局永久 全伤 +12% · 暴击 +6%'),
+        t('奥义 +45% · 现世宝箱 + 精英守卫'),
+      ].map((line, idx) => `<li${idx === 0 ? ' class="is-cost"' : ''}>${line}</li>`).join('')
+    }
   }
 
   private renderChoiceOverlay(): void {
@@ -1843,11 +1971,13 @@ class BattleController3D {
 
       const character = characters[this.state.characterId]
       const buildSummary = getBuildSummary(this.state)
+      const shrineDmgMult = 1 + (this.state.v4?.shrineDamageBonus ?? 0)
+      const shrineCritAdd = this.state.v4?.shrineCritBonus ?? 0
       const coreTiles = [
         { label: t('生命'), val: `${Math.ceil(this.state.player.hp)}/${this.state.player.maxHp}`, tone: 'hp' },
-        { label: t('全部伤害'), val: `${Math.round(this.state.player.damage * 100)}%`, tone: 'dmg' },
+        { label: t('全部伤害'), val: `${Math.round(this.state.player.damage * shrineDmgMult * 100)}%`, tone: 'dmg' },
         { label: t('攻击速度'), val: `${Math.round(this.state.player.attackSpeed * 100)}%`, tone: 'spd' },
-        { label: t('暴击率'), val: `${Math.round(this.state.player.criticalChance * 100)}%`, tone: 'crit' },
+        { label: t('暴击率'), val: `${Math.round(Math.min(1, this.state.player.criticalChance + shrineCritAdd) * 100)}%`, tone: 'crit' },
         { label: t('移动速度'), val: `${Math.round(this.state.player.moveSpeed * 100)}%`, tone: 'move' },
         { label: t('护甲'), val: `${Math.round(this.state.player.armor)}`, tone: 'armor' },
       ]
@@ -1994,7 +2124,8 @@ class BattleController3D {
     const inputX = this.mobilePointerId === null ? kx : this.mobileInputX
     const inputY = this.mobilePointerId === null ? ky : this.mobileInputY
     const portraitBlocked = matchMedia('(max-width: 760px) and (orientation: portrait)').matches
-    const battleActive = !this.paused && !this.chestOpen && !portraitBlocked && !document.hidden && !this.state.pendingUpgrade && !this.state.shopOpen && !this.state.gameOver && !this.state.victory
+    const shrinePending = this.state.v4?.shrine?.state === 'pending-choice'
+    const battleActive = !this.paused && !this.chestOpen && !shrinePending && !portraitBlocked && !document.hidden && !this.state.pendingUpgrade && !this.state.shopOpen && !this.state.gameOver && !this.state.victory
     const prevDashTime = this.state.player.dashTime
     poki.setPlaying(battleActive)
 
@@ -2140,9 +2271,9 @@ class BattleController3D {
     const bossNow = this.state.enemies.find((e) => e.kind === 'boss')
     soundEngine.setMode(
       this.paused || this.chestOpen || portraitBlocked || document.hidden || this.state.gameOver || this.state.victory ? 'paused'
-        : this.state.shopOpen ? 'shop' : bossNow ? 'boss' : 'battle',
+        : this.state.shopOpen || shrinePending ? 'shop' : bossNow ? 'boss' : 'battle',
     )
-    soundEngine.updateAmbient(dt, (battleActive || this.state.shopOpen) && !this.paused)
+    soundEngine.updateAmbient(dt, (battleActive || this.state.shopOpen || shrinePending) && !this.paused)
 
     // Wave & Boss banners (All 20 waves + Endless 21+)
     if (this.state.wave !== this.waveBannerWave && battleActive && !this.state.gameOver && !this.state.victory) {
@@ -2295,6 +2426,9 @@ class BattleController3D {
         pushRewardToast({ kicker: t('💰 奇遇截杀'), title: t('截杀聚宝灵鼠！'), sub: t('截杀聚宝灵鼠！铜钱雨与天机宝箱掉落！'), tone: 'gold' })
       } else if (effect.kind === 'goblin-escape') {
         pushRewardToast({ kicker: t('💨 灵鼠遁走'), title: t('聚宝灵鼠溜走了'), sub: t('下次趁它携宝狂奔时集中火力截杀'), tone: 'violet' })
+      } else if (effect.kind === 'shrine-spawn') {
+        soundEngine.playShopLock()
+        pushRewardToast({ kicker: t('⛩️ 灵竹古坛现世'), title: t('古坛降临庭院！'), sub: t('踏入翠金光环蓄力 1.5 秒择取机缘'), tone: 'jade' })
       } else if (effect.kind === 'kill') {
         soundEngine.playKill()
         this.renderer3d.spawnBurst(effect.x, effect.y, 'kill', 1.1)
@@ -2330,9 +2464,10 @@ class BattleController3D {
     if (onboardingStep === 3 && this.state.shopOpen) this.sawOnboardingShop = true
     if (onboardingStep === 3 && this.sawOnboardingShop && !this.state.shopOpen) this.setOnboardingStep(4)
     if (!this.state.shopOpen && this.mobileShopTab !== 'market') this.setMobileShopTab('market')
-    const mobileBlocked = portraitBlocked || this.paused || this.chestOpen || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory
+    const mobileBlocked = portraitBlocked || this.paused || this.chestOpen || shrinePending || this.state.pendingUpgrade || this.state.shopOpen || this.state.gameOver || this.state.victory
     mobileControls.hidden = mobileBlocked
     if (mobileBlocked && this.mobilePointerId !== null) this.resetMobileJoystick()
+    this.renderShrineOverlay()
     this.renderChoiceOverlay()
     this.renderOnboarding()
     this.syncHud(dt, battleActive, bossNow)
@@ -2621,7 +2756,7 @@ class BattleController3D {
     // Sync Wave Bounty Quest Card & Combo/Fever Momentum HUD
     if (bountyCardEl) {
       const b = this.momentum.bounty
-      bountyCardEl.hidden = !b || this.state.shopOpen || this.state.gameOver || this.state.victory
+      bountyCardEl.hidden = !b || this.state.shopOpen || this.state.v4?.shrine?.state === 'pending-choice' || this.state.gameOver || this.state.victory
       if (b) {
         bountyCardEl.classList.toggle('is-done', b.completed)
         const titleEl = document.querySelector<HTMLElement>('#bounty-title')
@@ -2635,7 +2770,7 @@ class BattleController3D {
       }
     }
     if (comboHudEl) {
-      const showCombo = (this.momentum.combo >= 2 || this.momentum.feverActive || this.momentum.feverGauge > 0) && !this.state.shopOpen && !this.state.gameOver && !this.state.victory
+      const showCombo = (this.momentum.combo >= 2 || this.momentum.feverActive || this.momentum.feverGauge > 0) && !this.state.shopOpen && this.state.v4?.shrine?.state !== 'pending-choice' && !this.state.gameOver && !this.state.victory
       comboHudEl.hidden = !showCombo
       if (showCombo) {
         const tierSpec = getComboTierForCount(this.momentum.combo)
@@ -2704,6 +2839,100 @@ class BattleController3D {
     }
   }
 
+  private computeRunHighlightBadges(): Array<{ icon: string; labelKey: string; tone: string }> {
+    const badges: Array<{ icon: string; labelKey: string; tone: string }> = []
+    if ((this.state.v4?.perfectDodgeCount ?? 0) >= 3) {
+      badges.push({ icon: '⚡', labelKey: '完美身法大师', tone: 'cyan' })
+    }
+    if ((this.state.v4?.ultCasts ?? 0) >= 3) {
+      badges.push({ icon: '🐉', labelKey: '绝技宗师', tone: 'gold' })
+    }
+    if ((this.state.v4?.shrinePacts ?? 0) >= 1) {
+      badges.push({ icon: '🩸', labelKey: '血契破境者', tone: 'crimson' })
+    }
+    if (evaluateSchoolSynergies(this.state).filter((s) => s.activeTier > 0).length >= 2) {
+      badges.push({ icon: '☯️', labelKey: '三宗合一', tone: 'violet' })
+    }
+    if ((this.state.v4?.goblinsSlain ?? 0) >= 1 || (this.state.chestsOpened ?? 0) >= 3) {
+      badges.push({ icon: '📦', labelKey: '寻宝达人', tone: 'amber' })
+    }
+    if (this.state.kills >= 300 || this.state.victory) {
+      badges.push({ icon: '🏆', labelKey: '百战无双', tone: 'jade' })
+    }
+    if (this.momentum.maxCombo >= 20) {
+      badges.push({ icon: '🔥', labelKey: '连斩高手', tone: 'amber' })
+    }
+    if ((this.state.v4?.shrineBlessings ?? 0) >= 1) {
+      badges.push({ icon: '💧', labelKey: '灵泉眷顾', tone: 'jade' })
+    }
+    return badges.slice(0, 3)
+  }
+
+  private renderResultBadges(): Array<{ icon: string; labelKey: string; tone: string }> {
+    const badges = this.computeRunHighlightBadges()
+    if (resultBadgesEl) {
+      resultBadgesEl.hidden = badges.length === 0
+      resultBadgesEl.innerHTML = badges
+        .map((b) => `<span class="result-badge-pill is-${b.tone}"><i>${b.icon}</i><b>${t(b.labelKey)}</b></span>`)
+        .join('')
+    }
+    return badges
+  }
+
+  private formatBattleReportText(): string {
+    const character = characters[this.state.characterId]
+    const activeMapId = this.state.stageConfig?.mapId ?? selectedMap
+    const mapDef = getMapDefinition(activeMapId)
+    const isEndlessRun = Boolean(this.state.stageConfig?.endless)
+    const maxWaves = this.state.stageConfig?.maxWaves ?? 20
+    const waveSummary = isEndlessRun ? t('无尽第 {0} 波', this.state.wave) : t('第 {0}/{1} 波', this.state.wave, maxWaves)
+    const damageEntries = this.buildDamageEntries()
+    const totalDamage = Math.round(damageEntries.reduce((s, e) => s + e.value, 0))
+    const totalDps = Math.round(totalDamage / Math.max(1, this.state.time))
+    const topSource = damageEntries[0]?.name ?? t('暂无记录')
+    const badges = this.computeRunHighlightBadges()
+    const badgeNames = badges.length > 0 ? badges.map((b) => t(b.labelKey)).join(locale === 'en' ? ', ' : ' · ') : t('无')
+    const statusLabel = this.state.victory ? t('通关') : t('此战暂歇')
+    if (locale === 'en') {
+      return [
+        '[Bamboo Guardians · Battle Report]',
+        `Hero: ${t(character.name)} | Realm: ${t(mapDef.name)} | ${waveSummary} (${statusLabel})`,
+        `Defeats: ${this.state.kills} | Damage: ${totalDamage.toLocaleString('en')} (${totalDps}/s) | Top Skill: ${topSource}`,
+        `Titles: ${badgeNames}`,
+        'Play: https://panda.pidanzz.com',
+      ].join('\n')
+    }
+    return [
+      '【竹林无双 · 战报】',
+      `侠客：${t(character.name)} | 秘境：${t(mapDef.name)} | ${waveSummary}（${statusLabel}）`,
+      `击破：${this.state.kills} | 总输出：${totalDamage.toLocaleString('zh-CN')}（${totalDps}/s） | 最高输出：${topSource}`,
+      `本局称号：${badgeNames}`,
+      '来战：https://panda.pidanzz.com',
+    ].join('\n')
+  }
+
+  private async copyTextSilently(text: string): Promise<boolean> {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+        return true
+      }
+    } catch { /* fall back to textarea */ }
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.setAttribute('readonly', '')
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none;'
+      document.body.append(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      ta.remove()
+      return ok
+    } catch {
+      return false
+    }
+  }
+
   private showResultOverlay(): void {
     this.resultShown = true
     if (waveBannerEl) waveBannerEl.hidden = true
@@ -2740,6 +2969,30 @@ class BattleController3D {
     if (runMetaEl) {
       runMetaEl.hidden = false
       runMetaEl.innerHTML = `<span class="result-meta-pill">🗺️ ${t(mapDef.name)}</span><span class="result-meta-pill">📦 ${t('开启宝箱')} <b>${this.state.chestsOpened ?? 0}</b></span><span class="result-meta-pill">🏺 ${t('击碎机关')} <b>${this.state.propsBroken ?? 0}</b></span>`
+    }
+    this.renderResultBadges()
+    if (resultCopyBtn) {
+      if (this.copyResetTimer) {
+        clearTimeout(this.copyResetTimer)
+        this.copyResetTimer = null
+      }
+      resultCopyBtn.classList.remove('is-copied')
+      resultCopyBtn.textContent = t('复制战报')
+      resultCopyBtn.onclick = () => {
+        const report = this.formatBattleReportText()
+        soundEngine.unlock()
+        soundEngine.playShopLock()
+        void this.copyTextSilently(report).then(() => {
+          resultCopyBtn.classList.add('is-copied')
+          resultCopyBtn.textContent = t('已复制战报 ✓')
+          if (this.copyResetTimer) clearTimeout(this.copyResetTimer)
+          this.copyResetTimer = setTimeout(() => {
+            resultCopyBtn.classList.remove('is-copied')
+            resultCopyBtn.textContent = t('复制战报')
+            this.copyResetTimer = null
+          }, 2600)
+        })
+      }
     }
     document.querySelector<HTMLElement>('#result-cause')!.textContent = this.state.victory
       ? t('{0}已败，{1}重归安宁！可继续挑战无尽波次，或前往更险峻的秘境。', t(mapDef.boss.title), t(mapDef.name))

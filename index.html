@@ -299,6 +299,7 @@
               <section id="result-essence-box" class="result-essence-box" hidden></section>
               <dl id="result-stats" class="result-stats"></dl>
               <div id="result-run-meta" class="result-run-meta" hidden></div>
+              <div id="result-badges" class="result-badges" data-testid="result-badges" hidden></div>
               <p id="result-cause" class="result-cause"></p>
               <div class="result-columns">
                 <section><h3>招式贡献</h3><p class="result-help">按实际扣血统计，含已出售武器的贡献</p><div id="result-damage"></div></section>
@@ -309,7 +310,7 @@
               <p id="result-record" class="result-record"></p>
               <p id="result-save-status" class="result-help" role="status"></p>
             </div>
-            <footer class="result-actions"><button id="result-endless-btn" class="result-endless-btn" type="button" hidden>⚡ 继续无尽波次（第 21 波起）</button><button id="result-retry" type="button">再战一局 <kbd>R</kbd></button><button id="result-dojo-btn" class="result-dojo-btn" type="button">前往武馆变强</button><button id="result-select" type="button">返回选人</button></footer>
+            <footer class="result-actions"><button id="result-endless-btn" class="result-endless-btn" type="button" hidden>⚡ 继续无尽波次（第 21 波起）</button><button id="result-retry" type="button">再战一局 <kbd>R</kbd></button><button id="result-copy-btn" class="result-copy-btn" data-testid="btn-copy-report" type="button">复制战报</button><button id="result-dojo-btn" class="result-dojo-btn" type="button">前往武馆变强</button><button id="result-select" type="button">返回选人</button></footer>
           </section>
         </div>
 
@@ -465,6 +466,38 @@
             <p id="chest-skip-hint" class="chest-skip-hint">点击任意处可跳过开箱动画</p>
             <div class="chest-actions">
               <button id="chest-claim-btn" type="button" hidden>收下宝藏 <kbd>SPACE</kbd></button>
+            </div>
+          </section>
+        </div>
+
+        <div id="shrine-modal" class="overlay shrine-overlay" data-testid="shrine-modal" hidden>
+          <section class="overlay-card shrine-panel" role="dialog" aria-modal="true" aria-labelledby="shrine-modal-title">
+            <header class="shrine-header">
+              <p class="choice-kicker">灵竹古坛 · 秘境机缘</p>
+              <h2 id="shrine-modal-title">灵竹古坛共鸣</h2>
+              <p id="shrine-modal-copy" class="shrine-copy">择一承接古坛之力，战斗已暂停</p>
+            </header>
+            <div class="shrine-cards">
+              <button id="shrine-choice-blessing" class="shrine-card is-blessing" data-testid="shrine-choice-blessing" data-shrine-choice="blessing" type="button">
+                <kbd>1</kbd>
+                <span class="shrine-crest is-blessing" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M12 3c3.2 4.3 6 7.5 6 11a6 6 0 1 1-12 0c0-3.5 2.8-6.7 6-11z" fill="rgba(94,245,168,0.28)" stroke="#8efad0" stroke-width="2"/><path d="M12 10.5v5.2M9.4 13.1h5.2" stroke="#fff4cc" stroke-width="2" stroke-linecap="round"/></svg>
+                </span>
+                <small class="shrine-tag">赐福 · 稳健续航</small>
+                <strong class="shrine-card-title">灵泉赐福</strong>
+                <ul id="shrine-blessing-list" class="shrine-effects"></ul>
+                <span class="shrine-cta">承接灵泉赐福</span>
+              </button>
+              <button id="shrine-choice-pact" class="shrine-card is-pact" data-testid="shrine-choice-pact" data-shrine-choice="pact" type="button">
+                <kbd>2</kbd>
+                <span class="shrine-crest is-pact" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M12 2.8l7.5 5.2-2.9 10.8L12 21.5l-4.6-2.7L4.5 8z" fill="rgba(251,113,133,0.26)" stroke="#fda4af" stroke-width="2"/><path d="M12 7.2v7.2M9.2 10.2L12 7.2l2.8 3" stroke="#ffe478" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+                <small class="shrine-tag">血契 · 高危厚赏</small>
+                <strong class="shrine-card-title">血契破境</strong>
+                <ul id="shrine-pact-list" class="shrine-effects"></ul>
+                <span class="shrine-cta">缔结破境血契</span>
+              </button>
             </div>
           </section>
         </div>
